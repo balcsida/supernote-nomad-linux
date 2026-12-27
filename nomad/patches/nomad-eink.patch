@@ -1,0 +1,148 @@
+diff --git a/drivers/gpu/drm/panel/panel-simple.c b/drivers/gpu/drm/panel/panel-simple.c
+index 32540f79a..4969d90dc 100644
+--- a/drivers/gpu/drm/panel/panel-simple.c
++++ b/drivers/gpu/drm/panel/panel-simple.c
+@@ -2214,6 +2214,40 @@ static const struct panel_desc edt_etmv570g2dhu = {
+ 	.connector_type = DRM_MODE_CONNECTOR_DPI,
+ };
+ 
++/*
++ * ED078KC2 as fitted to the Ratta Supernote Nomad. Timings are the vendor tree's ebc-dev values, which
++ * count in source driver clocks of 8 pixels: lsl 18, lbl 17, ldl 234, lel 15, gdck-sta 34, fsl 1, fbl 4, fel 2.
++ * shortcut: the vendor's gate-on length (lgonl 192) cannot be expressed in a mode, rockchip_ebc derives
++ * 198 from htotal - hskew; add a way to pass it if the image shows line artifacts.
++ */
++static const struct drm_display_mode eink_ed078kc2_mode = {
++	.clock = 272492,			/* 85 Hz: 8 * the vendor's 34 MHz source driver clock */
++	.hdisplay = 1872,
++	.hsync_start = 1872 + 120,
++	.hsync_end = 1872 + 120 + 144,
++	.htotal = 1872 + 120 + 144 + 136,
++	.hskew = 272,
++	.vdisplay = 1404,
++	.vsync_start = 1404 + 2,
++	.vsync_end = 1404 + 2 + 1,
++	.vtotal = 1404 + 2 + 1 + 4,
++	.flags = DRM_MODE_FLAG_PHSYNC | DRM_MODE_FLAG_NVSYNC |
++		 DRM_MODE_FLAG_HSKEW | DRM_MODE_FLAG_CLKDIV2,
++};
++
++static const struct panel_desc eink_ed078kc2 = {
++	.modes = &eink_ed078kc2_mode,
++	.num_modes = 1,
++	.bpc = 4,
++	.size = {
++		.width = 158,
++		.height = 119,
++	},
++	.bus_format = MEDIA_BUS_FMT_FIXED,
++	.bus_flags = DRM_BUS_FLAG_DE_LOW | DRM_BUS_FLAG_PIXDATA_SAMPLE_POSEDGE,
++	.connector_type = DRM_MODE_CONNECTOR_DPI,
++};
++
+ static const struct drm_display_mode eink_ed103tc2_mode[] ={
+ 	/* clock frequency = refresh rate * (htotal * vtotal) / 1000 */
+ 	// 0.5 Hz
+@@ -5468,6 +5502,9 @@ static const struct of_device_id platform_of_match[] = {
+ 	}, {
+ 		.compatible = "edt,etmv570g2dhu",
+ 		.data = &edt_etmv570g2dhu,
++	}, {
++		.compatible = "eink,ed078kc2",
++		.data = &eink_ed078kc2,
+ 	}, {
+ 		.compatible = "eink,ed103tc2",
+ 		.data = &eink_ed103tc2,
+diff --git a/drivers/gpu/drm/rockchip/rockchip_ebc.c b/drivers/gpu/drm/rockchip/rockchip_ebc.c
+index 6453460f3..177190933 100644
+--- a/drivers/gpu/drm/rockchip/rockchip_ebc.c
++++ b/drivers/gpu/drm/rockchip/rockchip_ebc.c
+@@ -1257,8 +1257,14 @@ static void rockchip_ebc_upd_temp(struct rockchip_ebc *ebc)
+ 	struct drm_epd_lut_temp_v2 *lut_active = ebc->lut_custom_active;
+ 	struct drm_epd_lut_v2 *luts = &ebc->lut_custom;
+ 
+-	ret = iio_read_channel_processed(ebc->temperature_channel,
+-					 &temperature);
++	if (ebc->temperature_channel) {
++		ret = iio_read_channel_processed(ebc->temperature_channel,
++						 &temperature);
++	} else {
++		/* no IIO sensor: 25 C unless temp_override is set */
++		ret = 0;
++		temperature = 25000;
++	}
+ 	pr_debug("%s ret=%d temperature=%d", __func__, ret, temperature);
+ 
+ 	if (ret < 0) {
+@@ -2394,6 +2400,9 @@ static int rockchip_ebc_probe(struct platform_device *pdev)
+ 				     "Failed to get cpll_333m\n");
+ 
+ 	ebc->temperature_channel = devm_iio_channel_get(dev, NULL);
++	/* Supernote Nomad: the sy7636a reports temperature through hwmon, not IIO */
++	if (PTR_ERR(ebc->temperature_channel) == -ENODEV)
++		ebc->temperature_channel = NULL;
+ 	if (IS_ERR(ebc->temperature_channel))
+ 		return dev_err_probe(dev, PTR_ERR(ebc->temperature_channel),
+ 				     "Failed to get temperature I/O channel\n");
+diff --git a/drivers/regulator/sy7636a-regulator.c b/drivers/regulator/sy7636a-regulator.c
+index 551647bc1..4901856bd 100644
+--- a/drivers/regulator/sy7636a-regulator.c
++++ b/drivers/regulator/sy7636a-regulator.c
+@@ -42,6 +42,26 @@ static int sy7636a_get_vcom_voltage_op(struct regulator_dev *rdev)
+ 	return (val & VCOM_ADJUST_CTRL_MASK) * VCOM_ADJUST_CTRL_SCAL;
+ }
+ 
++/* shortcut: the chip forgets VCOM when its supply drops (suspend); set it again on resume once suspend works */
++static int sy7636a_set_vcom_voltage_op(struct regulator_dev *rdev, int min_uV,
++				       int max_uV, unsigned int *selector)
++{
++	unsigned int val = DIV_ROUND_UP(min_uV, VCOM_ADJUST_CTRL_SCAL);
++	int ret;
++
++	/*
++	 * shortcut: nothing beyond 2.55 V. The ninth bit is bit 7 of CTRL_H in Ratta's driver but bit 0 in
++	 * sy7636a_get_vcom_voltage_op(); settle that with the datasheet before a panel needs it.
++	 */
++	if (val > 0xff || val * VCOM_ADJUST_CTRL_SCAL > max_uV)
++		return -EINVAL;
++
++	ret = regmap_write(rdev->regmap, SY7636A_REG_VCOM_ADJUST_CTRL_L, val);
++	if (ret)
++		return ret;
++	return regmap_write(rdev->regmap, SY7636A_REG_VCOM_ADJUST_CTRL_H, 0);
++}
++
+ static int sy7636a_get_status(struct regulator_dev *rdev)
+ {
+ 	struct sy7636a_data *data = dev_get_drvdata(rdev->dev.parent);
+@@ -56,6 +76,7 @@ static int sy7636a_get_status(struct regulator_dev *rdev)
+ 
+ static const struct regulator_ops sy7636a_vcom_volt_ops = {
+ 	.get_voltage = sy7636a_get_vcom_voltage_op,
++	.set_voltage = sy7636a_set_vcom_voltage_op,
+ 	.enable = regulator_enable_regmap,
+ 	.disable = regulator_disable_regmap,
+ 	.is_enabled = regulator_is_enabled_regmap,
+@@ -69,7 +90,9 @@ static const struct regulator_desc desc = {
+ 	.type = REGULATOR_VOLTAGE,
+ 	.owner = THIS_MODULE,
+ 	.enable_reg = SY7636A_REG_OPERATION_MODE_CRL,
+-	.enable_mask = SY7636A_OPERATION_MODE_CRL_ONOFF,
++	/* VCOMCTL too, as Ratta's driver does: VCOM is then switched by the board's vcomctl pin */
++	.enable_mask = SY7636A_OPERATION_MODE_CRL_ONOFF |
++		       SY7636A_OPERATION_MODE_CRL_VCOMCTL,
+ 	.regulators_node = of_match_ptr("regulators"),
+ 	.of_match = of_match_ptr("vcom"),
+ };
+@@ -127,7 +150,10 @@ static int sy7636a_regulator_probe(struct platform_device *pdev)
+ 
+ 	platform_set_drvdata(pdev, data);
+ 
+-	ret = regmap_write(regmap, SY7636A_REG_POWER_ON_DELAY_TIME, 0x0);
++	/* rail delays and VLDO setting as in Ratta's driver for the Supernote Nomad (mainline: delay 0x0) */
++	ret = regmap_write(regmap, SY7636A_REG_VLDO_VOLTAGE_ADJULST_CTRL, 0x60);
++	if (!ret)
++		ret = regmap_write(regmap, SY7636A_REG_POWER_ON_DELAY_TIME, 0xaa);
+ 	if (ret) {
+ 		dev_err(pdev->dev.parent, "Failed to initialize regulator: %d\n", ret);
+ 		return ret;

@@ -1,0 +1,24 @@
+[package]
+name = "reader"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+
+[dependencies]
+ui = { path = "../ui" }
+# PDF pages to pixels, in Rust alone.
+hayro = "0.10"
+# EPUB: the archive, its XML and XHTML, its pictures.
+zip = { version = "9", default-features = false, features = ["deflate-flate2-zlib-rs"] }
+quick-xml = { version = "0.42", features = ["escape-html"] }
+# Where a word may be divided; the patterns' own licences are in NOTICE.
+hypher = { version = "0.1.8", default-features = false, features = ["alloc", "english", "hungarian"] }
+png = "0.18"
+zune-jpeg = "0.5"
+
+[profile.release]
+strip = true
+panic = "abort"
+# The PDF crates are large: this takes a tenth off the program.
+lto = true
+codegen-units = 1

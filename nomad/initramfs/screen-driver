@@ -1,0 +1,16 @@
+#!/bin/sh
+# Switches the test system's screen driver and restarts the desktop on it:   screen-driver rust|c
+#   rust   ebc_rs, ours
+#   c      rockchip_ebc, the PineNote community's (the one loaded at boot)
+case "$1" in rust) new=ebc_rs ;; c) new=rockchip_ebc ;; *) echo "usage: screen-driver rust|c"; exit 1 ;; esac
+# The panel's temperature selects the waveform, and the power chip only measures it while the panel is driven,
+# so keep the value that was read at boot.
+[ -e /tmp/panel-temperature ] || cat /sys/module/rockchip_ebc/parameters/temp_override > /tmp/panel-temperature 2>/dev/null
+T=$(cat /tmp/panel-temperature 2>/dev/null)
+case "$T" in [1-9]|[1-4][0-9]) ;; *) T=25 ;; esac
+pkill strip-swipe; pkill rnote; pkill sway; sleep 2
+rmmod ebc_rs 2>/dev/null || rmmod rockchip_ebc 2>/dev/null
+if [ $new = ebc_rs ]; then modprobe ebc_rs temperature=$T; else modprobe rockchip_ebc temp_override=$T; fi || exit 1
+sleep 4   # the driver first takes the panel to white
+echo 0 > /sys/class/graphics/fbcon/cursor_blink   # a blinking cursor would refresh the panel forever
+exec desktop

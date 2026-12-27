@@ -1,0 +1,1 @@
+obj-m := rockchip_pm_rs.o

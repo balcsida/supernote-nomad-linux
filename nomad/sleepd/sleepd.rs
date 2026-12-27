@@ -1,0 +1,470 @@
+// SPDX-License-Identifier: Apache-2.0
+//! Puts the Supernote Nomad to sleep: after a short press of the power key, when the cover is
+//! closed, and after the minutes of no use chosen as `auto_sleep` in Settings' file.
+//!
+//!     sleepd [--mem]
+//!
+//! It reads the power key (any input device with KEY_POWER) and the cover's sensor (any with the
+//! switch SW_LID), and needs neither the desktop nor anything else running. To sleep it writes
+//! storage out (`sync`) and then `freeze` to /sys/power/state: the light sleep, in which Linux
+//! itself idles. With `--mem` it writes `mem`, the kind chosen in /sys/power/mem_sleep, and
+//! afterwards takes the USB connection off and on again: after the deep sleep the computer sees
+//! the tablet but gets no answer. The
+//! picture for a sleeping tablet is the screen driver's business: it shows it when the kernel
+//! announces the sleep, and the page again after it.
+//!
+//! The program in front hears of it as a key press, KEY_SLEEP just before and KEY_WAKEUP after, on the
+//! keyboard strip-swipe makes: KOReader then keeps the place in the book, and puts its clock right.
+//!
+//! What it does when:
+//! - the key, cover open: let go within a second and a half, the tablet sleeps. The press that
+//!   wakes it, and any within a second after, only wakes;
+//! - the cover closes: sleep. Opening it wakes (the kernel does that) and it stays awake;
+//! - the key inside a closed cover: the kernel wakes the tablet, and two seconds later it sleeps
+//!   again unless the cover has opened. If a sleep fails with the cover closed it is tried again,
+//!   after twice as long each time (up to four minutes);
+//! - the cover's state when this starts decides nothing: only a cover seen closing sends the
+//!   tablet to sleep (a tablet started inside its cover stays awake);
+//! - a key pressed, or the cover moved, while the tablet is on its way to sleep calls the sleep
+//!   off (the kernel's /sys/power/wakeup_count does that) and counts as the waking press.
+//!
+//! While the file /tmp/awake exists it only says that it would sleep now: for trying it out.
+//! `/tmp/sleepd` exists once this has run: Settings offers its choice of minutes only then.
+//!
+//! Build (no dependencies) and test:
+//!
+//!     rustc --edition 2021 -O --target aarch64-unknown-linux-musl -C linker=rust-lld sleepd.rs
+//!     rustc --edition 2021 --test sleepd.rs && ./sleepd
+
+use std::{
+    ffi::{c_int, c_ulong},
+    fs::{self, File, OpenOptions},
+    io::{Read, Write},
+    os::{fd::AsRawFd, unix::fs::OpenOptionsExt},
+    path::Path,
+    sync::mpsc,
+    thread,
+    time::{Duration, Instant},
+};
+
+/// A press held longer than this is no wish to sleep.
+const LONG_MS: u64 = 1500;
+/// After a sleep, a key going down within this time belongs to the waking.
+const QUIET_MS: u64 = 1000;
+/// Woken inside a closed cover, the tablet sleeps again after this; twice as long after each
+/// sleep that failed, up to 2^7 times.
+const AGAIN_MS: u64 = 2000;
+/// What the program in front gets to save its things after KEY_SLEEP.
+// shortcut: a time, not an answer. A program that needs longer ends its work after the waking.
+const SAVE_MS: u64 = 150;
+/// How often to look for new input devices and at Settings' file.
+const SCAN_MS: u64 = 5000;
+
+/// What happens to the tablet, as far as sleep cares.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Input {
+    /// The power key went down (true) or up.
+    Key(bool),
+    /// The cover closed (true) or opened.
+    Lid(bool),
+    /// Anything else was touched, moved or pressed.
+    Used,
+    /// A sleep is over (true), or did not happen.
+    Slept(bool),
+    /// Time has passed.
+    Tick,
+}
+
+/// When to sleep. Times are milliseconds on one clock that does not run while asleep.
+#[derive(Default, Debug)]
+struct Policy {
+    closed: bool,
+    /// When the key went down, if letting it go may send the tablet to sleep.
+    pressed: Option<u64>,
+    /// Until when a key going down belongs to the waking.
+    quiet: u64,
+    /// When to sleep again because the cover is still closed.
+    again: Option<u64>,
+    /// Sleeps in a row that failed.
+    failed: u32,
+    /// When the tablet was last used.
+    used: u64,
+}
+
+impl Policy {
+    /// Takes `input` at the time `now`; `auto` is the time without use after which to sleep.
+    /// True: sleep now, and report back with `Input::Slept`.
+    fn step(&mut self, now: u64, input: Input, auto: Option<u64>) -> bool {
+        match input {
+            Input::Key(true) => {
+                self.used = now;
+                self.pressed = (!self.closed && now >= self.quiet).then_some(now);
+            }
+            Input::Key(false) => {
+                self.used = now;
+                return self.pressed.take().is_some_and(|down| now - down < LONG_MS);
+            }
+            Input::Lid(closed) => {
+                (self.closed, self.pressed, self.again, self.used) = (closed, None, None, now);
+                return closed;
+            }
+            Input::Used => self.used = now,
+            Input::Slept(slept) => {
+                self.failed = if slept { 0 } else { self.failed + 1 };
+                (self.pressed, self.quiet, self.used) = (None, now + QUIET_MS, now);
+                self.again = self.closed.then(|| now + (AGAIN_MS << self.failed.min(7)));
+            }
+            Input::Tick => {
+                if self.again.is_some_and(|at| now >= at) || auto.is_some_and(|auto| now - self.used >= auto) {
+                    self.again = None;
+                    return true;
+                }
+            }
+        }
+        false
+    }
+
+    /// When the next `Tick` is due, if any is.
+    fn due(&self, auto: Option<u64>) -> Option<u64> {
+        [self.again, auto.map(|auto| self.used + auto)].into_iter().flatten().min()
+    }
+}
+
+/// `auto_sleep=never|MINUTES` of Settings' file, the last such line, as milliseconds.
+fn auto_sleep(settings: &str) -> Option<u64> {
+    let minutes: u64 = settings.lines().filter_map(|line| line.trim().strip_prefix("auto_sleep=")).last()?.trim().parse().ok()?;
+    (minutes > 0).then(|| minutes.saturating_mul(60_000))
+}
+
+const EV_KEY: u16 = 1;
+const EV_SW: u16 = 5;
+const KEY_POWER: u16 = 116;
+const SW_LID: u16 = 0;
+const KEY_SLEEP: u16 = 142;
+const KEY_WAKEUP: u16 = 143;
+/// One event as the kernel hands it out: the time (16 bytes), type, code, value.
+const EVENT: usize = 24;
+
+fn input(event: &[u8]) -> Option<Input> {
+    let kind = u16::from_ne_bytes([event[16], event[17]]);
+    let code = u16::from_ne_bytes([event[18], event[19]]);
+    let value = i32::from_ne_bytes([event[20], event[21], event[22], event[23]]);
+    match (kind, code, value) {
+        (EV_KEY, KEY_POWER, 2) => None, // the key repeating
+        (EV_KEY, KEY_POWER, _) => Some(Input::Key(value != 0)),
+        (EV_SW, SW_LID, _) => Some(Input::Lid(value != 0)),
+        _ => Some(Input::Used),
+    }
+}
+
+fn event(kind: u16, code: u16, value: i32) -> [u8; EVENT] {
+    let mut bytes = [0u8; EVENT];
+    bytes[16..18].copy_from_slice(&kind.to_ne_bytes());
+    bytes[18..20].copy_from_slice(&code.to_ne_bytes());
+    bytes[20..24].copy_from_slice(&value.to_ne_bytes());
+    bytes
+}
+
+/// Presses `key` on strip-swipe's keyboard. Without that keyboard there is no desktop to tell.
+fn press(devices: &[(String, File)], key: u16) {
+    let strips = |name: &str| fs::read_to_string(format!("/sys/class/input/{name}/device/name")).is_ok_and(|is| is.trim() == "Nomad strip keys");
+    let Some((name, _)) = devices.iter().find(|(name, _)| strips(name)) else { return };
+    let events = [event(EV_KEY, key, 1), event(0, 0, 0), event(EV_KEY, key, 0), event(0, 0, 0)].concat();
+    if let Err(e) = OpenOptions::new().write(true).open(Path::new("/dev/input").join(name)).and_then(|mut keyboard| keyboard.write_all(&events)) {
+        eprintln!("sleepd: the program in front was not told: {e}");
+    }
+}
+
+extern "C" {
+    fn ioctl(fd: c_int, request: c_ulong, ...) -> c_int;
+    fn poll(fds: *mut PollFd, count: c_ulong, timeout: c_int) -> c_int;
+    fn sync();
+}
+
+#[repr(C)]
+struct PollFd {
+    fd: c_int,
+    events: i16,
+    revents: i16,
+}
+const POLLIN: i16 = 1;
+const O_NONBLOCK: i32 = 0o4000;
+
+/// EVIOCGSW: the switches that are on now, a bit each.
+const fn eviocgsw(len: usize) -> c_ulong {
+    (2 << 30 | len << 16 | (b'E' as usize) << 8 | 0x1b) as c_ulong
+}
+
+/// Whether the cover's sensor says "closed" now, if `device` has such a sensor.
+fn lid(device: &File) -> Option<bool> {
+    let mut switches = [0u8; 8];
+    // SAFETY: The kernel writes at most the 8 bytes the request names.
+    (unsafe { ioctl(device.as_raw_fd(), eviocgsw(switches.len()), switches.as_mut_ptr()) } >= 0).then(|| switches[0] & 1 << SW_LID != 0)
+}
+
+/// Opens the input devices that have come since the last look.
+fn scan(devices: &mut Vec<(String, File)>, policy: &mut Policy) {
+    let Ok(folder) = fs::read_dir("/dev/input") else { return };
+    for name in folder.flatten().filter_map(|entry| entry.file_name().into_string().ok()) {
+        if !name.starts_with("event") || devices.iter().any(|(known, _)| *known == name) {
+            continue;
+        }
+        if let Ok(device) = OpenOptions::new().read(true).custom_flags(O_NONBLOCK).open(Path::new("/dev/input").join(&name)) {
+            // Where the cover is now; that alone sends nothing to sleep.
+            if let Some(closed) = lid(&device).filter(|_| sys(&name, "capabilities/sw").is_some_and(|sw| sw & 1 << SW_LID != 0)) {
+                policy.closed = closed;
+                eprintln!("sleepd: {name} is the cover's sensor, {}", if closed { "closed" } else { "open" });
+            }
+            if sys(&name, "capabilities/key").is_some_and(|keys| keys >> KEY_POWER & 1 != 0) {
+                eprintln!("sleepd: {name} has the power key");
+            }
+            // The kernel reports a closed cover as an event to whoever opens the sensor first:
+            // that is the state at the start too, not a cover seen closing.
+            let mut waiting = [0u8; 64 * EVENT];
+            while (&device).read(&mut waiting).is_ok_and(|n| n > 0) {}
+            devices.push((name, device));
+        }
+    }
+}
+
+/// What an input device can do, from /sys: the low 128 bits of the list `file`.
+fn sys(name: &str, file: &str) -> Option<u128> {
+    let text = fs::read_to_string(format!("/sys/class/input/{name}/device/{file}")).ok()?;
+    // Words of 64 bits in hexadecimal, the highest first.
+    let mut words = text.split_whitespace().rev().map(|word| u64::from_str_radix(word, 16).unwrap_or(0) as u128);
+    Some(words.next()? | words.next().unwrap_or(0) << 64)
+}
+
+/// The kernel's count of events that would wake the tablet. Reading it waits while some driver
+/// holds the tablet awake; `None` if that takes more than two seconds.
+// shortcut: a read that never ends keeps its thread; they pile up, one per try, only while a
+// driver holds the tablet awake for good, which none of this tablet's does.
+fn wakeup_count() -> Option<String> {
+    let (send, receive) = mpsc::channel();
+    thread::spawn(move || send.send(fs::read_to_string("/sys/power/wakeup_count")));
+    receive.recv_timeout(Duration::from_secs(2)).ok()?.ok()
+}
+
+/// Sleeps, and comes back when the tablet is awake again; false if it did not sleep.
+fn sleep(state: &str, devices: &[(String, File)]) -> bool {
+    if Path::new("/tmp/awake").exists() {
+        eprintln!("sleepd: would sleep now, but /tmp/awake exists");
+        return false;
+    }
+    let Some(count) = wakeup_count() else {
+        eprintln!("sleepd: something holds the tablet awake (see /sys/kernel/debug/wakeup_sources)");
+        return false;
+    };
+    press(devices, KEY_SLEEP);
+    thread::sleep(Duration::from_millis(SAVE_MS));
+    let slept = suspend(state, &count);
+    press(devices, KEY_WAKEUP);
+    if slept && state == "mem" {
+        thread::spawn(replug);
+    }
+    slept
+}
+
+/// Does what pulling the USB cable and putting it back does.
+// shortcut: hides that the USB driver does not come back whole from the deep sleep; when that is
+// mended in the kernel, this can go.
+fn replug() {
+    const CONTROLLER: &str = "/sys/kernel/config/usb_gadget/nomad/UDC";
+    let Ok(name) = fs::read_to_string(CONTROLLER) else { return };
+    let off = fs::write(CONTROLLER, "\n");
+    thread::sleep(Duration::from_millis(300));
+    if let Err(e) = off.and_then(|()| fs::write(CONTROLLER, name)) {
+        eprintln!("sleepd: USB does not come back: {e}");
+    }
+}
+
+fn suspend(state: &str, count: &str) -> bool {
+    // SAFETY: Takes and returns nothing. Android's storage is mounted for writing: everything
+    // goes out before the tablet may be left lying asleep.
+    unsafe { sync() };
+    // The kernel takes the count back only if nothing has happened since it was read, and then
+    // calls the sleep off if something does.
+    if fs::write("/sys/power/wakeup_count", count).is_err() {
+        eprintln!("sleepd: a key or the cover moved first, no sleep");
+        return false;
+    }
+    match fs::write("/sys/power/state", state) {
+        Ok(()) => true,
+        Err(e) => {
+            eprintln!("sleepd: no sleep: {e}");
+            false
+        }
+    }
+}
+
+fn main() {
+    let state = if std::env::args().any(|arg| arg == "--mem") { "mem" } else { "freeze" };
+    let _ = fs::write("/tmp/sleepd", ""); // Settings offers "When not used" only while this runs
+    let start = Instant::now();
+    let now = || start.elapsed().as_millis() as u64;
+    let (mut policy, mut devices, mut auto) = (Policy::default(), Vec::new(), None);
+    let mut scanned = None;
+    loop {
+        if scanned.map_or(true, |at| now() - at >= SCAN_MS) {
+            scan(&mut devices, &mut policy);
+            auto = auto_sleep(&fs::read_to_string("/cache/mainline/settings/settings.txt").unwrap_or_default());
+            scanned = Some(now());
+        }
+        let wait = policy.due(auto).map_or(SCAN_MS, |at| at.saturating_sub(now()).min(SCAN_MS));
+        let mut fds: Vec<PollFd> = devices.iter().map(|(_, device)| PollFd { fd: device.as_raw_fd(), events: POLLIN, revents: 0 }).collect();
+        // SAFETY: `fds` holds as many entries as the count says.
+        unsafe { poll(fds.as_mut_ptr(), fds.len() as c_ulong, wait as c_int + 1) };
+        let mut to_sleep = false;
+        let mut gone = Vec::new();
+        for (at, fd) in fds.iter().enumerate().filter(|(_, fd)| fd.revents != 0) {
+            let mut events = [0u8; 64 * EVENT];
+            match devices[at].1.read(&mut events) {
+                Ok(n) if n > 0 => {
+                    for input in events[..n].chunks_exact(EVENT).filter_map(input) {
+                        to_sleep |= policy.step(now(), input, auto);
+                    }
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {}
+                _ => gone.push(fd.fd), // the device was taken away
+            }
+        }
+        devices.retain(|(_, device)| !gone.contains(&device.as_raw_fd()));
+        to_sleep |= policy.step(now(), Input::Tick, auto);
+        if to_sleep {
+            let slept = sleep(state, &devices);
+            policy.step(now(), Input::Slept(slept), auto);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Feeds `inputs` (time, what) and returns the times at which the tablet was sent to sleep;
+    /// every sleep takes no time and works.
+    fn run(policy: &mut Policy, inputs: &[(u64, Input)]) -> Vec<u64> {
+        let mut slept = Vec::new();
+        for &(at, input) in inputs {
+            if policy.step(at, input, None) {
+                slept.push(at);
+                policy.step(at, Input::Slept(true), None);
+            }
+        }
+        slept
+    }
+
+    #[test]
+    fn a_short_press_sleeps_and_the_next_only_wakes() {
+        let mut policy = Policy::default();
+        // Press and let go: asleep at the release. The waking press arrives right after the
+        // sleep (same clock: it does not run while asleep), then nothing more happens.
+        let inputs = [(100, Input::Key(true)), (250, Input::Key(false)), (260, Input::Key(true)), (400, Input::Key(false)), (5000, Input::Tick)];
+        assert_eq!(run(&mut policy, &inputs), [250]);
+        // The same when the waking press is held for long, and when only its release is seen.
+        let mut policy = Policy::default();
+        let inputs = [(100, Input::Key(true)), (250, Input::Key(false)), (260, Input::Key(true)), (4000, Input::Key(false)), (4001, Input::Key(false))];
+        assert_eq!(run(&mut policy, &inputs), [250]);
+        // A press after the quiet second sleeps again; one press never sleeps twice.
+        assert_eq!(run(&mut policy, &[(5000, Input::Key(true)), (5100, Input::Key(false)), (5101, Input::Key(false)), (5102, Input::Tick)]), [5100]);
+    }
+
+    #[test]
+    fn a_long_press_does_nothing() {
+        let mut policy = Policy::default();
+        assert_eq!(run(&mut policy, &[(0, Input::Key(true)), (LONG_MS, Input::Key(false))]), []);
+        assert_eq!(run(&mut policy, &[(2000, Input::Key(true)), (2000 + LONG_MS - 1, Input::Key(false))]), [2000 + LONG_MS - 1]);
+    }
+
+    #[test]
+    fn the_cover_sleeps_and_wakes() {
+        let mut policy = Policy::default();
+        // Closing sleeps; opening (which wakes the tablet) leaves it awake for good.
+        assert_eq!(run(&mut policy, &[(100, Input::Lid(true)), (110, Input::Lid(false)), (60_000, Input::Tick)]), [100]);
+        assert_eq!((policy.closed, policy.again), (false, None));
+    }
+
+    #[test]
+    fn a_key_inside_the_closed_cover_does_not_leave_it_awake() {
+        let mut policy = Policy::default();
+        // Asleep at 100 by the cover. The key wakes it (the kernel does): its press arrives at
+        // 110. Two seconds after the waking it sleeps again, and again after the next press.
+        let inputs = [
+            (100, Input::Lid(true)),
+            (110, Input::Key(true)),
+            (300, Input::Key(false)),
+            (100 + AGAIN_MS - 1, Input::Tick),
+            (100 + AGAIN_MS, Input::Tick),
+            (2200, Input::Key(true)),
+            (2300, Input::Key(false)),
+            (2100 + AGAIN_MS, Input::Tick),
+        ];
+        assert_eq!(run(&mut policy, &inputs), [100, 100 + AGAIN_MS, 2100 + AGAIN_MS]);
+        // A press later than the quiet second, still inside the cover: nothing either.
+        assert_eq!(run(&mut policy, &[(9000, Input::Key(true)), (9100, Input::Key(false))]), []);
+        // The cover opens before the two seconds are over: awake for good.
+        assert_eq!(run(&mut policy, &[(9200, Input::Lid(false)), (9300, Input::Lid(true)), (9400, Input::Lid(false)), (20_000, Input::Tick)]), [9300]);
+    }
+
+    #[test]
+    fn the_cover_at_start_decides_nothing() {
+        // As `scan` leaves it for a tablet started inside its cover.
+        let mut policy = Policy { closed: true, ..Policy::default() };
+        assert_eq!(policy.due(None), None);
+        assert_eq!(run(&mut policy, &[(0, Input::Tick), (100, Input::Key(true)), (200, Input::Key(false)), (90_000, Input::Tick)]), []);
+        // Opened and closed again, it sleeps.
+        assert_eq!(run(&mut policy, &[(100_000, Input::Lid(false)), (101_000, Input::Lid(true))]), [101_000]);
+    }
+
+    #[test]
+    fn a_sleep_that_fails_is_not_tried_for_ever() {
+        let mut policy = Policy::default();
+        // By the key, cover open: one try, then the tablet stays awake.
+        assert!(!policy.step(0, Input::Key(true), None) && policy.step(100, Input::Key(false), None));
+        policy.step(100, Input::Slept(false), None);
+        assert_eq!(policy.due(None), None);
+        assert!(!policy.step(600_000, Input::Tick, None));
+        // By the cover: again after 4 s, 8 s, ... and never more than 256 s apart.
+        let (mut policy, mut at) = (Policy::default(), 700_000);
+        assert!(policy.step(at, Input::Lid(true), None));
+        for failed in 1..12 {
+            policy.step(at, Input::Slept(false), None);
+            let wait = AGAIN_MS << failed.min(7);
+            assert_eq!(policy.due(None), Some(at + wait));
+            assert!(!policy.step(at + wait - 1, Input::Tick, None) && policy.step(at + wait, Input::Tick, None));
+            at += wait;
+        }
+        // One that works starts the count again.
+        policy.step(at, Input::Slept(true), None);
+        assert_eq!(policy.due(None), Some(at + AGAIN_MS));
+    }
+
+    #[test]
+    fn unused_for_the_chosen_minutes() {
+        let auto = auto_sleep("wifi=on\nauto_sleep=5\n");
+        assert_eq!(auto, Some(300_000));
+        let mut policy = Policy::default();
+        assert!(!policy.step(299_999, Input::Tick, auto));
+        // The pen moved: the minutes start again.
+        policy.step(299_999, Input::Used, auto);
+        assert_eq!(policy.due(auto), Some(599_999));
+        assert!(!policy.step(599_998, Input::Tick, auto) && policy.step(599_999, Input::Tick, auto));
+        // After the sleep too, also after one that failed.
+        policy.step(599_999, Input::Slept(false), auto);
+        assert!(!policy.step(600_000, Input::Tick, auto));
+        assert_eq!(policy.due(auto), Some(899_999));
+        assert_eq!([auto_sleep(""), auto_sleep("auto_sleep=never"), auto_sleep("auto_sleep=0"), auto_sleep("auto_sleep=5\n auto_sleep = 9 \nauto_sleep=never")], [None; 4]);
+        assert_eq!(auto_sleep("auto_sleep=never\nauto_sleep= 15"), Some(900_000));
+    }
+
+    #[test]
+    fn events_as_the_kernel_writes_them() {
+        assert_eq!(input(&event(EV_KEY, KEY_POWER, 1)), Some(Input::Key(true)));
+        assert_eq!(input(&event(EV_KEY, KEY_POWER, 0)), Some(Input::Key(false)));
+        assert_eq!(input(&event(EV_KEY, KEY_POWER, 2)), None);
+        assert_eq!(input(&event(EV_SW, SW_LID, 1)), Some(Input::Lid(true)));
+        assert_eq!(input(&event(EV_SW, SW_LID, 0)), Some(Input::Lid(false)));
+        assert_eq!(input(&event(3, 0, 512)), Some(Input::Used));
+        assert_eq!(eviocgsw(8), 0x8008_451b);
+    }
+}

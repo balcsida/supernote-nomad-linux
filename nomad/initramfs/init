@@ -1,0 +1,205 @@
+#!/bin/sh
+# Test init for the first boots of a mainline kernel on the Supernote Nomad.
+# Nobody can see the screen yet, so it reports through the cache partition (which Android mounts at /cache)
+# and through USB (a serial shell and a network shell), then reboots by itself, which lands in Android again.
+export PATH=/usr/local/bin:/sbin:/bin:/usr/sbin:/usr/bin
+mount -t proc proc /proc
+mount -t sysfs sysfs /sys
+mount -t devtmpfs dev /dev 2>/dev/null
+mount -t debugfs debugfs /sys/kernel/debug 2>/dev/null
+mount -t configfs configfs /sys/kernel/config 2>/dev/null
+mkdir -p /cache /tmp
+
+# the eMMC shows up a moment after boot; find partitions by name, not by number
+for i in $(seq 100); do
+  for u in /sys/class/block/*/uevent; do
+    grep -q '^PARTNAME=cache$' "$u" 2>/dev/null && C=/dev/$(basename "$(dirname "$u")")
+    grep -q '^PARTNAME=misc$' "$u" 2>/dev/null && M=/dev/$(basename "$(dirname "$u")")
+    grep -q '^PARTNAME=waveform$' "$u" 2>/dev/null && W=/dev/$(basename "$(dirname "$u")")
+    grep -q '^PARTNAME=recovery$' "$u" 2>/dev/null && R=/dev/$(basename "$(dirname "$u")")
+  done
+  [ -n "$C" ] && [ -n "$M" ] && break
+  sleep 0.2
+done
+# "adb reboot recovery" makes Android write "boot-recovery" at the start of misc, and the bootloader then boots
+# recovery every time until the recovery system erases it. That is us: erase it first thing, as stock recovery does
+# (the block is all zeros when idle). Without this the tablet loops into this image and never reaches Android.
+if [ -n "$M" ] && [ "$(dd if=$M bs=13 count=1 2>/dev/null)" = boot-recovery ]; then
+  dd if=/dev/zero of=$M bs=2048 count=1 conv=fsync 2>/dev/null && BCB="cleared boot-recovery in $M"
+fi
+[ -n "$C" ] && mount -t ext4 "$C" /cache && L=/cache/mainline && mkdir -p $L
+
+save() {   # write the current state; called repeatedly, so a later hang still leaves an earlier log
+  [ -n "$L" ] || return
+  dmesg > $L/dmesg.txt
+  {
+    echo "== $(cat /proc/version)"; echo "== uptime $(cut -d' ' -f1 /proc/uptime) s, saved $1"
+    echo "== cmdline"; cat /proc/cmdline
+    echo "== boot control: ${BCB:-nothing to clear} (misc=$M)"
+    echo "== model"; tr '\0' '\n' < /proc/device-tree/model; echo
+    echo "== memory"; head -3 /proc/meminfo
+    echo "== block devices"; cat /proc/partitions
+    echo "== usb controller"; ls /sys/class/udc 2>&1; cat /sys/class/udc/*/state 2>&1
+    echo "== network"; ifconfig -a 2>&1
+    echo "== devices waiting for something"; cat /sys/kernel/debug/devices_deferred 2>&1
+    echo "== screen: waveform=$W $(wc -c < /lib/firmware/rockchip/ebc.wbf 2>/dev/null) bytes, panel temperature=$T C"
+    ls /dev/fb0 /dev/dri 2>&1; cat /sys/class/drm/*/status /sys/class/drm/*/modes /sys/class/graphics/fb0/virtual_size 2>&1
+    echo "== cpu: regulator read $V uV before scaling; now $(cat /sys/devices/system/cpu/cpufreq/policy0/scaling_cur_freq 2>&1) kHz, governor $(cat /sys/devices/system/cpu/cpufreq/policy0/scaling_governor 2>&1)"
+    echo "== modules"; cat /proc/modules 2>&1 | cut -d' ' -f1-4
+    echo "== regulators"; cat /sys/kernel/debug/regulator/regulator_summary 2>&1
+    echo "== drivers bound"; for d in /sys/bus/platform/devices/*; do [ -e $d/driver ] && echo "$(basename $d) -> $(basename $(readlink $d/driver))"; done
+  } > $L/state.txt 2>&1
+  sync
+}
+# Waits until the shell words $1 hold, at most $2 tenths of a second (30 if not given): for what a driver
+# brings a moment after it is loaded. Until 2026-12-25 every module was followed by a second's sleep and
+# a log written to storage, which took 20 s of every start.
+await() {
+  n=0
+  until eval "$1" 2>/dev/null; do n=$((n + 1)); [ $n -gt ${2:-30} ] && { echo "nomad: gave up waiting for: $1" > /dev/kmsg; return 1; }; sleep 0.1; done
+}
+
+# USB gadget: a serial port (shell on it) and a network card (shell on 172.16.42.1 port 2323)
+G=/sys/kernel/config/usb_gadget/nomad
+if mkdir $G 2>/dev/null; then
+  echo 0x1d6b > $G/idVendor; echo 0x0104 > $G/idProduct
+  mkdir $G/strings/0x409 $G/configs/c.1 $G/functions/acm.0 $G/functions/ncm.0
+  echo Ratta > $G/strings/0x409/manufacturer; echo "Supernote Nomad mainline test" > $G/strings/0x409/product
+  ln -s $G/functions/acm.0 $G/configs/c.1/; ln -s $G/functions/ncm.0 $G/configs/c.1/
+  ls /sys/class/udc | head -1 > $G/UDC
+  ifconfig usb0 172.16.42.1 netmask 255.255.255.0 up 2>/dev/null
+  nc -lk -s 172.16.42.1 -p 2323 -e /bin/sh >/dev/null 2>&1 &   # -lk: one shell per connection, so a stuck one blocks nobody; -s: on the cable only, never on Wi-Fi
+  (while :; do [ -e /dev/ttyGS0 ] && setsid sh -c 'exec sh -i </dev/ttyGS0 >/dev/ttyGS0 2>&1'; sleep 2; done) &
+fi
+
+# Stage 1: the screen. All of it is modules, loaded one by one with a line in the kernel's log before each,
+# so if one hangs the tablet, the log the kernel keeps in memory over a restart ends with its name
+# (after the next start: mount -t pstore pstore /sys/fs/pstore).
+load() {
+  echo "nomad: loading $*" > /dev/kmsg
+  modprobe "$@" > /tmp/modprobe.out 2>&1 || echo "nomad: modprobe $1 failed: $(cat /tmp/modprobe.out)" > /dev/kmsg
+}
+load gpio-rockchip   # a module in this config; the fixed regulators below wait for it
+# CPU speed: the screen driver computes every frame on the CPU and gets only a third of the frames out at the
+# bootloader's 816 MHz (measured: 33 frames/s and wrong greys; about 65 at 1.8 GHz and a clean grey ramp).
+# Stepping 1.1 -> 1.4 -> 1.6 -> 1.8 GHz was tried by hand on 2026-12-24 and held; the regulator starts at 1.00 V.
+load fan53555; await 'grep -qx vdd_cpu /sys/class/regulator/regulator.*/name'
+for r in /sys/class/regulator/regulator.*; do [ "$(cat $r/name 2>/dev/null)" = vdd_cpu ] && V=$(cat $r/microvolts); done
+if [ -n "$V" ]; then
+  load cpufreq-dt; await '[ -e /sys/devices/system/cpu/cpufreq/policy0/scaling_governor ]'
+  # shortcut: always full speed, fine for a 3-minute test; use schedutil with a boost during refreshes for real use
+  echo performance > /sys/devices/system/cpu/cpufreq/policy0/scaling_governor
+else
+  echo "nomad: no vdd_cpu regulator, CPU stays at the bootloader's speed" > /dev/kmsg
+fi
+if [ -n "$W" ]; then   # the panel's waveform is a .wbf file at the start of its own partition; its length is at byte 4
+  mkdir -p /lib/firmware/rockchip
+  head -c "$(od -An -tu4 -j4 -N4 $W | tr -d ' ')" $W > /lib/firmware/rockchip/ebc.wbf
+fi
+load simple-mfd-i2c; load sy7636a-regulator; load sy7636a-hwmon; await 'grep -q sy7636a /sys/class/hwmon/hwmon*/name'
+# the C screen driver wants the panel temperature from an IIO sensor; this chip reports through hwmon, so hand it over
+for h in /sys/class/hwmon/hwmon*; do
+  case "$(cat $h/name 2>/dev/null)" in sy7636a*) T=$(($(cat $h/temp1_input) / 1000));; esac
+done
+load panel-simple
+# shortcut: for the C driver the temperature is read once at start; ours reads the sensor itself
+# The screen driver: our Rust one if the image has it, else the PineNote community's C driver ("screen-driver c" switches).
+if [ -n "$(find /lib/modules -name 'ebc_rs.ko*')" ]; then SCREEN=ebc_rs TEMP=temperature; else SCREEN=rockchip_ebc TEMP=temp_override; fi
+case "$T" in [1-9]|[1-4][0-9]) load $SCREEN $TEMP=$T;; *) T="unknown ($T), driver assumes 25"; load $SCREEN;; esac
+# Touchscreen, side strips and pen: our Rust drivers; without them the kernel's C driver, which knows the strips only.
+if [ -n "$(find /lib/modules -name truetouch_rs.ko)" ]; then
+  load truetouch_rs; load wacom_pen_rs
+  # the boot menu looks for both when it starts
+  await 'grep -qx "Nomad touchscreen" /sys/class/input/event*/device/name && grep -q Digitizer /sys/class/input/event*/device/name'
+else
+  load cyttsp5; sleep 3
+fi
+# Asking for sleep by hand ("echo mem > /sys/power/state") gives the light kind, in which Linux only idles, unless
+# the deep one is chosen below: the firmware does not wake from that before it is told how (nomad/pm-rs).
+echo s2idle > /sys/power/mem_sleep 2>/dev/null
+# The power chip: the battery's gauge and charger, the power key and the clock; nothing waits for it. With the
+# file $L/by-hand neither it nor what puts the tablet to sleep is started: for trying a new build of them from
+# a shell first.
+[ -e "$L/by-hand" ] || load rk817_rs
+await '[ -e /dev/fb0 ]'
+[ -e /dev/fb0 ] && echo 0 > /sys/class/graphics/fbcon/cursor_blink 2>/dev/null   # a blinking cursor would refresh the panel forever
+if [ -e /dev/fb0 ] && [ $SCREEN = rockchip_ebc ]; then   # the C driver: a page of text, whose refresh also gives it the temperature
+  {
+    printf '\033[2J\033[H\n\n'
+    echo "   Supernote Nomad"; echo "   $(uname -sr), open-source screen driver ($SCREEN)"; echo
+    echo "   This text is drawn by Linux itself, without Android."; echo "   The tablet returns to Android by itself in about 3 minutes."; echo
+    dmesg | grep -iE "ebc|sy7636|panel|drm|nomad:" | tail -25 | cut -c1-110
+  } > /dev/tty0
+  # the power chip measures the panel temperature only while the rails are on, i.e. now, during the first refresh
+  usleep 400000; T2=$(($(cat /sys/class/hwmon/hwmon*/temp1_input 2>/dev/null | head -1) / 1000))
+  case "$T2" in [1-9]|[1-4][0-9])
+    if [ $SCREEN = rockchip_ebc ]; then echo $T2 > /sys/module/rockchip_ebc/parameters/temp_override
+    fi   # ours reads the sensor itself before every pass
+    T=$T2;;
+  esac
+  case "$T" in [1-9]|[1-4][0-9]) echo $T > /tmp/panel-temperature;; esac   # for screen-driver
+fi
+echo "nomad: screen and input are up" > /dev/kmsg
+save "after loading the screen modules" & SAVED=$!
+# Wi-Fi, in the background: nothing above waits for it. The file is the switch to keep the radio off.
+[ -e "$L/wifi-off" ] || [ "$(NOMAD_STATE=$L/settings settings get wifi)" = off ] || wifi > /tmp/wifi.log 2>&1 &
+# Bluetooth the same way, once it was switched on in Settings. Not with $L/by-hand (see above), and not if the last
+# start with it never got to its end.
+[ "$(NOMAD_STATE=$L/settings settings get bluetooth)" != on ] || [ -e "$L/by-hand" ] || [ -e "$L/bluetooth/starting" ] || bluetooth > /tmp/bluetooth.log 2>&1 &
+
+# The question at power-on: Linux or Android (nomad/bootmenu). What was chosen last time starts by itself
+# after 10 s. Without a screen nobody can answer, and the test behaviour below stands.
+if [ -e /dev/fb0 ] && command -v bootmenu > /dev/null; then
+  OS=$(bootmenu "$(cat $L/boot-choice 2>/dev/null)" 10)
+  [ -n "$L" ] && echo "$OS" > $L/boot-choice
+  if [ "$OS" != linux ]; then   # a plain restart: the boot control block was cleared above, so the bootloader starts Android
+    wait $SAVED; save "before Android"; umount /cache; reboot -f
+  fi
+  touch /tmp/stay
+  # Android's own storage, for writing: notebooks and documents are the same files in both systems (the desktop
+  # takes the folder if it is there). Android's kernel is far older than this one, so the file system is left the way
+  # a clean stop leaves it as soon as can be: its state is written down every 5 s, not every minute, and `restart`
+  # lets go of it. What is made here belongs to root and has no label of Android's; Android's side puts that right
+  # at its start (dev/android-boot-menu.sh).
+  for u in /sys/class/block/*/uevent; do grep -q '^PARTNAME=userdata$' "$u" && U=$(basename "$(dirname "$u")"); done
+  if [ -n "$U" ] && mkdir -p /android && mount -t f2fs -o rw,noatime /dev/$U /android; then
+    echo 5 > /sys/fs/f2fs/$U/cp_interval
+    echo "nomad: Android's storage is shared" > /dev/kmsg
+  fi
+  # This image got as far as asking, so a restart may come back to it: its checksum is what `restart` here and
+  # dev/android-boot-menu.sh on Android's side compare the recovery partition with before they send the bootloader to it.
+  [ -n "$L" ] && [ -n "$R" ] && (sha256sum < $R | cut -c1-64 > $L/boot-menu-image.new && mv $L/boot-menu-image.new $L/boot-menu-image) &
+  # The desktop, at once from what is kept on the tablet; only a first start, with nothing kept, waits for Wi-Fi
+  # (it joins about half a minute after power-on). Then one full redraw: the menu's black box otherwise stays
+  # on the page as a shadow.
+  echo "nomad: $OS chosen" > /dev/kmsg
+  (if ! [ -s $L/desktop.sqfs ] && ! ls $L/apk/*.apk > /dev/null 2>&1; then
+     for n in $(seq 30); do ip route | grep -q '^default' && break; sleep 1; done
+   fi
+   desktop > /tmp/desktop.log 2>&1; echo "nomad: desktop started" > /dev/kmsg; sleep 3; ebc-refresh) &
+  # Sleep: after a short press of the power key, when the cover closes, and after the minutes chosen in Settings
+  # (nomad/sleepd). The deep kind; the light one if the file asks for it or the firmware did not take its settings.
+  if ! [ -e "$L/by-hand" ]; then
+    [ -e "$L/light-sleep" ] || load rockchip_pm_rs
+    if [ -d /sys/module/rockchip_pm_rs ]; then
+      echo deep > /sys/power/mem_sleep; sleepd --mem > /tmp/sleepd.log 2>&1 &
+    else
+      sleepd > /tmp/sleepd.log 2>&1 &
+    fi
+  fi
+  # The clock in the power chip gives the time at the start (it is Android's too, and is only read here); the
+  # network puts it right whenever that is there.
+  (for n in $(seq 120); do ip route | grep -q '^default' && break; sleep 1; done; ntpd -n -q -p pool.ntp.org > /dev/null 2>&1) &
+fi
+
+# Without Linux chosen (no screen, so no menu): stay up for 3 minutes ("touch /tmp/stay" from a shell keeps it up),
+# saving the log every 30 s: but not once somebody uses the tablet, whose storage would be written to all day
+t=0
+while [ $t -lt 180 ] || [ "$OS" = linux ] || [ -e /tmp/stay ]; do
+  sleep 10; t=$((t + 10))
+  [ $((t % 30)) -eq 0 ] && [ ! -e /tmp/stay ] && save "after $t s"
+done
+save "before reboot"
+umount /android 2>/dev/null
+umount /cache
+reboot -f

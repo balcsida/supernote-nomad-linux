@@ -1,0 +1,62 @@
+#!/bin/sh
+# One sleep, tried from a shell, with everything about it written to /cache/mainline/sleep-test.log:
+#
+#   sleep-test [LEVEL] [STATE] [SECONDS]
+#
+# LEVEL    how far the kernel goes (/sys/power/pm_test): freezer, devices, platform, processors or core, each of
+#          which stops there, waits 5 s and comes back by itself; none (the default) is a real sleep. The light
+#          sleep has no processors and core steps (the kernel would sleep for real): refused for it
+# STATE    freeze (the default: the light sleep, Linux idles) or mem (the kind chosen in /sys/power/mem_sleep)
+# SECONDS  a real sleep is ended by the power chip's alarm after this long (20 if not given). 0: no alarm, only
+#          the power key or the cover wake the tablet
+#
+# The USB connection goes away while the tablet sleeps, so this carries on by itself and the shell that started
+# it may be cut off: read the log afterwards. Android's storage is taken off first (a sleep that never ends is
+# ended with the power key held, which must not find it mounted) and put back afterwards; if a program has a
+# file open there, nothing is tried.
+LOG=/cache/mainline/sleep-test.log
+LEVEL=${1:-none} STATE=${2:-freeze} SECS=${3:-20}
+if [ "$SLEEP_TEST" != inside ]; then
+  SLEEP_TEST=inside setsid "$0" "$@" > /dev/null 2>&1 < /dev/null &
+  echo "started; the log is $LOG"; exit 0
+fi
+say() { echo "$(date +%T) $*" >> $LOG; sync; }
+say "== $LEVEL $STATE, alarm after $SECS s; mem_sleep: $(cat /sys/power/mem_sleep); $(uname -r)"
+case "$STATE $(cat /sys/power/mem_sleep) $LEVEL" in freeze*processors|freeze*core|mem*"[s2idle]"*processors|mem*"[s2idle]"*core)
+  say "the light sleep has no step '$LEVEL': nothing tried"; exit 1;;
+esac
+ALARM=/sys/class/rtc/rtc0/wakealarm
+if [ $LEVEL = none ] && [ $SECS != 0 ] && ! [ -e $ALARM ]; then
+  say "no clock (rk817_rs not loaded?), so no alarm could end the sleep: not sleeping. SECONDS 0 sleeps without one"; exit 1
+fi
+DEV=$(awk '$2 == "/android" { print $1 }' /proc/mounts)
+if [ -n "$DEV" ]; then
+  sync
+  if umount /android 2>/dev/null; then BACK="mount -t f2fs -o rw,noatime $DEV /android"
+  elif mount -o remount,ro /android 2>/dev/null; then BACK="mount -o remount,rw /android"
+  else say "Android's storage is in use and could not be taken off: not sleeping"; exit 1
+  fi
+  say "Android's storage taken off"
+fi
+echo 1 > /sys/power/pm_debug_messages 2>/dev/null   # the kernel says in its log what each step of the sleep does
+echo $LEVEL > /sys/power/pm_test 2>/dev/null || say "pm_test does not take '$LEVEL'"
+if [ "$(sed 's/.*\[\(.*\)\].*/\1/' /sys/power/pm_test)" = $LEVEL ]; then
+  if [ $LEVEL = none ] && [ $SECS != 0 ]; then
+    echo 0 > $ALARM; echo +$SECS > $ALARM; say "alarm at $(cat $ALARM), now $(date +%s)"
+  fi
+  lines() { grep -E 'rk817|Cover' /proc/interrupts | tr -s ' ' | tr '\n' ';'; }
+  say "before: wakeup_count $(cat /sys/power/wakeup_count), interrupts $(lines)"
+  T=$(date +%s)
+  say "writing $STATE"
+  echo $STATE > /sys/power/state 2> /tmp/sleep-test.err; R=$?
+  say "back: exit $R $(cat /tmp/sleep-test.err), $(($(date +%s) - T)) s by the clock, woken by interrupt $(cat /sys/power/pm_wakeup_irq 2>&1)"
+  say "after: wakeup_count $(cat /sys/power/wakeup_count), interrupts $(lines)"
+  say "sleeps so far: $(cat /sys/power/suspend_stats/success) good, $(cat /sys/power/suspend_stats/fail) failed, last failure: $(cat /sys/power/suspend_stats/last_failed_dev) $(cat /sys/power/suspend_stats/last_failed_step) $(cat /sys/power/suspend_stats/last_failed_errno)"
+  echo 0 > $ALARM 2>/dev/null
+  dmesg | grep -E 'PM:|rk817|ebc|rockchip_pm|Freezing|Restarting|brcmf|dwc3|mmc|gpio-keys|wake|Wake' | tail -40 >> $LOG
+fi
+echo none > /sys/power/pm_test
+if [ -n "$BACK" ]; then
+  $BACK && echo 5 > /sys/fs/f2fs/$(basename $DEV)/cp_interval && say "Android's storage is back"
+fi
+say "== done"

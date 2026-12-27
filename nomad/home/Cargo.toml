@@ -1,0 +1,13 @@
+[package]
+name = "home"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+description = "The Nomad's first screen: the person's notebooks and documents, and the way to the other programs"
+
+[dependencies]
+ui = { path = "../ui" }
+
+[profile.release]
+strip = true
+panic = "abort"

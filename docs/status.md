@@ -1,0 +1,85 @@
+# What works and what does not
+
+State of the code in this repository. "Works" means it runs on my Nomad. "On the PC" means it has tests that
+pass but I have not seen it on the tablet. Nobody else has run any of this yet, as far as I know.
+
+The programs have their own, longer lists next to the stock software's features:
+[notes](../nomad/notes/PARITY.md), [settings](../nomad/settings/PARITY.md),
+[cloud sync](../nomad/sncloud/PARITY.md).
+
+## System
+
+| | State | Notes |
+|---|---|---|
+| Start from the `recovery` partition, Android untouched | works | |
+| Boot menu, Linux or Android | works | touch or pen; the last choice after 10 s |
+| Restart into either system from Linux | works | Settings, Power |
+| Deep sleep | works | since 26 December 2026. Longest so far about 99 minutes. Battery use asleep is not measured yet. Light sleep is the fallback: create `/cache/mainline/light-sleep` |
+| Power off from Linux | not working | restart into Android and power off there |
+| Power key, cover sensor | works | both put it to sleep and wake it. Pressing the key again within about a second only calls the sleep off |
+| Clock | works | the power chip's clock, shared with Android; corrected from the network |
+| Lock screen | not done | notebooks locked in the stock software stay locked: they do not open here, and there is no password prompt |
+| Replacing Android altogether | not tested | [replace-android.md](replace-android.md) |
+
+## Screen
+
+| | State | Notes |
+|---|---|---|
+| Picture, 16 greys, right way round | works | Rust driver `ebc_rs` |
+| Fast black-and-white path, greys in a second pass | works | |
+| Pen ink drawn by the driver itself | works | black ink; greys and white go the slower way |
+| Full refresh | works | a swipe up the right side strip, or Settings, Display |
+| Cleaning only the area where something was removed | works | used by the notes app |
+| Ghosting | partly | there is a cleaning step after changes, but I still see clearly more ghosting than under Android |
+| Turning the screen, by hand and by the sensor | works | |
+| A hovering pen changes nothing on screen | works | on purpose |
+| The PineNote C driver as a fallback | builds, switchable | needs a converted waveform, see `fw/README.md` |
+| Other panels, other waveform versions | not done | timings and sizes are the Nomad's, fixed in the source |
+
+## Input
+
+| | State | Notes |
+|---|---|---|
+| Pen: position, pressure, tilt, eraser end | works | the pen's side button is not mapped |
+| Touchscreen, several fingers | works | |
+| Hand on the glass ignored while the pen is near | works | tested with replayed input more than by hand |
+| Side strips: swipes, with what each does chosen in Settings | works | in our own programs |
+
+## Power and radio
+
+| | State | Notes |
+|---|---|---|
+| Battery level and charging state | works | |
+| Stop charging at 80 % | works | not watched over a whole discharge and recharge yet |
+| Wi-Fi, WPA2 | works | |
+| Wi-Fi, WPA3-only and company logins (802.1X) | not working | the driver and firmware cannot do WPA3 |
+| Bluetooth keyboards | on the tablet, not with a keyboard | the chip starts and finds devices; I have not paired a real keyboard yet, and not tried it after deep sleep |
+| USB | device mode only | shell and network to the PC; no host mode, no file transfer mode |
+
+## Programs
+
+| | State | Notes |
+|---|---|---|
+| Home screen with notebooks and documents | works | |
+| Notes: pens, erasers, lasso, layers, templates, pages, undo, export to PNG and PDF | works | details in its PARITY list |
+| Notes: open Supernote `.note` files | works | |
+| Notes: write a notebook of ours as a `.note` | works | the stock notes app opened one, wrote on it and erased parts of our lines |
+| Notes: write into an existing `.note` what was written on it here | works, little tested | done when the notebook is closed; keep a backup, I have not opened the result in the stock app yet. If a page cannot be written faithfully, the file is left alone and the writing stays in our own file next to it |
+| Handwriting: search and conversion to text | works, rough | offline. A draft to be corrected, not a transcript |
+| Planner: to-dos, calendar, digests | works | no reminders, no sync of to-dos and digests |
+| KOReader | works | packed separately, see [building.md](building.md) |
+| Reader: PDF and EPUB, contents, bookmarks, text size | works | no pen notes on documents (marked parts go to the digests), no search, no text selection; DRM books do not open |
+| Settings: Wi-Fi, display, date and time, side strips, battery, storage, cloud login, power | works | |
+| Cloud sync with Supernote Cloud | works with limits | download-only is the default and what I use. Two-way sync is written and tested against a stand-in server; look at the "What would change" page in Settings before trusting it with your account. The cloud's interface is not documented and can change |
+| Shared notebooks folder with Android | works | needs the Magisk script, see the install guide |
+| Other stock apps (mail and so on) | not done | |
+| Languages | English only | |
+
+## Known rough edges
+
+- The first start needs a shell to join Wi-Fi ([install-alongside.md](install-alongside.md), step 5).
+- The root file system is in memory. Anything installed by hand with `apk` is gone after a restart.
+- A forced power-off under Linux leaves Android's file system to be repaired by Android. Untested.
+- There is a root shell without a password on USB.
+- After deep sleep the PC does not get an answer from the tablet over USB until the connection is taken off and on
+  again. `sleepd` does that by itself.

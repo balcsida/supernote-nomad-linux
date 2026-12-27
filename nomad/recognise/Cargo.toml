@@ -1,0 +1,19 @@
+[package]
+name = "recognise"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+description = "Reads handwriting: pen strokes in, words with their places and other readings out"
+
+[dependencies]
+# Runs the ONNX model on the CPU, NEON included. Pure Rust. MIT OR Apache-2.0.
+rten = "0.28"
+rten-tensor = "0.28"
+
+[profile.release]
+strip = true
+panic = "abort"
+lto = true
+codegen-units = 1
+
+[workspace]

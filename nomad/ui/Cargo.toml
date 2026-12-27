@@ -1,0 +1,16 @@
+[package]
+name = "ui"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+description = "What the Nomad's own programs draw with: a canvas, a font, an on-screen keyboard, a text field, a Wayland window"
+
+[dependencies]
+fontdue = "0.9"
+# Keyboard layouts as the compositor describes them (XKB), in Rust alone.
+kbvm = { version = "0.2", default-features = false }
+# The allocator of every program that uses this crate (see lib.rs). It is C: build.sh gives
+# clang the headers.
+mimalloc = "3.7.3"
+wayland-client = "0.31"
+wayland-protocols = { version = "0.32", features = ["client"] }

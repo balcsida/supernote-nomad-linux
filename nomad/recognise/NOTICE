@@ -1,0 +1,10 @@
+recognise: Apache-2.0.
+
+Not in the crate, needed to run it:
+- model.onnx, letters.txt: made from PP-OCRv6 small/medium text recognition by the PaddlePaddle authors, Apache-2.0
+  (addresses in tools/fetch.list). Changed: the last layer keeps only the Latin letters (tools/trim.py).
+- words.tsv: word counts from the sentences of Tatoeba (https://tatoeba.org), CC BY 2.0 FR (tools/words.py).
+
+In the tests:
+- tests/line.txt: put together from letters of the UJI Pen Characters data set, version 2, by F. Prat, M. J. Castro,
+  D. Llorens, A. Marzal and J. M. Vilar, UCI Machine Learning Repository, CC BY 4.0. Changed: letters moved into a line, scaled.

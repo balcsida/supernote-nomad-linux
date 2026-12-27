@@ -1,0 +1,9 @@
+[target.aarch64-unknown-linux-musl]
+linker = "rust-lld"
+
+# ring (the cryptography under HTTPS) has parts in C and assembly. There is no gcc for the tablet
+# on the build machine, but clang builds for any target; ring's C needs no headers but clang's own.
+[env]
+CC_aarch64_unknown_linux_musl = "clang"
+AR_aarch64_unknown_linux_musl = "llvm-ar"
+CFLAGS_aarch64_unknown_linux_musl = "--target=aarch64-linux-musl -nostdlibinc"

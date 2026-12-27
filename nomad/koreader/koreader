@@ -1,0 +1,32 @@
+#!/bin/sh
+# KOReader on the tablet's desktop:   koreader [DOCUMENT or FOLDER]
+#
+# The program is Alpine's package, kept on the cache partition as one compressed image (made on the PC by
+# nomad/koreader/pack.sh) and mounted at the first start. What makes it fit this tablet is in the system's own
+# image: device/nomad next to this script's installed copy.
+set -e
+Q=/cache/mainline/koreader.sqfs K=/run/koreader OURS=/usr/local/share/koreader
+[ -d $K/koreader ] || { mkdir -p $K && mount -t squashfs -o loop,ro "${KOREADER_IMAGE:-$Q}" $K; }
+STATE=${NOMAD_STATE:-/cache/mainline/settings} FILES=${NOMAD_FILES:-/cache/mainline/files}
+export KO_HOME=$STATE/koreader KO_MULTIUSER=1 LC_ALL=en_US.UTF-8
+export LUA_PATH="$OURS/?.lua;;" LD_LIBRARY_PATH=$K/lib
+# A window as large as the screen, in Wayland's own way. No renderer of SDL's: device/nomad/wayland.lua says why.
+export SDL_VIDEO_DRIVER=wayland SDL_FULLSCREEN=1 SDL_RENDER_DRIVER=none SDL_APP_ID=koreader
+# Settings on the small cache partition; what is only kept for speed (pages laid out, covers) where there is room.
+if [ ! -e "$KO_HOME" ]; then
+  mkdir -p "$KO_HOME"
+  # Only what KOReader has to know from the start; how books look is set in device/nomad/device.lua.
+  printf 'return {\n    ["home_dir"] = "%s",\n    ["color_rendering"] = false,\n}\n' "$FILES/Document" > "$KO_HOME/settings.reader.lua"
+fi
+mkdir -p "$FILES/.koreader-cache"
+[ -L "$KO_HOME/cache" ] || { rm -rf "$KO_HOME/cache"; ln -s "$FILES/.koreader-cache" "$KO_HOME/cache"; }
+# The start changes folder below, so the document's path has to be whole.
+[ $# = 0 ] || set -- "$(realpath "$1")"
+cd $K/koreader
+# 85: KOReader asks to be started again (a changed setting), without the document it was given.
+while :; do
+  code=0
+  ./luajit -e 'package.preload.device = function() local d = require("device/nomad/device"); d:init(); return d end' reader.lua "$@" || code=$?
+  [ $code = 85 ] || exit $code
+  set --
+done

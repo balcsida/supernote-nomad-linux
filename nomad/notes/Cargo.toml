@@ -1,0 +1,29 @@
+[package]
+name = "notes"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+
+[dependencies]
+wayland-client = "0.31"
+wayland-protocols = { version = "0.32", features = ["client"] }
+# Packs the pictures of exported pages (PNG, PDF). Rust only.
+miniz_oxide = "0.8"
+# Makes exported pictures smaller, for who switches that on. Its packer (libdeflate) is C:
+# build.sh gives clang the headers.
+oxipng = { version = "10.2", default-features = false, features = ["parallel"] }
+# Reads handwriting; the project's own crate, and the model it needs is not part of it.
+recognise = { path = "../recognise" }
+# Reads and writes Supernote notebooks (.note); the project's own crate.
+snformat = { path = "../snformat" }
+# The typeface, the icons, the parts of screens and the keys to type with: shared by the
+# tablet's own programs.
+ui = { path = "../ui" }
+
+[dev-dependencies]
+# Reads a picture back, to see that the smaller one is the same picture.
+png = "0.18"
+
+[profile.release]
+strip = true
+panic = "abort"

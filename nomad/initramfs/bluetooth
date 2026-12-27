@@ -1,0 +1,48 @@
+#!/bin/sh
+# Starts Bluetooth, for keyboards: the chip's driver, which hands it its firmware, then BlueZ. `bluetooth off` stops
+# both, and the chip has no power any more. Done twice it does nothing. Settings runs it for the switch on its
+# Bluetooth page, and init at boot once it was switched on there; until then nothing of it is loaded.
+#   settings bluetooth list | search | pair ID | connect ID | disconnect ID | forget ID        what the page runs
+#   LD_LIBRARY_PATH=/usr/lib/bluetooth bluetoothctl show                                        BlueZ's own tool
+# BlueZ keeps the keyboards it is paired with, and the keys of each, in /cache/mainline/bluetooth (readable by root
+# only: never print or copy what is in it).
+export PATH=/usr/local/bin:/sbin:/bin:/usr/sbin:/usr/bin
+S=/run/bluetooth-state; mountpoint -q /cache && S=/cache/mainline/bluetooth
+log() { echo "bluetooth: $*" >&2; }
+off() {
+  pkill -x bluetoothd && for n in $(seq 30); do pgrep -x bluetoothd > /dev/null || break; sleep 0.1; done
+  modprobe -r hci_uart 2> /dev/null
+  rm -f $S/starting
+  ! [ -e /sys/class/bluetooth/hci0 ]
+}
+[ "$1" != off ] || { off; exit; }
+
+mkdir -p $S && chmod 700 $S
+# There until the chip has answered: if the tablet hangs before that, init does without Bluetooth at the next start.
+: > $S/starting; sync $S/starting
+echo "nomad: loading hci_uart" > /dev/kmsg
+# uhid and hidp are how the keys of low-energy and of classic keyboards come in.
+modprobe uhid; modprobe hidp; modprobe hci_uart
+for n in $(seq 50); do [ -e /sys/class/bluetooth/hci0 ] && break; sleep 0.1; done
+[ -e /sys/class/bluetooth/hci0 ] || { log "no radio; see dmesg | grep -iE 'bluetooth|hci|fe650000'"; off; exit 1; }
+
+# The D-Bus daemon, once for iwd and BlueZ: `wifi` does the same, maybe at the same moment.
+(flock 9; mkdir -p /run/dbus; dbus-uuidgen --ensure; pgrep -x dbus-daemon > /dev/null || dbus-daemon --system 9>&-) 9> /run/dbus.lock
+# Only what keyboards need: no sound, no network, no telephone. The libraries are BlueZ's own (see build.sh).
+mkdir -p /etc/bluetooth && printf '[General]\nName=Supernote Nomad\n' > /etc/bluetooth/main.conf
+pgrep -x bluetoothd > /dev/null || STATE_DIRECTORY=$S LD_LIBRARY_PATH=/usr/lib/bluetooth \
+  /usr/lib/bluetooth/bluetoothd -n -p autopair,policy,input,hog,gap,deviceinfo,battery,scanparam > /tmp/bluetoothd.log 2>&1 &
+
+# The chip has no address of its own stored: Android takes the one the bootloader passes on, and so do we. BlueZ
+# gets to see the radio, and switches it on, only once it has one.
+MAC=$(tr ' ' '\n' < /proc/cmdline | sed -n 's/^androidboot.productbtmac=//p' | sed 's/[^0-9A-Fa-f]//g; s/../&:/g; s/:$//')
+[ -n "$MAC" ] || log "the boot loader passed no address for the chip"
+for n in $(seq 40); do
+  settings bluetooth list > /dev/null 2>&1 && break
+  [ -n "$MAC" ] && sleep 0.2 | LD_LIBRARY_PATH=/usr/lib/bluetooth bluetoothctl -t 2 mgmt.public-addr "$MAC" > /dev/null 2>&1
+  sleep 0.3
+done
+settings bluetooth list > /dev/null || { log "the radio did not come on; see /tmp/bluetoothd.log and dmesg"; off; exit 1; }
+# Nothing of it wakes the tablet: a keyboard in the same bag presses its own keys.
+for w in /sys/bus/serial/devices/serial*/power/wakeup; do [ ! -e "$w" ] || echo disabled > "$w"; done
+rm -f $S/starting

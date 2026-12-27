@@ -1,0 +1,11 @@
+[package]
+name = "snformat"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+description = "Reads and writes the notebooks (.note) of Ratta's Supernote tablets"
+
+[dependencies]
+# Reads a user's own template, which is a PNG. Pure Rust all the way down (its inflate is
+# miniz_oxide/fdeflate), so it builds for the tablet without a C compiler. MIT OR Apache-2.0.
+png = "0.18"

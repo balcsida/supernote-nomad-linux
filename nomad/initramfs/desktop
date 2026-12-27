@@ -1,0 +1,210 @@
+#!/bin/sh
+# Starts a Wayland desktop (sway) with our home screen (nomad/home) on the test system:   desktop [unix-time]
+# Rnote instead:   APP=rnote desktop
+#
+# The desktop's programs come from an image kept on the cache partition (see below); the person's files are
+# on that partition too. Everything else is in memory and a restart removes it.
+# The packages come over Wi-Fi when the tablet is on a network (see wifi), and so does the time: the tablet
+# has no clock yet (the PMIC with the clock is not described). Without Wi-Fi they come through the PC over
+# USB: it must be running   python3 dev/apk-proxy.py   and the PC's   date +%s   is passed the first time.
+set -e
+[ -n "$1" ] && date -s "@$1" > /dev/null
+# The desktop's programs (the compositor and what it needs: 300 MB, most of it one graphics library) are Alpine
+# packages. They are installed once, into a root of their own in memory, and that root is then kept on the
+# cache partition as one compressed read-only image. Every later start mounts the image and lays it under
+# our own folders, which takes a second where installing took 15 to 20; what the image holds is read into
+# memory as it is used and stays there, so nothing runs slower for it.
+PKGS="sway swaybg foot seatd eudev font-dejavu grim mesa-dri-gallium squashfs-tools"
+D=/run/desk Q=/cache/mainline/desktop.sqfs
+FOR=$(echo "$PKGS $(cat /etc/alpine-release)" | sha256sum | cut -c1-16)   # what the image was made for
+mountpoint -q /cache && mkdir -p /cache/mainline/apk && ln -sfn /cache/mainline/apk /etc/apk/cache
+# From the package files kept on the tablet if they are enough, else from the network. Fetching needs the right
+# year (certificates), and the tablet has no clock of its own: init asks the network for the time in the
+# background, so wait for that a little. shortcut: no route at all means the test cable, whose computer may run a proxy.
+KEPT=; ls /etc/apk/cache/*.apk > /dev/null 2>&1 && KEPT=--no-network
+add() {
+  [ -n "$KEPT" ] && apk add --no-network "$@" && return
+  ip route | grep -q '^default' || export https_proxy=http://172.16.42.2:8080
+  for n in $(seq 20); do [ "$(date +%Y)" -ge 2026 ] && break; sleep 1; done
+  apk add "$@"
+}
+under() {   # lays the root in $D under ours, folder by folder: where both have a file, ours is the one seen
+  modprobe overlay && mkdir -p /run/over && mount -t tmpfs none /run/over || return 1
+  for d in usr lib bin sbin etc var; do
+    [ -d $D/$d ] || continue
+    mkdir -p /run/over/$d/up /run/over/$d/work
+    mount -t overlay overlay -o lowerdir=/$d:$D/$d,upperdir=/run/over/$d/up,workdir=/run/over/$d/work /$d || return 1
+  done
+  # the groups and users the packages made for themselves (seat, input, video...)
+  for f in group passwd; do
+    [ -e $D/etc/$f ] && awk -F: '!seen[$1]++' /etc/$f $D/etc/$f > /run/over/$f && cat /run/over/$f > /etc/$f
+  done
+  :
+}
+if ! command -v sway > /dev/null; then
+  mkdir -p $D
+  if [ -s $Q ] && [ "$(cat $Q.for 2>/dev/null)" = "$FOR" ] && mount -t squashfs -o loop,ro $Q $D; then
+    cat $Q > /dev/null &   # into memory in one go, ahead of the programs that will ask for pieces of it
+    under || echo "desktop: could not lay the kept image under the system" >&2
+  elif add --root $D --initdb --keys-dir /etc/apk/keys --repositories-file /etc/apk/repositories --cache-dir /etc/apk/cache $PKGS && under; then
+    # Keep it for next time, quietly in the background (half a minute of one core). Only then do the package
+    # files go: storage is small, and until the image is whole they are what the next start needs.
+    if mountpoint -q /cache; then
+      (nice -n 19 mksquashfs $D $Q.new -comp zstd -Xcompression-level 15 -b 1M -no-xattrs -noappend -quiet -no-progress > /tmp/mksquashfs.log 2>&1 &&
+         mv $Q.new $Q && echo "$FOR" > $Q.for && rm -f /etc/apk/cache/*.apk || rm -f $Q.new) &
+    fi
+  fi
+  # shortcut: if neither worked (no overlay, a broken image), install into the running system as before; remove with the old path once the image has proved itself
+  command -v sway > /dev/null || add $PKGS
+fi
+[ "${APP%% *}" != rnote ] || command -v rnote > /dev/null || add rnote
+# The compositor draws with the GPU (Mali-G52, driver panfrost): it turns every picture by a quarter for the panel,
+# which the CPU is slow at (measured 2026-12-26, strip to panel for a whole new page: 89 ms against 105, and 40
+# against 70 ms of CPU time). At its full speed whenever it works: the voltage is the same for all of them, and
+# it sleeps 50 ms later. GPU=0, or no GPU there: the CPU.
+[ "$GPU" = 0 ] || modprobe panfrost
+if [ "$GPU" != 0 ] && [ -e /dev/dri/renderD128 ]; then
+  for f in /sys/class/devfreq/*gpu*; do cat $f/max_freq > $f/min_freq; done
+else
+  export WLR_RENDERER=pixman
+fi
+mkdir -p /dev/shm /run/user/0 /root/.config/sway /root/.config/glib-2.0/settings /etc/udev/rules.d && chmod 700 /run/user/0
+mountpoint -q /dev/shm || mount -t tmpfs shm /dev/shm
+
+# E-ink: the panel draws pure black and white at once and greys only in a slower second pass. So whatever can be
+# black and white is kept that way (letters without grey edges, strong outlines), and nothing moves by itself.
+cat > /etc/fonts/local.conf <<'FONTS'
+<?xml version="1.0"?>
+<!DOCTYPE fontconfig SYSTEM "fonts.dtd">
+<fontconfig>
+  <match target="font">
+    <edit name="antialias" mode="assign"><bool>false</bool></edit>
+    <edit name="hinting" mode="assign"><bool>true</bool></edit>
+    <edit name="hintstyle" mode="assign"><const>hintfull</const></edit>
+  </match>
+</fontconfig>
+FONTS
+for v in 3.0 4.0; do
+  mkdir -p /root/.config/gtk-$v
+  cat > /root/.config/gtk-$v/settings.ini <<'GTK'
+[Settings]
+gtk-theme-name=HighContrast
+gtk-enable-animations=0
+gtk-cursor-blink=0
+gtk-cursor-theme-name=none
+gtk-overlay-scrolling=0
+gtk-font-rendering=manual
+gtk-xft-antialias=0
+gtk-xft-hinting=1
+gtk-xft-hintstyle=hintfull
+GTK
+done
+# libinput averages a pen's last positions. The screen driver draws the pen's ink from the raw ones, and the
+# notebook has to draw the very same pixels.
+mkdir -p /etc/libinput
+printf '[Nomad pen]\nMatchName=Wacom I2C Digitizer\nAttrTabletSmoothing=0\n' > /etc/libinput/local-overrides.quirks
+# A pointer theme whose one picture is a single clear dot.
+mkdir -p /usr/share/icons/none/cursors
+printf 'Xcur\020\000\000\000\000\000\001\000\001\000\000\000\002\000\375\377\030\000\000\000\034\000\000\000\044\000\000\000\002\000\375\377\030\000\000\000\001\000\000\000\001\000\000\000\001\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000' > /usr/share/icons/none/cursors/default
+for name in left_ptr pointer text crosshair cell grab grabbing; do ln -sf default /usr/share/icons/none/cursors/$name; done
+cat > /root/.config/gtk-4.0/gtk.css <<'CSS'
+/* E-ink: black on white only. Every grey costs the panel a slow second pass. */
+:root {
+  --window-bg-color: #fff; --window-fg-color: #000;
+  --view-bg-color: #fff; --view-fg-color: #000;
+  --headerbar-bg-color: #fff; --headerbar-fg-color: #000; --headerbar-backdrop-color: #fff;
+  --sidebar-bg-color: #fff; --sidebar-fg-color: #000; --sidebar-backdrop-color: #fff;
+  --secondary-sidebar-bg-color: #fff; --secondary-sidebar-fg-color: #000; --secondary-sidebar-backdrop-color: #fff;
+  --card-bg-color: #fff; --card-fg-color: #000;
+  --popover-bg-color: #fff; --popover-fg-color: #000;
+  --dialog-bg-color: #fff; --dialog-fg-color: #000;
+  --overview-bg-color: #fff; --overview-fg-color: #000;
+  --thumbnail-bg-color: #fff; --thumbnail-fg-color: #000;
+  --accent-bg-color: #000; --accent-fg-color: #fff; --accent-color: #000;
+  --border-opacity: 1; --dim-opacity: 1;
+}
+/* Buttons are tinted with a little of the text colour: white instead, and black when pressed or switched on.
+   Not Rnote's colour swatches, whose background is the colour they stand for. */
+button:not(.colorsetter):not(.colorpad) { background-color: #fff; background-image: none; }
+button:not(.colorsetter):not(.colorpad):active, button:not(.colorsetter):not(.colorpad):checked { background-color: #000; color: #fff; }
+CSS
+# Rnote: no dot under the pen tip while drawing (the ink is there), no scrolling that runs on after the finger.
+cat > /root/.config/glib-2.0/settings/keyfile <<'RNOTE'
+[com/github/flxzt/rnote]
+is-maximized=true
+show-drawing-cursor=false
+inertial-scrolling=false
+RNOTE
+# Pen and touchscreen are one surface: with a common group, the hand on the glass is ignored while the pen is near.
+cat > /etc/udev/rules.d/90-nomad.rules <<'UDEV'
+ACTION!="remove", SUBSYSTEM=="input", ATTRS{name}=="Nomad touchscreen", ENV{LIBINPUT_DEVICE_GROUP}="nomad-screen"
+ACTION!="remove", SUBSYSTEM=="input", ATTRS{name}=="Wacom I2C Digitizer", ENV{LIBINPUT_DEVICE_GROUP}="nomad-screen"
+UDEV
+# Only input and display devices: a full trigger would load every driver the device tree names, untested ones too.
+pidof udevd > /dev/null || {
+  udevd --daemon
+  udevadm trigger --action=add --subsystem-match=input --subsystem-match=drm
+  udevadm settle -t 20
+}
+# What the settings app keeps: the time zone, the screen driver's settings, which way up the screen is.
+export NOMAD_STATE=/cache/mainline/settings
+TZ=$(settings get tz) && [ -n "$TZ" ] && export TZ
+settings apply || true
+cat > /root/.config/sway/config <<'SWAY'
+xwayland disable
+output * bg #ffffff solid_color
+# KOReader asks for the whole screen too early, before its window is there, and would share it with the home screen.
+for_window [app_id="koreader"] fullscreen enable
+default_border none
+font pango:DejaVu Sans 12
+# A pointer left standing where the pen last was only collects shadows.
+seat * hide_cursor 500
+# No pointer picture at all: a pen that hovers must not change the screen.
+seat * xcursor_theme none
+# Upright: the panel itself lies on its side. The notebook's round-arrow button switches between the two.
+# Pen and fingers are turned with the picture only when they are tied to the screen.
+output DPI-1 transform 270
+input type:touch map_to_output DPI-1
+input type:tablet_tool map_to_output DPI-1
+# The side strips are no touchscreen; strip-swipe below reads them itself.
+input "0:0:Nomad_side_strips" events disabled
+SWAY
+settings sway >> /root/.config/sway/config
+# The person's files: notebooks in Note, documents in Document, as Supernote Cloud has them. They survive a
+# restart if the cache partition is there (init mounts it).
+export NOMAD_FILES=/cache/mainline/files
+mountpoint -q /cache || export NOMAD_FILES=/root/files
+# Android's own storage instead, when init could mount it: the same files in both systems.
+[ -d /android/media/0/Note ] && export NOMAD_FILES=/android/media/0
+# Once: what earlier versions kept elsewhere moves here (the synced folder with its sync state, the notebooks).
+if [ ! -d $NOMAD_FILES ] && [ -d /cache/mainline/settings/notebooks ]; then mv /cache/mainline/settings/notebooks $NOMAD_FILES; fi
+mkdir -p $NOMAD_FILES/Note $NOMAD_FILES/Document
+for old in /cache/mainline/*.notes; do
+  [ -e "$old" ] && [ ! -e "$NOMAD_FILES/Note/$(basename "$old")" ] && mv "$old" $NOMAD_FILES/Note/
+done
+# The home screen starts the other programs: first of all, before it shows itself, the notebook or document
+# that was opened last, unless Settings, Power says not to. Another one instead:   APP="notes /tmp/test.notes" desktop
+echo "exec ${APP:-home}" >> /root/.config/sway/config
+# Turns the screen with the tablet while Settings, Display says so; it leaves by itself without the
+# sensor. Started by sway, whose socket it needs for the turning.
+echo "exec autorotate 2> /tmp/autorotate.log" >> /root/.config/sway/config
+# gl: GTK's software renderer paints Rnote's strokes as pink blocks (4.24 with Rnote 0.13).
+# keyfile: settings in a plain file, there is no settings service running.
+export XDG_RUNTIME_DIR=/run/user/0 LIBSEAT_BACKEND=seatd HOME=/root
+export GSK_RENDERER=gl GSETTINGS_BACKEND=keyfile ADW_DEBUG_HIGH_CONTRAST=1
+pidof seatd > /dev/null || { seatd -g root > /tmp/seatd.log 2>&1 & for n in 1 2 3 4 5 6 7 8 9 10; do [ -e /run/seatd.sock ] && break; sleep 0.1; done; }
+pidof sway > /dev/null || sway > /tmp/sway.log 2>&1 &
+# The side strips. Their swipes belong to the program in front, which gets them as keys from the compositor
+# (see strip-swipe) and does what Settings, "Side strips" says: unless chosen otherwise, up the right strip
+# redraws the whole panel, which clears the shadows e-ink collects; in notes the left strip is undo (down) and
+# redo (up) and down the right one is the menu; in the reader the left strip turns the pages.
+# shortcut: a program that is not one of ours (APP=foot, APP=rnote) gets four keys it does not know, and no
+# refresh; give it a loop over strip-swipe's lines again if one is ever used for more than a try.
+strips=$(grep -l "side strips" /sys/class/input/event*/device/name | head -n 1)
+# The charge limit chosen in Settings, Battery: the power chip does not keep it over a restart.
+limit=$(sed -n 's/^charge_limit=//p' /cache/mainline/settings/settings.txt 2>/dev/null | tail -1)
+case "$limit" in [1-9][0-9]|100) echo "$limit" > /sys/class/power_supply/rk817-battery/charge_control_end_threshold 2>/dev/null;; esac
+if [ -n "$strips" ] && ! pidof strip-swipe > /dev/null; then
+  modprobe uinput 2>/dev/null
+  strip-swipe "/dev/input/$(basename "${strips%/device/name}")" --keys > /dev/null 2> /tmp/strips.log &
+fi

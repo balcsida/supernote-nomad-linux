@@ -1,0 +1,11 @@
+#!/bin/sh
+# iwd hands what it learns of the network it joined to a program called resolvconf: the name servers as one
+# record ("wlan0.dns") and the search domain as another ("wlan0.domain"), in either order. This is it.
+# shortcut: every record of every network ends up in /etc/resolv.conf; install openresolv when two networks disagree.
+D=/run/resolvconf; mkdir -p $D
+case "$1" in
+  -a) cat > "$D/$(basename "$2")" ;;
+  -d) rm -f "$D/$(basename "$2")" ;;
+  *) exit 0 ;;
+esac
+cat $D/* > /etc/resolv.conf 2>/dev/null || : > /etc/resolv.conf

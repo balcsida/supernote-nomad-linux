@@ -1,0 +1,31 @@
+# Things you bring yourself (see docs/building.md and fw/README.md). Never commit them:
+# the kernel source is big, and the firmware and waveform files are not ours to share.
+/linux*
+/fw/*
+!/fw/README.md
+/tools/hrdl/
+*.wbf
+*.img
+
+# Downloads and build output
+/dl
+/build*
+/out*
+target/
+*.o
+*.ko
+*.cmd
+*.dwo
+*.mod
+*.mod.c
+*.rmeta
+modules.order
+Module.symvers
+__pycache__/
+
+# Notebooks and pictures made while testing
+*.note
+*.notes
+*.mark
+*.ppm
+!/nomad/notes/fixtures/*.note

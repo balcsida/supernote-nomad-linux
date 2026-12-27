@@ -1,0 +1,16 @@
+The reader's own code is under the Apache License 2.0 (see LICENSE). The program also contains
+two files of hyphenation patterns that are not, built into it by the crate hypher (MIT or
+Apache-2.0, https://github.com/typst/hypher):
+
+Hungarian (patterns/hyph-hu.tex, in the program as tries/hu.bin)
+  Copyright (C) 2003 Bence Nagy
+  Under the MPL 1.1, the GPL 2.0 or the LGPL 2.1, at your option; used here under the Mozilla
+  Public License 1.1, https://www.mozilla.org/en-US/MPL/1.1/
+  Its source form is available under the terms of that license, unchanged, at
+  https://github.com/typst/hypher/blob/main/patterns/hyph-hu.tex and
+  https://github.com/hyphenation/tex-hyphen (hyph-hu.tex).
+
+American English (patterns/hyph-en-us.tex, in the program as tries/en.bin)
+  Copyright (C) 1990, 2004, 2005 Gerard D.C. Kuiken
+  Copying and distribution of this file, with or without modification, are permitted in any
+  medium without royalty provided the copyright notice and this notice are preserved.

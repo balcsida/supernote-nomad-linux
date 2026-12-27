@@ -1,0 +1,80 @@
+Linux for the Supernote Nomad
+Copyright 2026 the authors of this repository
+
+This project is not affiliated with, endorsed by or supported by Ratta. "Supernote", "Nomad" and "Chauvet"
+are Ratta's names and are used only to say which device the project is for. Nothing of Ratta's software,
+firmware or artwork is included.
+
+Licenses of our own work: see the table in README.md. In short, the kernel modules, the kernel patches and
+two small tools are GPL-2.0, the KOReader files are AGPL-3.0, the device tree is GPL-2.0+ or MIT, everything else is Apache-2.0.
+
+Work by others that is in this repository
+-----------------------------------------
+
+nomad/patches-7.4/ebc-and-nomad-on-7.4.patch, nomad/patches/nomad-eink.patch
+  Patches on the Linux kernel. The 7.4 patch carries, unchanged except for the port to 7.4 and the changes its
+  header lists, the PineNote e-ink driver (rockchip_ebc, drm_epd_helper), the EBC device tree node and
+  pinenote_defconfig from https://git.sr.ht/~hrdl/linux, branch v6.19_pinenote.
+  Copyright (C) 2021-2022 Samuel Holland <samuel@sholland.org>
+  Copyright (C) 2025 hrdl <git@hrdl.eu>
+  with work by Maximilian Weigand. GPL-2.0 (drm_epd_helper.c: GPL-2.0 OR MIT), as their file headers say.
+  The other hunks change files of the Linux kernel, GPL-2.0, copyright their authors.
+
+nomad/ebc-rs
+  Our own Rust driver. Its register layout and sequences follow the C driver above. GPL-2.0.
+
+nomad/input-rs, nomad/pmic-rs
+  Our own Rust drivers, written after the kernel's C drivers cyttsp5.c, wacom_i2c.c and rk817_charger.c
+  (GPL-2.0, copyright their authors). GPL-2.0.
+
+nomad/ui/font/AtkinsonHyperlegibleNext-Regular.ttf, AtkinsonHyperlegibleNext-Bold.ttf
+  Atkinson Hyperlegible Next. Copyright 2020-2024 The Atkinson Hyperlegible Next Project Authors
+  (https://github.com/googlefonts/atkinson-hyperlegible-next). SIL Open Font License 1.1, text in
+  nomad/ui/font/AtkinsonHyperlegibleNext-OFL.txt. Unchanged.
+
+nomad/ui/font/Phosphor.ttf, Phosphor-used.ttf
+  Phosphor Icons 2.1.1. Copyright (c) 2020-2021 Phosphor Icons (https://phosphoricons.com). MIT, text in
+  nomad/ui/font/Phosphor-LICENSE.txt. Phosphor-used.ttf is a subset made with nomad/ui/font/used-icons.sh.
+
+nomad/pm-rs
+  Our own Rust driver, written after Rockchip's rockchip_pm_config.c and rockchip_sip.c (GPL-2.0, copyright
+  Rockchip). GPL-2.0.
+
+nomad/koreader, dev/koreader-from-android.lua
+  Our own device files, built on KOReader's (https://github.com/koreader/koreader, AGPL-3.0). AGPL-3.0, text in
+  LICENSES/AGPL-3.0.txt. KOReader itself is not included.
+
+nomad/recognise/model
+  model.onnx and letters.txt are made from PP-OCRv6 by the PaddlePaddle authors, Apache-2.0, changed: the last
+  layer keeps only Latin letters. words.tsv holds word counts from the sentences of Tatoeba
+  (https://tatoeba.org), CC BY 2.0 FR. More, and the source of the test line (UJI Pen Characters, CC BY 4.0), in
+  nomad/recognise/NOTICE.
+
+nomad/reader
+  The program contains hyphenation patterns under licenses of their own, see nomad/reader/NOTICE.
+
+nomad/snformat
+  Our own code. The decoder of notebook bitmaps is a port of RattaRleDecoder and RattaRleX2Decoder from
+  supernote-tool (https://github.com/jya-dev/supernote-tool, Apache-2.0, Copyright (c) 2021 jya), by way of
+  supernote-typescript (https://github.com/philips/supernote-typescript, Apache-2.0). The layout of stroke
+  records follows supernote-typescript's description.
+
+nomad/sncloud
+  Our own code. What it knows of the cloud's interface comes from reading these clients; no code is copied:
+  supernote-cloud (https://github.com/rnbennett/supernote-cloud, Apache-2.0),
+  sncloud (https://github.com/julianprester/sncloud, Apache-2.0),
+  sncloud-go (https://github.com/altessa-s/sncloud-go, MIT),
+  send-to-supernote (https://github.com/j-raghavan/send-to-supernote, MIT).
+
+Work by others that is fetched, not included
+--------------------------------------------
+
+- The Linux kernel source (GPL-2.0), fetched by you.
+- Alpine Linux's minirootfs and packages (iwd, dbus, BlueZ, readline, ncurses, expat, wireless-regdb and others at build time;
+  sway, Mesa and others on the tablet), under their own licenses. An image you build contains them. If you
+  pass an image on, their licenses apply to you, the GPL's source offer included.
+- The Rust crates in the Cargo.lock files, listed with their licenses in docs/dependencies.md.
+- hrdl's waveform tools from https://git.sr.ht/~hrdl/pinenote-dist (see fw/README.md), only for the optional
+  C driver.
+- The Wi-Fi and Bluetooth firmware and the panel's waveform, which belong to Broadcom, Ratta and E Ink and come from your own
+  tablet. Do not add them to a fork of this repository.

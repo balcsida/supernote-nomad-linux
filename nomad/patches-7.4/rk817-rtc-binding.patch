@@ -1,0 +1,12 @@
+diff --git a/rust/bindings/bindings_helper.h b/rust/bindings/bindings_helper.h
+index 247e01d..d7e4178 100644
+--- a/rust/bindings/bindings_helper.h
++++ b/rust/bindings/bindings_helper.h
+@@ -109,6 +109,7 @@
+ #include <linux/random.h>
+ #include <linux/refcount.h>
+ #include <linux/regulator/consumer.h>
++#include <linux/rtc.h>
+ #include <linux/sched.h>
+ #include <linux/security.h>
+ #include <linux/serdev.h>

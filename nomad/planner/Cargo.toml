@@ -1,0 +1,21 @@
+[package]
+name = "planner"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+
+[dependencies]
+ui = { path = "../ui" }
+# iCalendar files read and written, repeating events counted out, time zones by any of their names.
+calcard = { version = "0.3", default-features = false }
+chrono = { version = "0.4", default-features = false, features = ["std"] }
+# The world's time zones and their summer times, in the program: the tablet has no list of its own.
+chrono-tz = "0.10"
+png = "0.18"
+# HTTPS as sncloud has it: certificates come along, the cryptography is ring's (C and assembly, built by clang).
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+ureq = { version = "3", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots"] }
+
+[profile.release]
+strip = true
+panic = "abort"

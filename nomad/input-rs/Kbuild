@@ -1,0 +1,1 @@
+obj-m := truetouch_rs.o wacom_pen_rs.o
