@@ -116,7 +116,6 @@ plain `boot-recovery`.
 `dev/cycle.sh` does this from the PC, with the tablet in Android:
 
 ```sh
-adb push dev/reboot-recovery-once.sh /data/local/tmp/     # once, and again whenever the file changes
 sh dev/cycle.sh
 ```
 
@@ -128,19 +127,15 @@ What it does, in order:
 2. It erases a waiting `boot-recovery` at the start of `misc`, removes the proof of the old image
    (`/cache/mainline/boot-menu-image`) and sets the menu's own choice to Linux for this start.
 3. It pushes the image, writes it to `recovery` with `dd`, reads it back and compares the checksum.
-4. It checks that the start of `misc` is empty and that the helper on the tablet is the one in this repository.
+4. It pushes the helper, and checks that it arrived whole and that the start of `misc` is empty.
    If any check fails it stops with "CHECK FAILED, not restarting".
 5. It runs the helper, which restarts the tablet into `recovery` once.
 6. It waits for the Linux system's USB network (`dev/testnet.sh`).
 
-The helper, `dev/reboot-recovery-once.sh`, is the careful part. It asks the kernel directly for a restart "into
+The helper, `tools/reboot-recovery.rs`, is the careful part. It asks the kernel directly for a restart "into
 recovery", which sets only a register that the boot loader reads once. `misc` stays empty. If the new image
-does not start, hold the power button until the tablet restarts, and it starts Android.
-
-The helper has a requirement that you may not meet: it calls `python3` inside a Linux root folder at
-`/data/linux/alpine` on the Android side (it needs two system calls that Android's own tools do not offer).
-I had such a folder from earlier experiments. Setting one up is not scripted here, and replacing this with a
-small program of its own is on my list.
+does not start, hold the power button until the tablet restarts, and it starts Android. The build makes it as
+`out-7.4/reboot-recovery`, a single file that needs nothing else on the tablet.
 
 Without the helper there is `adb reboot recovery`. I used it for the first test images. Android then writes
 `boot-recovery` into `misc`, and the boot loader starts the recovery partition at every start until

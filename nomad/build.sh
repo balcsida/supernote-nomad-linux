@@ -78,6 +78,8 @@ mkdir -p $O/rootfs/lib/firmware/brcm && cp fw/brcm/brcmfmac43456-sdio.* fw/brcm/
 for t in nomad/strip-swipe/strip_swipe nomad/autorotate/autorotate nomad/sleepd/sleepd tools/ebc-refresh tools/i2cxfer tools/evinject; do   # our small tools, no dependencies
   rustc --edition 2021 -O --target aarch64-unknown-linux-musl -C linker=rust-lld -C strip=symbols -o $O/rootfs/usr/local/bin/$(basename $t | tr _ -) $t.rs
 done
+# For Android's side, not in the image: dev/cycle.sh puts it on the tablet to start the image once.
+rustc --edition 2021 -O --target aarch64-unknown-linux-musl -C linker=rust-lld -C strip=symbols -o $O/reboot-recovery tools/reboot-recovery.rs
 # Two things our programs use are C: mimalloc (every program's allocator, in nomad/ui) and libdeflate (under
 # oxipng, in notes). There is no gcc for the tablet here, but clang builds for any target once it has the C
 # library's headers: Alpine's musl-dev, as the programs are linked against musl. Pinned, and checked.
