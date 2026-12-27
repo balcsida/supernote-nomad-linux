@@ -157,25 +157,23 @@ A good start looks like this: a few seconds after Android disappears from USB, t
 a touch the last choice starts. `cycle.sh` sets that to Linux for this start.
 
 `testnet.sh` wants NetworkManager's `nmcli` and `sudo` without a password. If your PC has neither, set the
-address by hand: [shell.md](shell.md).
+address by hand: [shell.md](shell.md). You need it for a shell and for a download
+through the PC, not for a first start over Wi-Fi.
 
 ## 5. The first start of the desktop
 
 The image holds the kernel, the drivers and our programs. The Wayland compositor (sway) and what it needs are
-Alpine packages, about 300 MB unpacked, and are fetched on the first start. That needs a network, and on the
-first start the tablet knows no Wi-Fi network yet, so the first start needs a shell ([shell.md](shell.md)).
+Alpine packages, about 110 MB to download, and are fetched on the first start.
 
-Either join your Wi-Fi from the shell and start the desktop:
+After you choose Linux in the menu, the screen shows the Wi-Fi networks in reach. Tap yours, type the password, and
+when it says "Connected" tap "Download". The home screen appears by itself when it is done. If the download
+fails, the same page comes back and says so. The cross in the corner restarts into Android.
 
-```sh
-iwctl station wlan0 scan; iwctl station wlan0 get-networks
-iwctl --passphrase PASSWORD station wlan0 connect NAME
-desktop
-```
+![The first start asks for a network](screenshots/first-start.png)
 
-Or, without Wi-Fi, let the tablet fetch through the PC over USB. On the PC run `python3 dev/apk-proxy.py`
-(it forwards to Alpine's package mirror and nothing else), then on the tablet `desktop UNIXTIME`, with the
-PC's `date +%s` as the number: so that the downloads see the right date.
+Without Wi-Fi the tablet can fetch through the PC over USB. With the PC's address set (`dev/testnet.sh` does it), run
+`python3 dev/apk-proxy.py` on the PC (it forwards to Alpine's package mirror and nothing else), then tap
+"Download through the PC".
 
 After the first start the packages are kept on the cache partition as one image
 (`/cache/mainline/desktop.sqfs`), and every later start takes it from there. Wi-Fi networks you joined are kept

@@ -4,9 +4,9 @@
 #
 # The desktop's programs come from an image kept on the cache partition (see below); the person's files are
 # on that partition too. Everything else is in memory and a restart removes it.
-# The packages come over Wi-Fi when the tablet is on a network (see wifi), and so does the time: the tablet
-# has no clock yet (the PMIC with the clock is not described). Without Wi-Fi they come through the PC over
-# USB: it must be running   python3 dev/apk-proxy.py   and the PC's   date +%s   is passed the first time.
+# The packages come over Wi-Fi when the tablet is on a network (see wifi; at a first start init asks for one on
+# the screen). Without Wi-Fi they come through the PC over USB: it must be running   python3 dev/apk-proxy.py
+# unix-time (the PC's   date +%s) sets the clock, should the power chip's be wrong.
 set -e
 [ -n "$1" ] && date -s "@$1" > /dev/null
 # The desktop's programs (the compositor and what it needs: 300 MB, most of it one graphics library) are Alpine
@@ -19,7 +19,7 @@ D=/run/desk Q=/cache/mainline/desktop.sqfs
 FOR=$(echo "$PKGS $(cat /etc/alpine-release)" | sha256sum | cut -c1-16)   # what the image was made for
 mountpoint -q /cache && mkdir -p /cache/mainline/apk && ln -sfn /cache/mainline/apk /etc/apk/cache
 # From the package files kept on the tablet if they are enough, else from the network. Fetching needs the right
-# year (certificates), and the tablet has no clock of its own: init asks the network for the time in the
+# year (certificates): should the power chip's clock have lost it, init asks the network in the
 # background, so wait for that a little. shortcut: no route at all means the test cable, whose computer may run a proxy.
 KEPT=; ls /etc/apk/cache/*.apk > /dev/null 2>&1 && KEPT=--no-network
 add() {

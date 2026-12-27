@@ -225,6 +225,8 @@ enum Act {
     AutoSleep(&'static str),
     /// Documents are opened with KOReader, or with our reader: read by `home`.
     Koreader(bool),
+    /// The first start: on to the download of the desktop.
+    Download,
     /// The tablet's start opens what was opened last, or the files: read by `home`.
     OpenLast(bool),
 }
@@ -485,6 +487,8 @@ pub struct Settings {
     /// page the key led to.
     typing: bool,
     running: bool,
+    /// The first start's Wi-Fi page and nothing else (see `Settings::first`).
+    first: bool,
 }
 
 /// A swipe along a side strip for people: the arrow that shows its way, its name in a row
@@ -944,10 +948,28 @@ impl Settings {
             pen: None,
             typing: false,
             running: true,
+            first: false,
         };
         settings.load();
         settings.ask_system();
         settings
+    }
+
+    /// The Wi-Fi page alone, for the first start: there is no desktop yet, and Wi-Fi is what it comes over.
+    /// `again` after a download that failed.
+    fn first(sys: System, store: Store, again: bool) -> Self {
+        let mut settings = Self::new(sys, store);
+        settings.first = true;
+        if again {
+            settings.said = "The download did not finish. Check the network and try again.".into();
+        }
+        settings.load();
+        settings
+    }
+
+    /// Whether Wi-Fi has joined a network and has its address, as last heard.
+    fn joined(&self) -> bool {
+        self.facts.station.as_deref().and_then(|show| wifi::property(show, "State")).as_deref() == Some("connected")
     }
 
     /// Asks the system what the page shows, on a thread of its own; `hear` takes the answer.
@@ -1038,20 +1060,32 @@ impl Settings {
 
     /// The pages of the list at the left, each with its icon.
     fn side(&self) -> Vec<(&'static str, Page)> {
+        let shown = if self.first { 1 } else { usize::MAX };
         // Until iwd has answered, the radio's device says whether Wi-Fi is on.
         let radio = self.facts.station.as_ref().map_or(self.sys.exists(WLAN), |show| !show.is_empty());
         let (level, state, ..) = self.facts.battery.unwrap_or_default();
         // The battery has a page only where the power chip has a driver.
         let battery = self.sys.exists(BATTERY).then(|| (battery_icon(level, state == "Charging"), Page::Battery));
         let first = [(if radio { "wifi-high" } else { "wifi-slash" }, Page::Wifi), (if self.sys.exists(RADIO) { "bluetooth" } else { "bluetooth-slash" }, Page::Bluetooth), ("device-tablet", Page::Display), ("arrows-down-up", Page::Strips), ("clock", Page::Time), ("cloud", Page::Cloud), ("hard-drive", Page::Storage)];
-        first.into_iter().chain(battery).chain([("power", Page::Power), ("info", Page::About)]).collect()
+        first.into_iter().chain(battery).chain([("power", Page::Power), ("info", Page::About)]).take(shown).collect()
     }
 
     /// Makes the page's items from the kept settings and from what the system said last.
     fn load(&mut self) {
         let upright = self.turns % 2 == 1;
         self.items = match self.page.clone() {
-            Page::Wifi => self.wifi_items(),
+            Page::Wifi => {
+                let mut items = self.wifi_items();
+                if self.first {
+                    let (note, button) = if self.joined() {
+                        ("Linux now gets its desktop from the internet, about 110 MB. This happens only once.", ("Download", Act::Download, true))
+                    } else {
+                        ("Linux gets its desktop from the internet once, about 110 MB. Join a network for it. Without Wi-Fi it can come through a PC on the USB cable.", ("Download through the PC", Act::Download, false))
+                    };
+                    items.splice(1..1, [Item::Note(note), Item::Buttons(vec![button])]);
+                }
+                items
+            }
             Page::Network(name) => {
                 let seen = self.air.iter().find(|network| network.name == name);
                 let (known, joined) = (self.known.contains(&name), seen.is_some_and(|network| network.connected));
@@ -1634,6 +1668,7 @@ impl Settings {
                 }
                 None => self.said = "Write the date like 2026-12-25 and the time like 14:30.".into(),
             },
+            Act::Download => self.running = false,
             Act::Restart(android) => {
                 let out = self.sys.run("restart", if android { &["android"] } else { &[] });
                 if !out.ok {
@@ -1739,7 +1774,11 @@ impl Settings {
         // the page that is shown at the end.
         let synced = matches!(doing, Doing::Cloud(false));
         let said: String = match (doing, output.ok) {
-            (Doing::Join(name), true) => format!("Joined {name}."),
+            (Doing::Join(name), true) => {
+                // Its address may take a moment longer.
+                self.looks = 2;
+                format!("Joined {name}.")
+            }
             (Doing::Join(name), false) => format!("Could not join {name}. Check the password, or move closer and try again."),
             (Doing::WifiOn, ok) => {
                 let on = self.sys.run("iwctl", &["device", "wlan0", "set-property", "Powered", "on"]);
@@ -1929,6 +1968,8 @@ impl Settings {
         self.leave();
         match self.page.back() {
             Some(page) => self.open(page),
+            // Without a desktop there is nothing behind this page but the other system.
+            None if self.first => self.ask = Self::sure(&Act::Restart(true)).map(|question| (question, Act::Restart(true))),
             None => self.running = false,
         }
     }
@@ -2220,6 +2261,32 @@ impl App for Settings {
     }
 }
 
+/// `settings first [again]`: before there is a desktop, on the bare panel. Asks for a network if none is joined,
+/// then says that the desktop is on its way; whoever called it fetches it then.
+fn first(sys: System, store: Store, again: bool) -> io::Result<()> {
+    let mut page = Settings::first(sys, store, again);
+    page.look(&Page::Wifi);
+    page.load();
+    if again || !page.joined() {
+        // A search at once; its list is on the page a few seconds later.
+        page.sys.run("iwctl", &["station", "wlan0", "scan"]);
+        page.looks = 2;
+        ui::panel::run(&mut page)?;
+    }
+    ui::panel::show(&coming(), Rect::new(0, 0, ui::panel::PAGE.0, ui::panel::PAGE.1))
+}
+
+/// The picture while the desktop is fetched: nothing on it moves, it stays until the desktop draws over it.
+fn coming() -> Image {
+    let (width, height) = ui::panel::PAGE;
+    let mut image = Image::new(width, height);
+    let mut canvas = image.canvas();
+    canvas.fill(Rect::new(0, 0, width, height), WHITE);
+    canvas.text("Getting the desktop", 152, 620, TITLE, BLACK);
+    canvas.lines(Rect::new(152, 720, width - 2 * 152, 0), "This takes a few minutes and happens only once. Leave the tablet on. The files appear by themselves.", BODY, BLACK);
+    image
+}
+
 fn main() {
     let sys = System::new();
     let mut store = Store::open(std::env::var_os("NOMAD_STATE").map_or(sys.file("/cache/mainline/settings"), Into::into));
@@ -2228,6 +2295,13 @@ fn main() {
         [] => {
             ui::text::warm();   // the fonts are read on threads while the first page is made
             if let Err(e) = ui::window::run(Settings::new(sys, store), "Settings", "settings") {
+                eprintln!("settings: {e}");
+                std::process::exit(1);
+            }
+        }
+        ["first", ref rest @ ..] if matches!(rest, [] | ["again"]) => {
+            ui::text::warm();
+            if let Err(e) = first(sys, store, !rest.is_empty()) {
                 eprintln!("settings: {e}");
                 std::process::exit(1);
             }
@@ -2258,7 +2332,7 @@ fn main() {
             }
         }
         _ => {
-            eprintln!("usage: settings | settings get NAME | settings set NAME VALUE | settings sway | settings apply | settings sync | settings status | settings wifi on|off | settings bluetooth on|off|list|search|pair ID|connect ID|disconnect ID|forget ID");
+            eprintln!("usage: settings | settings first [again] | settings get NAME | settings set NAME VALUE | settings sway | settings apply | settings sync | settings status | settings wifi on|off | settings bluetooth on|off|list|search|pair ID|connect ID|disconnect ID|forget ID");
             std::process::exit(2);
         }
     }

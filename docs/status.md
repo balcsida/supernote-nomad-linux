@@ -77,7 +77,7 @@ The programs have their own, longer lists next to the stock software's features:
 
 ## Known rough edges
 
-- The first start needs a shell to join Wi-Fi ([install-alongside.md](install-alongside.md), step 5).
+- The first start needs a network, or a PC that passes the download on ([install-alongside.md](install-alongside.md), step 5).
 - The root file system is in memory. Anything installed by hand with `apk` is gone after a restart.
 - A forced power-off under Linux leaves Android's file system to be repaired by Android. Untested.
 - There is a root shell without a password on USB.

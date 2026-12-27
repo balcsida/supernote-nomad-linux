@@ -2065,3 +2065,42 @@ fn koreader_is_offered_for_documents_where_it_is() {
     tablet.tap(row);
     assert!(tablet.row(row).2 == Tail::Switch(true) && tablet.file("cache/mainline/settings/settings.txt").contains("documents=koreader\n"));
 }
+
+/// Only the Wi-Fi page, before there is a desktop: join, then on to the download.
+#[test]
+fn the_first_start_asks_for_a_network() {
+    let mut tablet = Tablet::new();
+    let made = |tablet: &Tablet, again| Settings::first(System::at(&tablet.root, tablet.root.join("bin")), Store::open(tablet.root.join("cache/mainline/settings")), again);
+    tablet.app = made(&tablet, false);
+    tablet.app.settle();
+    tablet.app.draw(&mut tablet.screen.canvas());
+    // No other page to go to, and without a network only the way through the PC.
+    assert_eq!(tablet.app.side().len(), 1);
+    assert!(!tablet.app.joined());
+    assert_eq!(tablet.labels()[..3], ["Wi-Fi", "Download through the PC", "Home"]);
+    tablet.shot("first-asks");
+    // The corner leads to the other system, after a question; "Cancel" stays.
+    let corner = tablet.app.hot.back.unwrap();
+    tablet.touch((corner.x + corner.w / 2, corner.y + corner.h / 2));
+    assert!(tablet.app.words().contains("Restart into Android?") && tablet.app.running());
+    tablet.answer(false);
+    assert!(tablet.app.ask.is_none() && tablet.app.running() && tablet.file("restarts").is_empty());
+
+    tablet.tap("Home");
+    tablet.type_text("Hunter2.wifi");
+    tablet.tap("Join");
+    tablet.wait();
+    assert!(tablet.app.joined() && tablet.app.running());
+    assert_eq!((tablet.app.said.as_str(), &tablet.labels()[..3]), ("Joined Home.", &["Wi-Fi", "Download", "Home"][..]));
+    tablet.shot("first-joined");
+    tablet.tap("Download");
+    assert!(!tablet.app.running());
+    if let Some(folder) = std::env::var_os("SETTINGS_SHOTS") {
+        fs::write(PathBuf::from(folder).join("first-coming.ppm"), coming().canvas().ppm()).unwrap();
+    }
+
+    // After a download that failed it says so, on a network or not.
+    tablet.app = made(&tablet, true);
+    tablet.app.settle();
+    assert!(tablet.app.said.contains("did not finish") && tablet.labels()[1] == "Download");
+}

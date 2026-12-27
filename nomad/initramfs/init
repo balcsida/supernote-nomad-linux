@@ -169,14 +169,23 @@ if [ -e /dev/fb0 ] && command -v bootmenu > /dev/null; then
   # This image got as far as asking, so a restart may come back to it: its checksum is what `restart` here and
   # dev/android-boot-menu.sh on Android's side compare the recovery partition with before they send the bootloader to it.
   [ -n "$L" ] && [ -n "$R" ] && (sha256sum < $R | cut -c1-64 > $L/boot-menu-image.new && mv $L/boot-menu-image.new $L/boot-menu-image) &
-  # The desktop, at once from what is kept on the tablet; only a first start, with nothing kept, waits for Wi-Fi
-  # (it joins about half a minute after power-on). Then one full redraw: the menu's black box otherwise stays
-  # on the page as a shadow.
+  # The desktop, at once from what is kept on the tablet. A first start has nothing kept and fetches it: over a
+  # network that iwd knows (it joins about half a minute after power-on), else the screen asks for one. The screen
+  # asks again for as long as there is no desktop. Then one full redraw: the menu's black box otherwise stays on
+  # the page as a shadow.
   echo "nomad: $OS chosen" > /dev/kmsg
   (if ! [ -s $L/desktop.sqfs ] && ! ls $L/apk/*.apk > /dev/null 2>&1; then
-     for n in $(seq 30); do ip route | grep -q '^default' && break; sleep 1; done
+     for n in $(seq 15); do timeout 2 iwctl station wlan0 show > /dev/null 2>&1 && break; sleep 1; done
+     if ls $L/iwd 2>/dev/null | grep -qE '\.(psk|open)$'; then
+       for n in $(seq 30); do ip route | grep -q '^default' && break; sleep 1; done
+     fi
+     NOMAD_STATE=$L/settings settings first
    fi
-   desktop > /tmp/desktop.log 2>&1; echo "nomad: desktop started" > /dev/kmsg; sleep 3; ebc-refresh) &
+   desktop > /tmp/desktop.log 2>&1
+   until command -v sway > /dev/null; do
+     sleep 3; NOMAD_STATE=$L/settings settings first again; desktop >> /tmp/desktop.log 2>&1
+   done
+   echo "nomad: desktop started" > /dev/kmsg; sleep 3; ebc-refresh) &
   # Sleep: after a short press of the power key, when the cover closes, and after the minutes chosen in Settings
   # (nomad/sleepd). The deep kind; the light one if the file asks for it or the firmware did not take its settings.
   if ! [ -e "$L/by-hand" ]; then
