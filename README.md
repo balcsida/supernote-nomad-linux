@@ -92,3 +92,6 @@ The screen works because of the PineNote community's open e-ink driver (Samuel H
 hrdl). The kernel patch here carries their C driver, and the Rust driver follows its register layout.
 The `.note` format and the cloud's interface are known from the open-source projects named in
 `nomad/snformat/src/lib.rs` and `nomad/sncloud/src/cloud.rs`.
+
+Thank you so much to [lowhopena](https://www.reddit.com/user/lowhopena) from Reddit for the help and for all the
+info about the Nomad. Stopping the charge at 80% and showing the battery's health were lowhopena's ideas as well.
