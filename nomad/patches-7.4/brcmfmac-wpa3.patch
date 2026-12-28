@@ -1,0 +1,345 @@
+WPA3 for brcmfmac with the Nomad's Wi-Fi chip (BCM43456, Broadcom firmware 7.45.96.203).
+The firmware leaves the SAE login to userspace, like the Cypress firmware brcmfmac already knows, but with other
+commands: the iovar assoc_mgr_cmd, and the events JOIN_START and AUTH. It reports "extsae" for that, which brcmfmac
+took for "sae " (the firmware does the login by itself), so iwd waited forever.
+It also remembers the last PMKID and skips SAE by itself, so that is dropped when userspace asks for a full login.
+The commands and their layout are as in Broadcom's bcmdhd driver (GPL-2.0), the code is new.
+Needs a supplicant that can do external authentication: tested with iwd 3.12.
+diff --git a/drivers/net/wireless/broadcom/brcm80211/brcmfmac/cfg80211.c b/drivers/net/wireless/broadcom/brcm80211/brcmfmac/cfg80211.c
+index 46714d871..95c65f4bd 100644
+--- a/drivers/net/wireless/broadcom/brcm80211/brcmfmac/cfg80211.c
++++ b/drivers/net/wireless/broadcom/brcm80211/brcmfmac/cfg80211.c
+@@ -2408,6 +2408,26 @@ static void brcmf_set_join_pref(struct brcmf_if *ifp,
+ 		bphy_err(drvr, "Set join_pref error (%d)\n", err);
+ }
+ 
++/* "extsae" firmware skips SAE by itself when it has a PMKID for the access point,
++ * while user-space, which asked for SAE, has no PMK to go with it.
++ */
++static void brcmf_extsae_forget_pmkid(struct brcmf_cfg80211_info *cfg,
++				      struct brcmf_if *ifp, const u8 *bssid)
++{
++	struct brcmf_pmk_list_le *list = &cfg->pmk_list;
++	u32 i, npmk = le32_to_cpu(list->npmk);
++
++	for (i = 0; i < npmk; i++) {
++		if (!ether_addr_equal(list->pmk[i].bssid, bssid))
++			continue;
++		list->pmk[i] = list->pmk[npmk - 1];
++		memset(&list->pmk[npmk - 1], 0, sizeof(list->pmk[0]));
++		list->npmk = cpu_to_le32(npmk - 1);
++		brcmf_fil_iovar_data_set(ifp, "pmkid_info", list, sizeof(*list));
++		return;
++	}
++}
++
+ static s32
+ brcmf_cfg80211_connect(struct wiphy *wiphy, struct net_device *ndev,
+ 		       struct cfg80211_connect_params *sme)
+@@ -2443,6 +2463,10 @@ brcmf_cfg80211_connect(struct wiphy *wiphy, struct net_device *ndev,
+ 	if (sme->bssid_hint)
+ 		sme->bssid = sme->bssid_hint;
+ 
++	if (brcmf_feat_is_enabled(ifp, BRCMF_FEAT_EXTSAE) &&
++	    sme->auth_type == NL80211_AUTHTYPE_SAE && sme->bssid)
++		brcmf_extsae_forget_pmkid(cfg, ifp, sme->bssid);
++
+ 	if (ifp->vif == cfg->p2p.bss_idx[P2PAPI_BSSCFG_PRIMARY].vif) {
+ 		/* A normal (non P2P) connection request setup. */
+ 		ie = NULL;
+@@ -7922,7 +7946,8 @@ static int brcmf_setup_wiphy(struct wiphy *wiphy, struct brcmf_if *ifp)
+ 			wiphy_ext_feature_set(wiphy,
+ 					      NL80211_EXT_FEATURE_SAE_OFFLOAD_AP);
+ 	}
+-	if (brcmf_feat_is_enabled(ifp, BRCMF_FEAT_SAE_EXT))
++	if (brcmf_feat_is_enabled(ifp, BRCMF_FEAT_SAE_EXT) ||
++	    brcmf_feat_is_enabled(ifp, BRCMF_FEAT_EXTSAE))
+ 		wiphy->features |= NL80211_FEATURE_SAE;
+ 	if (brcmf_feat_is_enabled(ifp, BRCMF_FEAT_FBT) ||
+ 	    brcmf_feat_is_enabled(ifp, BRCMF_FEAT_OKC))
+diff --git a/drivers/net/wireless/broadcom/brcm80211/brcmfmac/cyw/core.c b/drivers/net/wireless/broadcom/brcm80211/brcmfmac/cyw/core.c
+index e43cbd1fc..9ba0fbb03 100644
+--- a/drivers/net/wireless/broadcom/brcm80211/brcmfmac/cyw/core.c
++++ b/drivers/net/wireless/broadcom/brcm80211/brcmfmac/cyw/core.c
+@@ -9,6 +9,7 @@
+ #include <fwvid.h>
+ #include <fwil.h>
+ #include <fweh.h>
++#include <feature.h>
+ 
+ #include "vops.h"
+ #include "fwil_types.h"
+@@ -20,6 +21,9 @@
+ #define BRCMF_CYW_E_MGMT_FRAME_TXS_OC	190
+ #define BRCMF_CYW_E_LAST		197
+ 
++/* 802.11 authentication algorithm, as in the event message */
++#define BRCMF_AUTH_SAE			3
++
+ #define MGMT_AUTH_FRAME_DWELL_TIME	4000
+ #define MGMT_AUTH_FRAME_WAIT_TIME	(MGMT_AUTH_FRAME_DWELL_TIME + 100)
+ 
+@@ -98,6 +102,48 @@ static int brcmf_cyw_activate_events(struct brcmf_if *ifp)
+ 	return err;
+ }
+ 
++static int brcmf_extsae_pause(struct brcmf_if *ifp, u16 event)
++{
++	struct brcmf_assoc_mgr_cmd_le cmd = {
++		.length = cpu_to_le16(sizeof(cmd)),
++		.cmd = cpu_to_le16(BRCMF_ASSOC_MGR_CMD_PAUSE_ON_EVT),
++		.params = cpu_to_le16(event),
++	};
++	int err;
++
++	err = brcmf_fil_iovar_data_set(ifp, "assoc_mgr_cmd", &cmd, sizeof(cmd));
++	if (err)
++		bphy_err(ifp->drvr, "assoc_mgr_cmd pause %u failed: %d\n",
++			 event, err);
++	return err;
++}
++
++static int brcmf_extsae_auth_tx(struct brcmf_if *ifp, struct wireless_dev *wdev,
++				const u8 *buf, size_t len, u64 cookie)
++{
++	struct brcmf_assoc_mgr_cmd_le *cmd;
++	size_t cmd_len = sizeof(*cmd) + len;
++	int err;
++
++	cmd = kzalloc(cmd_len, GFP_KERNEL);
++	if (!cmd)
++		return -ENOMEM;
++
++	cmd->length = cpu_to_le16(len);
++	cmd->cmd = cpu_to_le16(BRCMF_ASSOC_MGR_CMD_SEND_AUTH);
++	memcpy((u8 *)cmd + offsetof(struct brcmf_assoc_mgr_cmd_le, params),
++	       buf, len);
++
++	err = brcmf_fil_iovar_data_set(ifp, "assoc_mgr_cmd", cmd, cmd_len);
++	if (err)
++		bphy_err(ifp->drvr, "Failed to send Auth frame: err=%d\n", err);
++
++	/* the firmware does not tell whether the frame was acknowledged */
++	cfg80211_mgmt_tx_status(wdev, cookie, buf, len, !err, GFP_KERNEL);
++	kfree(cmd);
++	return err;
++}
++
+ static
+ int brcmf_cyw_mgmt_tx(struct wiphy *wiphy, struct wireless_dev *wdev,
+ 		      struct cfg80211_mgmt_tx_params *params, u64 cookie)
+@@ -125,6 +171,9 @@ int brcmf_cyw_mgmt_tx(struct wiphy *wiphy, struct wireless_dev *wdev,
+ 
+ 	vif = container_of(wdev, struct brcmf_cfg80211_vif, wdev);
+ 
++	if (brcmf_feat_is_enabled(vif->ifp, BRCMF_FEAT_EXTSAE))
++		return brcmf_extsae_auth_tx(vif->ifp, wdev, buf, len, cookie);
++
+ 	reinit_completion(&vif->mgmt_tx);
+ 	clear_bit(BRCMF_MGMT_TX_ACK, &vif->mgmt_tx_status);
+ 	clear_bit(BRCMF_MGMT_TX_NOACK, &vif->mgmt_tx_status);
+@@ -205,6 +254,16 @@ brcmf_cyw_external_auth(struct wiphy *wiphy, struct net_device *dev,
+ 
+ 	ifp = netdev_priv(dev);
+ 	drvr = ifp->drvr;
++
++	if (brcmf_feat_is_enabled(ifp, BRCMF_FEAT_EXTSAE)) {
++		if (params->status == WLAN_STATUS_SUCCESS)
++			return brcmf_extsae_pause(ifp,
++						  BRCMF_ASSOC_MGR_EVENT_NONE);
++		bphy_err(drvr, "External authentication failed: status=%d\n",
++			 params->status);
++		return brcmf_fil_cmd_data_set(ifp, BRCMF_C_DISASSOC, NULL, 0);
++	}
++
+ 	if (params->status == WLAN_STATUS_SUCCESS) {
+ 		if (params->pmkid)
+ 			memcpy(auth_status.pmkid, params->pmkid,
+@@ -358,8 +417,88 @@ brcmf_notify_mgmt_tx_status(struct brcmf_if *ifp,
+ 	return 0;
+ }
+ 
++/* The firmware asks for SAE to be done; it waits until told to go on */
++static s32 brcmf_extsae_notify_join_start(struct brcmf_if *ifp,
++					  const struct brcmf_event_msg *e,
++					  void *data)
++{
++	struct brcmf_ext_auth_evt_le *evt = data;
++	struct cfg80211_external_auth_params params = {
++		.action = NL80211_EXTERNAL_AUTH_START,
++		.key_mgmt_suite = WLAN_AKM_SUITE_SAE,
++	};
++	int err;
++
++	if (e->datalen < sizeof(*evt))
++		return 0;	/* a join without external authentication */
++
++	params.ssid.ssid_len = min_t(u32, IEEE80211_MAX_SSID_LEN,
++				     le32_to_cpu(evt->ssid.SSID_len));
++	memcpy(params.ssid.ssid, evt->ssid.SSID, params.ssid.ssid_len);
++	memcpy(params.bssid, evt->bssid, ETH_ALEN);
++
++	/* before asking: the answer comes from another thread */
++	err = brcmf_extsae_pause(ifp, BRCMF_ASSOC_MGR_EVENT_AUTH_RESP);
++	if (!err)
++		err = cfg80211_external_auth_request(ifp->ndev, &params,
++						     GFP_KERNEL);
++	if (err) {
++		bphy_err(ifp->drvr, "Ext Auth request failed (%d)\n", err);
++		brcmf_fil_cmd_data_set(ifp, BRCMF_C_DISASSOC, NULL, 0);
++	}
++	return err;
++}
++
++/* The access point's SAE frame: the event has all that follows the header */
++static s32 brcmf_extsae_notify_auth(struct brcmf_if *ifp,
++				    const struct brcmf_event_msg *e, void *data)
++{
++	struct brcmf_cfg80211_info *cfg = ifp->drvr->config;
++	struct ieee80211_mgmt *mgmt;
++	struct brcmu_chan ch;
++	u32 chanspec;
++	size_t len = offsetof(struct ieee80211_mgmt, u) + e->datalen;
++	int err;
++
++	if (e->auth_type != BRCMF_AUTH_SAE || !e->datalen)
++		return 0;
++
++	err = brcmf_fil_iovar_int_get(ifp, "chanspec", &chanspec);
++	if (err)
++		return err;
++	ch.chspec = chanspec;
++	cfg->d11inf.decchspec(&ch);
++
++	mgmt = kzalloc(len, GFP_KERNEL);
++	if (!mgmt)
++		return -ENOMEM;
++
++	mgmt->frame_control = cpu_to_le16(IEEE80211_STYPE_AUTH);
++	memcpy(mgmt->da, ifp->mac_addr, ETH_ALEN);
++	memcpy(mgmt->sa, e->addr, ETH_ALEN);
++	memcpy(mgmt->bssid, e->addr, ETH_ALEN);
++	memcpy(&mgmt->u, data, e->datalen);
++
++	cfg80211_rx_mgmt(&ifp->vif->wdev,
++			 ieee80211_channel_to_frequency(ch.control_ch_num,
++							ch.band == BRCMU_CHAN_BAND_2G ?
++							NL80211_BAND_2GHZ :
++							NL80211_BAND_5GHZ),
++			 0, (u8 *)mgmt, len, NL80211_RXMGMT_FLAG_EXTERNAL_AUTH);
++	kfree(mgmt);
++	return 0;
++}
++
+ static void brcmf_cyw_register_event_handlers(struct brcmf_pub *drvr)
+ {
++	if (brcmf_feat_is_enabled(drvr->iflist[0], BRCMF_FEAT_EXTSAE)) {
++		brcmf_fweh_register(drvr, BRCMF_E_JOIN_START,
++				    brcmf_extsae_notify_join_start);
++		brcmf_fweh_register(drvr, BRCMF_E_AUTH,
++				    brcmf_extsae_notify_auth);
++		return;
++	}
++
+ 	brcmf_fweh_register(drvr, BRCMF_E_EXT_AUTH_REQ,
+ 			    brcmf_cyw_notify_ext_auth_req);
+ 	brcmf_fweh_register(drvr, BRCMF_E_EXT_AUTH_FRAME_RX,
+diff --git a/drivers/net/wireless/broadcom/brcm80211/brcmfmac/cyw/fwil_types.h b/drivers/net/wireless/broadcom/brcm80211/brcmfmac/cyw/fwil_types.h
+index 669564382..45205cbc0 100644
+--- a/drivers/net/wireless/broadcom/brcm80211/brcmfmac/cyw/fwil_types.h
++++ b/drivers/net/wireless/broadcom/brcm80211/brcmfmac/cyw/fwil_types.h
+@@ -83,5 +83,42 @@ struct brcmf_mf_params_le {
+ 	u8 data[] __counted_by_le(len);
+ };
+ 
++#define BRCMF_ASSOC_MGR_CMD_PAUSE_ON_EVT	0
++#define BRCMF_ASSOC_MGR_CMD_SEND_AUTH		3
++
++/* parameters of BRCMF_ASSOC_MGR_CMD_PAUSE_ON_EVT */
++#define BRCMF_ASSOC_MGR_EVENT_NONE		0 /* also resumes */
++#define BRCMF_ASSOC_MGR_EVENT_AUTH_RESP		1
++
++/**
++ * struct brcmf_assoc_mgr_cmd_le - "assoc_mgr_cmd" iovar of "extsae" firmware
++ *
++ * @version: version of the structure, 0
++ * @length: length of the structure, or of the frame for SEND_AUTH
++ * @cmd: BRCMF_ASSOC_MGR_CMD_*
++ * @params: value, or for SEND_AUTH the start of the frame with its header
++ */
++struct brcmf_assoc_mgr_cmd_le {
++	__le16 version;
++	__le16 length;
++	__le16 cmd;
++	__le16 params;
++};
++
++/**
++ * struct brcmf_ext_auth_evt_le - data of JOIN_START from "extsae" firmware
++ *
++ * @ssid: network to authenticate with
++ * @bssid: access point to authenticate with
++ * @key_mgmt_suite: AKM suite
++ * @status: status
++ */
++struct brcmf_ext_auth_evt_le {
++	struct brcmf_ssid_le ssid;
++	u8 bssid[ETH_ALEN];
++	__le32 key_mgmt_suite;
++	__le32 status;
++};
++
+ #endif /* CYW_FWIL_TYPES_H_ */
+ 
+diff --git a/drivers/net/wireless/broadcom/brcm80211/brcmfmac/feature.c b/drivers/net/wireless/broadcom/brcm80211/brcmfmac/feature.c
+index cc19e5e7e..65fa904d0 100644
+--- a/drivers/net/wireless/broadcom/brcm80211/brcmfmac/feature.c
++++ b/drivers/net/wireless/broadcom/brcm80211/brcmfmac/feature.c
+@@ -45,6 +45,7 @@ static const struct brcmf_feat_fwcap brcmf_fwcap_map[] = {
+ 	{ BRCMF_FEAT_SAE, "sae " },
+ 	{ BRCMF_FEAT_FWAUTH, "idauth" },
+ 	{ BRCMF_FEAT_SAE_EXT, "sae_ext" },
++	{ BRCMF_FEAT_EXTSAE, "extsae" },
+ 	{ BRCMF_FEAT_FBT, "fbt " },
+ 	{ BRCMF_FEAT_OKC, "okc" },
+ };
+@@ -250,6 +251,11 @@ static void brcmf_feat_firmware_capabilities(struct brcmf_if *ifp)
+ 			ifp->drvr->feat_flags |= BIT(id);
+ 		}
+ 	}
++
++	/* "extsae " also matches "sae ", which is another feature */
++	if ((ifp->drvr->feat_flags & BIT(BRCMF_FEAT_EXTSAE)) &&
++	    strncmp(caps, "sae ", 4) && !strnstr(caps, " sae ", sizeof(caps)))
++		ifp->drvr->feat_flags &= ~BIT(BRCMF_FEAT_SAE);
+ }
+ 
+ /**
+@@ -379,6 +385,7 @@ bool brcmf_feat_is_enabled(struct brcmf_if *ifp, enum brcmf_feat_id id)
+ {
+ 	return (ifp->drvr->feat_flags & BIT(id));
+ }
++BRCMF_EXPORT_SYMBOL_GPL(brcmf_feat_is_enabled);
+ 
+ bool brcmf_feat_is_quirk_enabled(struct brcmf_if *ifp,
+ 				 enum brcmf_feat_quirk quirk)
+diff --git a/drivers/net/wireless/broadcom/brcm80211/brcmfmac/feature.h b/drivers/net/wireless/broadcom/brcm80211/brcmfmac/feature.h
+index 8165a286b..afce411b9 100644
+--- a/drivers/net/wireless/broadcom/brcm80211/brcmfmac/feature.h
++++ b/drivers/net/wireless/broadcom/brcm80211/brcmfmac/feature.h
+@@ -32,6 +32,7 @@
+  * DUMP_OBSS: Firmware has capable to dump obss info to support ACS
+  * SCAN_V2: Version 2 scan params
+  * SAE_EXT: SAE authentication handled by user-space supplicant
++ * EXTSAE: as SAE_EXT, with the commands of Broadcom's own firmware
+  */
+ #define BRCMF_FEAT_LIST \
+ 	BRCMF_FEAT_DEF(MBSS) \
+@@ -60,6 +61,7 @@
+ 	BRCMF_FEAT_DEF(PMKID_V2) \
+ 	BRCMF_FEAT_DEF(PMKID_V3) \
+ 	BRCMF_FEAT_DEF(SAE_EXT) \
++	BRCMF_FEAT_DEF(EXTSAE) \
+ 	BRCMF_FEAT_DEF(FBT) \
+ 	BRCMF_FEAT_DEF(OKC)
+ 

@@ -179,7 +179,7 @@ After the first start the packages are kept on the cache partition as one image
 (`/cache/mainline/desktop.sqfs`), and every later start takes it from there. Wi-Fi networks you joined are kept
 too (`/cache/mainline/iwd`). From then on Settings, Wi-Fi does the same from the screen.
 
-Wi-Fi limits: WPA2 only. WPA3-only networks and company logins (802.1X) do not work.
+WPA2 and WPA3 networks work, company logins (802.1X) do not.
 
 ## 6. The menu at every power-on
 

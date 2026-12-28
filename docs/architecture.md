@@ -35,7 +35,7 @@ The other half of the boot menu runs on Android: `dev/android-boot-menu.sh`, sta
 
 | Part | Where | What it does |
 |---|---|---|
-| Kernel patch | `nomad/patches-7.4` | The PineNote community's C e-ink driver brought to 7.4, the panel's timings, small fixes to the SY7636A and cyttsp5 drivers, and the C headers our Rust modules need |
+| Kernel patch | `nomad/patches-7.4` | The PineNote community's C e-ink driver brought to 7.4, the panel's timings, small fixes to the SY7636A and cyttsp5 drivers, WPA3 for the Wi-Fi driver, and the C headers our Rust modules need |
 | Device tree | `nomad/rk3566-supernote-nomad.dts` | Describes only what Linux uses. Supply rails stay as the boot loader set them |
 | Config | `nomad/nomad.config` | Added on top of `pinenote_defconfig` from the patch |
 | `ebc_rs` | `nomad/ebc-rs` | The screen driver. A change is first shown in black and white on a fast path, greys follow in a second pass after a pause. It can draw the pen's ink itself, before any program has seen the stroke. It also answers the requests of the C driver (`rockchip_ebc`) it replaces |

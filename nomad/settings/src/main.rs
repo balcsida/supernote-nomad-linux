@@ -1356,7 +1356,7 @@ impl Settings {
             items.push(go("wifi-slash", name, "Out of reach", Page::Network(name.clone())));
         }
         items.push(go("", "Join a hidden network", "", Page::Hidden));
-        items.push(Item::Note("Networks that only allow WPA3 cannot be joined yet."));
+        items.push(Item::Note("Networks with a company login cannot be joined yet."));
         items
     }
 

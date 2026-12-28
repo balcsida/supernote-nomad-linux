@@ -292,7 +292,7 @@ mod tests {
         }
         y = heading(&mut canvas, y, "Other networks");
         row(&mut canvas, Rect::new(0, y, 1404, ROW), &Row { label: "Join a hidden network", tail: Tail::Go, ..Row::default() });
-        y = note(&mut canvas, y + ROW, "Networks that only allow WPA3 cannot be joined yet.");
+        y = note(&mut canvas, y + ROW, "Networks with a company login cannot be joined yet.");
         let parts = choice(&mut canvas, Rect::new(MARGIN, y + 40, 1404 - 2 * MARGIN, 104), &["Fine", "Ink", "Marker", "Nib"], 1, BODY);
         assert_eq!(parts.len(), 4);
         button(&mut canvas, Rect::new(MARGIN, y + 180, 380, 112), "Forget", Look::Plain);

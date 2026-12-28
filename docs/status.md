@@ -52,7 +52,8 @@ The programs have their own, longer lists next to the stock software's features:
 | Battery level and charging state | works | |
 | Stop charging at 80 % | works | not watched over a whole discharge and recharge yet |
 | Wi-Fi, WPA2 | works | |
-| Wi-Fi, WPA3-only and company logins (802.1X) | not working | the driver and firmware cannot do WPA3 |
+| Wi-Fi, WPA3 | works | with a change to the driver; tested against one access point, not after deep sleep or while roaming |
+| Wi-Fi, company logins (802.1X) | not working | there is no page for it |
 | Bluetooth keyboards | on the tablet, not with a keyboard | the chip starts and finds devices; I have not paired a real keyboard yet, and not tried it after deep sleep |
 | USB | device mode only | shell and network to the PC; no host mode, no file transfer mode |
 

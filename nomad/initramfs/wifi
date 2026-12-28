@@ -15,8 +15,7 @@ mkdir -p /etc/iwd
 # The D-Bus daemon, once for iwd and BlueZ: `bluetooth` does the same, maybe at the same moment.
 (flock 9; mkdir -p /run/dbus; dbus-uuidgen --ensure; pgrep -x dbus-daemon > /dev/null || dbus-daemon --system 9>&-) 9> /run/dbus.lock
 # shortcut: iwd's own address handling, and our four-line /sbin/resolvconf for the name servers it is given
-# SaeDisable: this chip's driver cannot do WPA3's way of logging in, and iwd would try it first on a network that
-# offers both and wait forever (seen). With it such networks are joined with WPA2; WPA3-only ones cannot be joined.
-printf '[General]\nEnableNetworkConfiguration=true\n[Network]\nNameResolvingService=resolvconf\n[DriverQuirks]\nSaeDisable=brcmfmac\n' > /etc/iwd/main.conf
+# WPA3 needs our change to the driver (patches-7.4/brcmfmac-wpa3.patch): without it iwd waits forever.
+printf '[General]\nEnableNetworkConfiguration=true\n[Network]\nNameResolvingService=resolvconf\n' > /etc/iwd/main.conf
 if mountpoint -q /cache; then mkdir -p /cache/mainline/iwd && export STATE_DIRECTORY=/cache/mainline/iwd; fi
 pgrep -x iwd > /dev/null || /usr/libexec/iwd > /tmp/iwd.log 2>&1 &

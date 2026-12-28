@@ -20,6 +20,10 @@ nomad/patches-7.4/ebc-and-nomad-on-7.4.patch, nomad/patches/nomad-eink.patch
   with work by Maximilian Weigand. GPL-2.0 (drm_epd_helper.c: GPL-2.0 OR MIT), as their file headers say.
   The other hunks change files of the Linux kernel, GPL-2.0, copyright their authors.
 
+nomad/patches-7.4/brcmfmac-wpa3.patch
+  Our own change to the kernel's brcmfmac driver. The firmware's commands and their layout are as in Broadcom's
+  bcmdhd driver (GPL-2.0, copyright Broadcom). GPL-2.0.
+
 nomad/ebc-rs
   Our own Rust driver. Its register layout and sequences follow the C driver above. GPL-2.0.
 

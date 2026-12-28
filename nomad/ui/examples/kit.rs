@@ -36,7 +36,7 @@ impl App for Show {
         }
         y = kit::heading(canvas, y, "Other networks");
         kit::row(canvas, Rect::new(0, y, width, ROW), &Row { label: "Join a hidden network", tail: Tail::Go, ..Row::default() });
-        y = kit::note(canvas, y + ROW, "Networks that only allow WPA3 cannot be joined yet.");
+        y = kit::note(canvas, y + ROW, "Networks with a company login cannot be joined yet.");
         kit::choice(canvas, Rect::new(MARGIN, y + 40, width - 2 * MARGIN, 104), &["Fine", "Ink", "Marker", "Nib"], 1, BODY);
         kit::button(canvas, Rect::new(MARGIN, y + 180, 380, 112), "Forget", Look::Plain);
         kit::button(canvas, Rect::new(MARGIN + 410, y + 180, 380, 112), "Join", Look::Main);

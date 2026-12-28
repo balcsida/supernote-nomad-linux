@@ -21,7 +21,7 @@ State: **done**, **partly**, **not done** with the reason.
 | Add network | joins a network that hides its name: name, kind of security, password | **done**: name and password (empty for an open one); iwd finds out the kind itself |
 | Forget, disconnect | (?) not described in what was read; any Wi-Fi settings have it | **done**; forgetting asks first |
 | Certificate for a network | offers to install a certificate where a network wants one | **not done**: networks with a company login (802.1X) are listed as not supported; iwd can do them from a hand-written file |
-| WPA3 | (?) | **not done**: the Wi-Fi driver cannot; networks that offer WPA2 as well are joined with WPA2, WPA3-only ones fail and the page says why |
+| WPA3 | (?) | **done**, with our change to the Wi-Fi driver |
 
 ## Bluetooth
 
