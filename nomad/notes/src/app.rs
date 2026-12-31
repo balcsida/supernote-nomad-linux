@@ -73,8 +73,6 @@ const TAP: i32 = 30;
 const SWIPE: i32 = 150;
 /// How near to a handle of the lasso's frame the pen has to come down.
 const GRIP: i32 = 45;
-/// How much of the page around what went from it is cleaned with it, in pixels.
-const FRINGE: i32 = 8;
 
 /// Where a dot of a picture `size` wide and high is after `quarters` quarter turns to the left.
 pub fn turn(at: Point, size: Point, quarters: u8) -> Point {
@@ -1065,22 +1063,14 @@ impl App {
         if core::mem::replace(&mut self.showing, page) != page || page.is_none() {
             return;
         }
-        let (area, width, mut lost) = (self.area(), self.canvas.width, None);
-        for y in area.y..area.y + area.h {
-            let row = (y * width + area.x) as usize..(y * width + area.x + area.w) as usize;
-            let (old, new) = (&self.spare[row.clone()], &self.canvas.pixels[row]);
-            // (Most rows are as they were, which is quick to see.)
-            if old != new {
-                let lighter = |x: &i32| new[*x as usize] > old[*x as usize];
-                if let (Some(first), Some(last)) = ((0..area.w).find(lighter), (0..area.w).rfind(lighter)) {
-                    lost = join(lost, (area.x + first, y, area.x + last + 1, y + 1));
-                }
-            }
+        if let Some(lost) = ui::clean::lighter(&self.spare, &self.canvas.pixels, self.canvas.width, self.area()) {
+            self.lost(lost);
         }
-        if let Some((left, top, right, bottom)) = lost {
-            let (w, h) = self.window();
-            self.gone = join(self.gone, ((left - FRINGE).max(0), (top - FRINGE).max(0), (right + FRINGE).min(w), (bottom + FRINGE).min(h)));
-        }
+    }
+
+    /// Has this part of the window cleaned of the shadow of what went from there.
+    pub fn lost(&mut self, part: ui::Rect) {
+        self.gone = join(self.gone, (part.x, part.y, part.x + part.w, part.y + part.h));
     }
 
     /// Brings the picture up to date, and what on it answers a touch.

@@ -106,7 +106,11 @@ impl Top {
         if self.shutter.shows() {
             let mut canvas = ui::Canvas::new(window, width, height);
             self.shutter.lay(&mut canvas, &notes.canvas.pixels, drawn.is_some());
-            return canvas.damage().map(|part| (part.x, part.y, part.x + part.w, part.y + part.h));
+            let damage = canvas.damage();
+            if let (Some(part), false) = (damage, self.shutter.shows()) {
+                notes.lost(part); // it was put away
+            }
+            return damage.map(|part| (part.x, part.y, part.x + part.w, part.y + part.h));
         }
         let (left, top, right, bottom) = drawn?;
         for y in top..bottom {
