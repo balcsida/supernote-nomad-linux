@@ -12,12 +12,18 @@ use epub::{Block, Book, Piece};
 use layout::{Part, Sheet};
 use std::{
     io::Write as _,
-    sync::atomic::{AtomicU32, Ordering},
+    sync::{atomic::{AtomicU32, Ordering}, Arc, Mutex},
     time::Instant,
 };
-use ui::{Face, Image};
+use ui::{Face, Image, Type};
 
 const LYING: (i32, i32) = (1872, 1404);
+/// Text sizes in half points, from small to large.
+const LOOKS: [i32; 4] = [18, 21, 24, 28];
+
+fn sized(half_points: i32) -> Style {
+    Style::default().with(Set::Size, half_points)
+}
 
 /// A PDF of `pages` pages of that size in points: a heading and lines of text on each, a
 /// picture on the second, an outline of three lines (the second under the first, and led to
@@ -178,10 +184,16 @@ struct Tablet {
     screen: Image,
 }
 
+/// A folder of a test's own.
+fn folder() -> PathBuf {
+    let root = std::env::temp_dir().join(format!("reader-test-{}-{}", std::process::id(), COUNT.fetch_add(1, Ordering::Relaxed)));
+    fs::create_dir_all(&root).unwrap();
+    root
+}
+
 impl Tablet {
     fn new(name: &str, file: &[u8], size: (i32, i32)) -> Self {
-        let root = std::env::temp_dir().join(format!("reader-test-{}-{}", std::process::id(), COUNT.fetch_add(1, Ordering::Relaxed)));
-        fs::create_dir_all(&root).unwrap();
+        let root = folder();
         fs::write(root.join(name), file).unwrap();
         let mut reader = Reader::new(&root.join(name), &root.join("state/reader"));
         // A document opens with its bar, which holds the way out; the tests start from the bare page.
@@ -205,7 +217,7 @@ impl Tablet {
         self.settle();
     }
 
-    /// Waits until the PDF pages that were asked for are drawn.
+    /// Waits until the PDF pages that were asked for, and a book's next page, are drawn.
     fn settle(&mut self) {
         let since = Instant::now();
         while self.reader.wait().is_some() {
@@ -222,6 +234,13 @@ impl Tablet {
 
     fn tap(&mut self, x: i32, y: i32) {
         self.swipe((x, y), (x, y));
+    }
+
+    /// Sets how pages look, back to the bare page.
+    fn look(&mut self, style: Style) {
+        self.reader.act(Act::Look(style));
+        self.reader.act(Act::Page);
+        self.draw();
     }
 
     /// Touches the middle of what is drawn to do `act`.
@@ -332,13 +351,13 @@ fn letters_entities_and_what_a_chapter_is_made_of() {
     assert_eq!(texts[4], "Tűz & víz: félkövérszó.");
     // Nothing of the head, the style sheet or a script.
     assert!(texts.iter().all(|text| !text.contains("látszik") && !text.contains("color") && !text.contains("Számít")));
-    // Headings by level; bold is kept, italics are plain; a no-break space does not part its
+    // Headings by level; bold and italics are kept; a no-break space does not part its
     // words; a word that changes weight in its middle stays one word.
     let Block::Text { pieces, head: 0, .. } = &blocks[2] else { panic!() };
-    assert_eq!(pieces.iter().filter(|piece| piece.bold).map(|piece| piece.text.as_str()).collect::<Vec<_>>(), ["erős", "kávét"]);
-    assert!(matches!(&blocks[0], Block::Text { head: 1, pieces, .. } if pieces.iter().all(|piece| piece.bold)) && matches!(&blocks[1], Block::Text { head: 2, .. }));
+    assert_eq!(pieces.iter().filter(|piece| piece.face == Face::Bold).map(|piece| piece.text.as_str()).collect::<Vec<_>>(), ["erős", "kávét"]);
+    assert!(matches!(&blocks[0], Block::Text { head: 1, pieces, .. } if pieces.iter().all(|piece| piece.face == Face::Bold)) && matches!(&blocks[1], Block::Text { head: 2, .. }));
     let Block::Text { pieces, .. } = &blocks[4] else { panic!() };
-    assert_eq!(pieces.iter().map(|piece| (piece.text.replace('\u{a0}', " "), piece.bold, piece.glue)).collect::<Vec<_>>(), [("Tűz & víz:".to_string(), false, false), ("fél".into(), false, false), ("kövér".into(), true, true), ("szó.".into(), false, true)]);
+    assert_eq!(pieces.iter().map(|piece| (piece.text.replace('\u{a0}', " "), piece.face == Face::Bold, piece.glue)).collect::<Vec<_>>(), [("Tűz & víz:".to_string(), false, false), ("fél".into(), false, false), ("kövér".into(), true, true), ("szó.".into(), false, true)]);
     // Lists with their marks, a quote moved in, a line break, a gap for the rule, the picture.
     let marks: Vec<(&str, u8)> = blocks.iter().filter_map(|block| if let Block::Text { mark, indent, .. } = block { Some((mark.as_str(), *indent)) } else { None }).filter(|(mark, indent)| !mark.is_empty() || *indent > 0).collect();
     assert_eq!(marks, [("•", 1), ("•", 1), ("1.", 1), ("2.", 1), ("", 1)]);
@@ -352,11 +371,11 @@ fn letters_entities_and_what_a_chapter_is_made_of() {
 fn pages_keep_to_the_column_and_lose_nothing() {
     let book = book(true);
     for (width, height) in [UPRIGHT, LYING] {
-        for size in 0..layout::SIZES.len() {
-            let column = layout::column(width, height, layout::SIZES[size]);
+        for style in LOOKS.map(sized) {
+            let column = layout::column(width, height, &style);
             assert!(column.x >= 118 && column.x + column.w <= width - 118 && column.y >= 100 && column.y + column.h <= height - 100, "margins of a centimetre or more");
             for (number, chapter) in book.chapters.iter().enumerate() {
-                let sheets = layout::chapter(&chapter.blocks, number, width, height, size);
+                let sheets = layout::chapter(&chapter.blocks, number, width, height, &style);
                 assert!(sheets.len() > 1 || number > 0);
                 for (n, sheet) in sheets.iter().enumerate() {
                     assert!(!sheet.parts.is_empty() && sheet.chapter == number && (n == 0 || sheet.first > sheets[n - 1].first));
@@ -382,8 +401,8 @@ fn pages_keep_to_the_column_and_lose_nothing() {
 #[test]
 fn a_paragraph_is_set_like_in_a_book() {
     let book = book(true);
-    let sheets = layout::chapter(&book.chapters[0].blocks, 0, UPRIGHT.0, UPRIGHT.1, 1);
-    let column = layout::column(UPRIGHT.0, UPRIGHT.1, 44);
+    let sheets = layout::chapter(&book.chapters[0].blocks, 0, UPRIGHT.0, UPRIGHT.1, &Style::default());
+    let column = layout::column(UPRIGHT.0, UPRIGHT.1, &Style::default());
     let lines = |sheet: &Sheet| sheet.parts.iter().filter_map(|part| if let Part::Text { x, y, kind, text, .. } = part { Some((*x, *y, *kind, text.clone())) } else { None }).collect::<Vec<_>>();
     let first = lines(&sheets[0]);
     // The chapter's heading stands lower than a page's first line, larger and bold; the
@@ -414,17 +433,17 @@ fn a_paragraph_is_set_like_in_a_book() {
 }
 
 /// A line as it is drawn: where it begins and ends, and what it says.
-struct Set {
+struct Line {
     left: i32,
     right: i32,
     text: String,
 }
 
 /// The lines of an XHTML body in a language, page by page, upright, at that text size.
-fn set(body: &str, lang: Option<hypher::Lang>, size: usize) -> Vec<Vec<Set>> {
+fn set(body: &str, lang: Option<hypher::Lang>, size: i32) -> Vec<Vec<Line>> {
     let chapter = epub::chapter(&format!("<html><body>{body}</body></html>"), "a.xhtml", lang, &mut |_| None);
     let lines = |sheet: &Sheet| {
-        let mut lines: Vec<(i32, Set)> = Vec::new();
+        let mut lines: Vec<(i32, Line)> = Vec::new();
         for part in &sheet.parts {
             let Part::Text { x, y, kind, text, gap, .. } = part else { continue };
             let right = text.split(' ').map(|word| kind.width(word) as f32).sum::<f32>() + text.matches(' ').count() as f32 * gap;
@@ -434,12 +453,12 @@ fn set(body: &str, lang: Option<hypher::Lang>, size: usize) -> Vec<Vec<Set>> {
                     assert!(*x >= line.right - 1, "{text} is drawn over {}", line.text);
                     (line.right, line.text) = (right, format!("{}{text}", line.text));
                 }
-                None => lines.push((*y, Set { left: *x, right, text: text.clone() })),
+                None => lines.push((*y, Line { left: *x, right, text: text.clone() })),
             }
         }
         lines.into_iter().map(|line| line.1).collect()
     };
-    layout::chapter(&chapter.blocks, 0, UPRIGHT.0, UPRIGHT.1, size).iter().map(lines).collect()
+    layout::chapter(&chapter.blocks, 0, UPRIGHT.0, UPRIGHT.1, &sized(size)).iter().map(lines).collect()
 }
 
 const LONG: &str = "Az öreg toronyőr naplójában megmagyarázhatatlan részletességgel sorakoztak az elhanyagolt kikötőnegyed eseményei, a megszámlálhatatlan hajóérkezéstől a legjelentéktelenebb szélváltozásig, és vég.";
@@ -447,19 +466,19 @@ const LONG: &str = "Az öreg toronyőr naplójában megmagyarázhatatlan részle
 #[test]
 fn lines_are_flush_and_words_divided_by_the_rules_of_their_language() {
     use hypher::Lang::{English, Hungarian};
-    for size in 0..layout::SIZES.len() {
-        let column = layout::column(UPRIGHT.0, UPRIGHT.1, layout::SIZES[size]);
+    for size in LOOKS {
+        let column = layout::column(UPRIGHT.0, UPRIGHT.1, &sized(size));
         let edge = column.x + column.w;
-        let flush = |line: &Set| (line.right - edge).abs() <= 1;
+        let flush = |line: &Line| (line.right - edge).abs() <= 1;
         let mut shorts = Vec::new();
         for (lang, divided) in [(Some(Hungarian), true), (None, false)] {
             let body = format!("<p>{LONG} {LONG}</p><ul><li>{LONG}</li></ul><blockquote>{LONG}</blockquote>");
-            let lines: Vec<Set> = set(&body, lang, size).into_iter().flatten().collect();
+            let lines: Vec<Line> = set(&body, lang, size).into_iter().flatten().collect();
             let ends: Vec<usize> = (0..lines.len()).filter(|&n| lines[n].text.ends_with("vég.")).collect();
             let last = [ends[ends.len() - 3], ends[ends.len() - 2], ends[ends.len() - 1]];
             // Every line but a paragraph's last reaches the edge, or stays well short of it because
             // stretching would tear it apart, which is rare where words are divided.
-            let short: Vec<&Set> = lines.iter().enumerate().filter(|(n, line)| !flush(line) && !last.contains(n)).map(|(_, line)| line).collect();
+            let short: Vec<&Line> = lines.iter().enumerate().filter(|(n, line)| !flush(line) && !last.contains(n)).map(|(_, line)| line).collect();
             assert!(lines.iter().all(|line| line.right <= edge + 1) && short.iter().all(|line| line.right < edge - 60));
             shorts.push(short.len());
             assert!(last.iter().filter(|&&n| flush(&lines[n])).count() < 2);
@@ -471,19 +490,19 @@ fn lines_are_flush_and_words_divided_by_the_rules_of_their_language() {
         }
         assert!(shorts[0] <= 2 && shorts[0] < shorts[1], "short lines with and without dividing: {shorts:?}");
         // A heading is neither stretched nor divided.
-        let heading: Vec<Set> = set(&format!("<h2>{LONG}</h2>"), Some(Hungarian), size).into_iter().flatten().collect();
+        let heading: Vec<Line> = set(&format!("<h2>{LONG}</h2>"), Some(Hungarian), size).into_iter().flatten().collect();
         assert!(heading.iter().all(|line| !line.text.ends_with('-') && line.left == column.x) && heading.iter().filter(|line| flush(line)).count() < 2);
     }
     // A last line that is nearly full is not stretched either, nor one before a line break: of
     // thirty lengths at most two end at the edge by themselves.
-    let edge = UPRIGHT.0 - layout::column(UPRIGHT.0, UPRIGHT.1, 44).x;
+    let edge = UPRIGHT.0 - layout::column(UPRIGHT.0, UPRIGHT.1, &Style::default()).x;
     for (after, back) in [("", 1), ("<br/>x", 2)] {
-        let at_edge = |n: &usize| set(&format!("<p>{}{after}</p>", "szél ".repeat(*n)), None, 1)[0].iter().rev().nth(back - 1).unwrap().right >= edge - 1;
+        let at_edge = |n: &usize| set(&format!("<p>{}{after}</p>", "szél ".repeat(*n)), None, 21)[0].iter().rev().nth(back - 1).unwrap().right >= edge - 1;
         assert!((30..60).filter(at_edge).count() < 3, "last lines are stretched");
     }
     // An element's own language goes before the book's, and ends with it, whatever is inside it.
     let word = "representation ".repeat(60);
-    let hyphens = |body: &str, lang| set(body, lang, 1).iter().flatten().filter(|line| line.text.ends_with('-')).count();
+    let hyphens = |body: &str, lang| set(body, lang, 21).iter().flatten().filter(|line| line.text.ends_with('-')).count();
     assert_eq!(hyphens(&format!("<p>{word}</p>"), None), 0);
     assert!(hyphens(&format!("<p>{word}</p>"), Some(English)) > 2);
     assert!(hyphens(&format!("<div xml:lang=\"en-GB\"><div>x</div><p>{word}</p></div>"), None) > 2);
@@ -528,7 +547,7 @@ fn where_a_word_may_be_divided() {
         // Behind a filling that grows, so that the line ends at every place in the word once.
         let mut ends: Vec<String> = Vec::new();
         for n in 1..60 {
-            let lines = set(&format!("<p>W{} {word} {}</p>", "i".repeat(n * 2), "a ".repeat(40)), lang, 1).remove(0);
+            let lines = set(&format!("<p>W{} {word} {}</p>", "i".repeat(n * 2), "a ".repeat(40)), lang, 21).remove(0);
             let whole: String = lines.iter().map(|line| line.text.as_str()).collect();
             assert!(!whole.contains('\u{ad}'));
             if let Some((_, end)) = lines[0].text.split_once(' ').filter(|(_, end)| end.ends_with(['-', '—'])) {
@@ -542,7 +561,7 @@ fn where_a_word_may_be_divided() {
     // Longer than a line: by its syllables, else by its letters; nothing is lost, no line is empty.
     for (word, lang, hyphens) in [("megszentségteleníthetetlenség".repeat(9), Some(Hungarian), true), ("x".repeat(400), None, false), ("0123456789".repeat(2000), Some(English), false)] {
         for body in [format!("<p>Egy {word} meg</p>"), format!("<h1>{word}</h1>")] {
-            let lines: Vec<Set> = set(&body, lang, 3).into_iter().flatten().collect();
+            let lines: Vec<Line> = set(&body, lang, 28).into_iter().flatten().collect();
             assert!(lines.len() > 2 && lines.iter().all(|line| !line.text.trim().is_empty() && line.right <= UPRIGHT.0 - 118));
             assert_eq!(lines.iter().any(|line| line.text.ends_with('-')), hyphens);
             assert!(lines.iter().map(|line| line.text.trim_end_matches('-')).collect::<String>().contains(&word));
@@ -553,7 +572,7 @@ fn where_a_word_may_be_divided() {
 #[test]
 fn a_word_divided_at_a_pages_end_keeps_its_place() {
     let chapter = epub::chapter(&format!("<html><body><p>{}</p></body></html>", format!("{LONG} ").repeat(60)), "a.xhtml", Some(hypher::Lang::Hungarian), &mut |_| None);
-    let sets: Vec<Vec<Sheet>> = (0..4).map(|size| layout::chapter(&chapter.blocks, 0, UPRIGHT.0, UPRIGHT.1, size)).collect();
+    let sets: Vec<Vec<Sheet>> = LOOKS.iter().map(|&size| layout::chapter(&chapter.blocks, 0, UPRIGHT.0, UPRIGHT.1, &sized(size))).collect();
     let mut divided = 0;
     for sheets in &sets {
         for (n, sheet) in sheets.iter().enumerate() {
@@ -576,7 +595,7 @@ fn a_word_divided_at_a_pages_end_keeps_its_place() {
 #[test]
 fn a_place_survives_another_text_size() {
     let book = book(true);
-    let sets: Vec<Vec<Sheet>> = (0..4).map(|size| layout::book(&book.chapters, UPRIGHT.0, UPRIGHT.1, size)).chain([layout::book(&book.chapters, LYING.0, LYING.1, 1)]).collect();
+    let sets: Vec<Vec<Sheet>> = LOOKS.iter().map(|&size| layout::book(&book.chapters, UPRIGHT.0, UPRIGHT.1, &sized(size))).chain([layout::book(&book.chapters, LYING.0, LYING.1, &sized(21))]).collect();
     assert!(sets[0].len() < sets[3].len());
     // The first word of every page of every setting is on the page found for it in every other.
     for from in &sets {
@@ -594,21 +613,477 @@ fn a_place_survives_another_text_size() {
     (0..5).for_each(|_| tablet.tap(1300, 900));
     let (pages, at, words) = (tablet.reader.pages(), tablet.reader.at, tablet.words().chars().take(12).collect::<String>());
     assert_eq!(at, 5);
-    tablet.tap(700, 900);
-    tablet.press(Act::Open(Screen::Sizes));
-    tablet.press(Act::Size(3));
+    tablet.look(sized(28));
     assert!(tablet.reader.screen == Screen::Page && tablet.reader.pages() > pages && tablet.reader.at > at);
     assert!(tablet.words().contains(&words), "{} / {}", tablet.words(), words);
     tablet.again(LYING);
-    assert!(tablet.reader.kept.size == 3 && tablet.words().contains(&words));
+    assert!(tablet.reader.kept.style == sized(28) && tablet.words().contains(&words));
     // Through all the sizes and back: the same page as before, not one further back each time.
     tablet.again(UPRIGHT);
-    for size in [0, 2, 1] {
-        tablet.tap(700, 900);
-        tablet.press(Act::Open(Screen::Sizes));
-        tablet.press(Act::Size(size));
+    for size in [18, 24, 21] {
+        tablet.look(sized(size));
     }
     assert!(tablet.reader.at == at && tablet.words().starts_with(&words));
+}
+
+/// The runs of text on pages: where they begin and end, their line, their type and the text.
+fn runs(sheets: &[Sheet]) -> Vec<(i32, i32, i32, Type, String)> {
+    let run = |part: &Part| match part {
+        Part::Text { x, y, kind, text, gap, items } if !items.is_empty() => {
+            let words = text.split(' ').map(|word| kind.width(word)).sum::<i32>();
+            Some((*x, *x + words + (text.matches(' ').count() as f32 * gap) as i32, *y, *kind, text.clone()))
+        }
+        _ => None,
+    };
+    sheets.iter().flat_map(|sheet| &sheet.parts).filter_map(run).collect()
+}
+
+#[test]
+fn pages_are_set_as_the_look_says() {
+    let book = book(true);
+    let (blocks, usual) = (&book.chapters[0].blocks, Style::default());
+    let pages = |(w, h): (i32, i32), style: &Style| layout::chapter(blocks, 0, w, h, style);
+    let every: String = pages(UPRIGHT, &usual).iter().map(said).collect();
+    // The sizes are points on a panel of 300 dots an inch; the four that there once were are the same as then.
+    assert_eq!(LOOKS.map(|size| sized(size).px()), [38, 44, 50, 58]);
+    // Margins in millimetres are kept to, whatever the width of the lines that come of it.
+    for (mm, px) in [(3, 35), (21, 248), (41, 484)] {
+        let style = usual.with(Set::Sides, mm).with(Set::Ends, mm);
+        for (w, h) in [UPRIGHT, LYING] {
+            let column = layout::column(w, h, &style);
+            assert_eq!((column.x, column.y, column.w, column.h), (px, px, w - 2 * px, h - 2 * px));
+            assert!(runs(&pages((w, h), &style)).iter().all(|run| run.0 >= px && run.1 <= w - px + 1 && run.2 >= px && run.2 < h - px));
+        }
+    }
+    // Two columns: nothing in the white between them, both used, everything once and in order,
+    // about half as many pages again as nothing; also in the narrowest there can be.
+    for (screen, style) in [(LYING, usual), (UPRIGHT, usual), (UPRIGHT, sized(48).with(Set::Sides, 41))] {
+        let style = style.with(Set::Columns, 1);
+        let (left, sheets) = (layout::column(screen.0, screen.1, &style), pages(screen, &style));
+        let right = screen.0 - left.x - left.w;
+        assert!(right - left.x - left.w >= 80, "white between the columns");
+        let runs = runs(&sheets);
+        let inside = |run: &&(i32, i32, i32, Type, String)| run.0 >= left.x && run.1 <= left.x + left.w + 1 || run.0 >= right && run.1 <= right + left.w + 1;
+        assert_eq!(runs.iter().find(|run| !inside(run)), None, "{screen:?}");
+        assert!(runs.iter().filter(|run| run.0 >= right).count() * 3 > runs.len());
+        assert_eq!(sheets.iter().map(said).collect::<String>().replace('-', ""), every.replace('-', ""));
+        // (In the narrowest an address is longer than a page.)
+        assert!(sheets.windows(2).all(|pair| pair[0].first <= pair[1].first));
+    }
+    // Lines further apart, and paragraphs: a full page's lines, one below the other.
+    let steps = |style: &Style| {
+        let ys: Vec<i32> = runs(&pages(UPRIGHT, style)[1..2]).iter().map(|run| run.2).collect();
+        ys.windows(2).map(|pair| pair[1] - pair[0]).filter(|step| *step > 0).collect::<Vec<_>>()
+    };
+    assert_eq!((steps(&usual).iter().min(), steps(&usual.with(Set::Lines, 200)).iter().min()), (Some(&63), Some(&88)));
+    assert!(steps(&usual.with(Set::Apart, 100)).contains(&126) && !steps(&usual).contains(&126));
+    // Ragged lines have the same white between all words; without hyphenation no word is divided.
+    let gaps = |style: &Style| pages(UPRIGHT, style).iter().flat_map(|sheet| &sheet.parts).filter_map(|part| if let Part::Text { gap, kind, .. } = part { (kind.px == 44).then_some(*gap as i32) } else { None }).collect::<std::collections::BTreeSet<_>>().len();
+    assert!(gaps(&usual) > 3 && gaps(&usual.with(Set::Flush, 0)) == 1);
+    let long = epub::chapter(&format!("<p>{LONG} {LONG}</p>"), "a", Some(hypher::Lang::Hungarian), &mut |_| None).blocks;
+    let divided = |style: &Style| runs(&layout::chapter(&long, 0, UPRIGHT.0, UPRIGHT.1, style)).iter().filter(|run| run.4.ends_with('-')).count();
+    assert_eq!([usual, usual.with(Set::Flush, 0), usual.with(Set::Divide, 0)].map(|style| divided(&style) > 0), [true, true, false]);
+    // Bold and italics, or neither; a heading stays one.
+    let faces = |style: &Style| runs(&pages(UPRIGHT, style)).iter().filter(|run| run.3.px == 44 && run.3.face != Face::Regular).map(|run| (run.3.face, run.4.trim().to_string())).collect::<Vec<_>>();
+    assert!(faces(&usual).contains(&(Face::Italic, "hosszan".into())) && faces(&usual).iter().any(|run| run.0 == Face::Bold));
+    let plain = usual.with(Set::Faces, 0);
+    assert!(faces(&plain).is_empty() && runs(&pages(UPRIGHT, &plain))[0].3.face == Face::Bold);
+}
+
+#[test]
+fn the_look_is_set_on_its_panel_and_kept() {
+    let mut tablet = Tablet::new("könyv.epub", &epub_file(true, true), UPRIGHT);
+    tablet.tap(1300, 900);
+    let (at, usual) = (tablet.reader.at, Style::default());
+    tablet.tap(700, 900);
+    tablet.press(Act::Open(Screen::Look));
+    // The panel stays while things are set, and the page above it follows.
+    let mut style = usual;
+    for (set, up, shown) in [(Set::Size, true, "11 pt"), (Set::Size, true, "11.5 pt"), (Set::Sides, false, "9 mm"), (Set::Ends, true, "13 mm"), (Set::Lines, false, "140 %"), (Set::Apart, true, "25 %")] {
+        let (before, next) = (tablet.screen.pixels().to_vec(), style.step(set, up).unwrap());
+        assert_eq!(next.shown(set), shown);
+        tablet.press(Act::Look(next));
+        assert!(tablet.reader.kept.style == next && tablet.reader.screen == Screen::Look && tablet.screen.pixels()[..1404 * 700] != before[..1404 * 700], "{shown}");
+        style = next;
+    }
+    for set in [Set::Columns, Set::Flush, Set::Divide, Set::Faces, Set::Smooth] {
+        let next = style.with(set, !style.on(set) as i32);
+        tablet.press(Act::Look(next));
+        style = next;
+    }
+    assert_eq!(tablet.reader.kept.style, style);
+    // Without font smoothing a page of text is black and white alone; with them it is not.
+    let greys = |tablet: &Tablet| tablet.screen.pixels().iter().filter(|pixel| ![BLACK, WHITE].contains(pixel)).count();
+    tablet.tap(700, 400);
+    assert!(tablet.reader.screen == Screen::Page && greys(&tablet) == 0 && tablet.ink() > 10_000);
+    tablet.look(style.with(Set::Smooth, 1));
+    assert!(greys(&tablet) > 10_000);
+    // It is there again the next time, and in a book that is opened for the first time.
+    tablet.look(style);
+    tablet.again(UPRIGHT);
+    assert_eq!(tablet.reader.kept.style, style);
+    fs::copy(tablet.root.join("könyv.epub"), tablet.root.join("other.epub")).unwrap();
+    assert_eq!(Reader::new(&tablet.root.join("other.epub"), &tablet.root.join("state/reader")).kept, Kept { style, ..Kept::default() });
+    // All set to default, on the page where reading was.
+    tablet.tap(700, 900);
+    tablet.press(Act::Open(Screen::Look));
+    tablet.press(Act::Look(usual));
+    assert_eq!((tablet.reader.kept.style, tablet.reader.at), (usual, at));
+    // A step past either end is none; a margin that suits the screen steps from what it is.
+    assert!(sized(48).step(Set::Size, true).is_none() && sized(12).step(Set::Size, false).is_none());
+    assert!(usual.with(Set::Sides, 1).step(Set::Sides, false).is_none() && usual.step(Set::Sides, true).unwrap().get(Set::Sides) == 13);
+    // What another version or a hand wrote: the old sizes, numbers out of reach, words.
+    let folder = tablet.root.join("state/reader");
+    fs::write(folder.join("style.txt"), "half_points=9000\nsides=-4\nlines=wide\nflush=0\nunknown=1\n").unwrap();
+    assert_eq!(store::load(&folder, Path::new("/new.epub")).style, sized(48).with(Set::Flush, 0));
+    let old = fs::read_dir(&folder).unwrap().map(|entry| entry.unwrap().path()).find(|path| !path.ends_with("style.txt")).unwrap();
+    fs::write(old, "place=1 5\nsize=3\n").unwrap();
+    let kept = store::load(&folder, &fs::canonicalize(tablet.root.join("könyv.epub")).unwrap());
+    assert_eq!((kept.place, kept.style), ((1, 5), sized(28).with(Set::Flush, 0)));
+}
+
+#[test]
+fn places_are_written_as_koreader_writes_them() {
+    let text = "<?xml version='1.0'?><html><head><title>T</title></head>\n<body>\n <h1>One</h1>\n\
+        <div>\n  <p>Two  three<!-- cut --> four <b>five</b>, six&#8211;seven</p>\n <p>\u{a0}</p> <p><i> </i>eight</p><hr/>\n\
+        <img src='a.png'/><img src='none.png'/>nine<br/>ten</div></body></html>";
+    let sizes = |name: &str| (name == "a.png").then_some((50, 50));
+    let chapter = epub::chapter(text, "x", None, &mut { sizes });
+    let trail = epub::trail(text, "x", &mut { sizes });
+    let count = chapter.blocks.iter().map(Block::count).sum::<usize>();
+    let ways: Vec<String> = (0..count).map(|item| trail.way(item).unwrap()).collect();
+    let div = "body[1]/div[1]";
+    assert_eq!(ways, [
+        "body[1]/h1[1]/text()[1].0".to_string(),
+        format!("{div}/p[1]/text()[1].0"),
+        format!("{div}/p[1]/text()[1].4"), // two spaces are one
+        format!("{div}/p[1]/text()[2].1"), // a comment parts a text
+        format!("{div}/p[1]/b[1]/text()[1].0"),
+        format!("{div}/p[1]/text()[3].0"), // the comma: another face
+        format!("{div}/p[1]/text()[3].2"),
+        format!("{div}/p[2]/text()[1].0"), // white between scenes
+        format!("{div}/p[3]/text()[1].0"),
+        format!("{div}/hr[1].0"),
+        format!("{div}/img[1].0"),
+        format!("{div}/text()[4].0"), // the blanks after each `p`, but not those before the first
+        format!("{div}/text()[5].0"),
+    ]);
+    // And back; also from the middle of a word, from before the first, and in the short form.
+    for (item, way) in ways.iter().enumerate() {
+        assert_eq!(trail.item(way), Some(item), "{way}");
+    }
+    for (way, item) in [("/body/div/p/text().6", 2), ("body/div/p[1]/text()[3].9", 6), ("/body/div/p[3]", 8), ("/body/div/p[3]/i/text().0", 8), ("/body/div/p[77]/text()[2].5", 1), ("/body", 0), ("/body/div.0", 1)] {
+        assert_eq!(trail.item(way), Some(item), "{way}");
+    }
+    assert_eq!((pointer::split("/body/DocFragment[12]/body/p.0"), pointer::split("/body/DocFragment/body"), pointer::split("12"), pointer::split("/body/DocFragment[x]/a")), (Some((12, "/body/p.0")), Some((1, "/body")), None, None));
+    // Everything in a whole book, there and back.
+    for old in [false, true] {
+        let mut book = book(old);
+        for chapter in 0..book.chapters.len() {
+            for item in (0..book.chapters[chapter].blocks.iter().map(Block::count).sum()).step_by(13) {
+                let pointer = book.pointer((chapter, item)).unwrap();
+                assert_eq!(book.place(&pointer), Some((chapter, item)), "{pointer}");
+            }
+        }
+        assert_eq!((book.place("/body/DocFragment[99]/body"), book.place("7")), (None, None));
+    }
+}
+
+/// Compares places with KOReader's own engine, on real books. First, for each `NAME.epub` in the folder,
+/// `NAME.words` is written, which `against-koreader.lua` reads where KOReader is; it writes `NAME.pages`,
+/// which the second run compares:
+///
+///     READER_BOOKS=/some/folder cargo test against_koreader -- --ignored --nocapture
+#[test]
+#[ignore = "needs books, and KOReader"]
+fn against_koreader() {
+    for file in fs::read_dir(std::env::var("READER_BOOKS").expect("READER_BOOKS")).unwrap().map(|entry| entry.unwrap().path()).filter(|path| path.extension().is_some_and(|kind| kind == "epub")) {
+        let mut book = Book::read(fs::read(&file).unwrap(), "").unwrap();
+        let things: Vec<Vec<Option<Piece>>> = book.chapters.iter().map(|chapter| chapter.blocks.iter().flat_map(|block| match block { Block::Text { pieces, .. } => pieces.iter().cloned().map(Some).collect(), _ => vec![None] }).collect()).collect();
+        let mut words = String::new();
+        for (chapter, things) in things.iter().enumerate() {
+            let Some(trail) = book.trail(chapter) else { continue };
+            for (item, piece) in things.iter().enumerate() {
+                let Some(piece) = piece.as_ref().filter(|piece| !piece.text.contains(['\u{ad}', '\u{a0}'])) else { continue };
+                let way = format!("/body/DocFragment[{}]/{}", book.chapters[chapter].fragment, trail.way(item).unwrap());
+                let (node, letters) = way.rsplit_once('.').unwrap();
+                words += &format!("{way}\t{node}.{}\t{}\n", letters.parse::<usize>().unwrap() + piece.text.chars().count(), piece.text);
+            }
+        }
+        fs::write(file.with_extension("words"), words).unwrap();
+        let Ok(pages) = fs::read(file.with_extension("pages")) else { continue };
+        // (A page's words were cut off somewhere, maybe in the middle of a letter.)
+        let pages = String::from_utf8_lossy(&pages);
+        let (mut wrong, mut all) = (0, 0);
+        for (pointer, text) in pages.lines().filter_map(|line| line.split_once('\t')).filter(|line| !line.1.trim().is_empty()) {
+            // What the engine has first on the page is what we have at that place: letter for letter,
+            // whatever is between the words, but for the beginning of a word that the page before has.
+            let place = book.place(pointer);
+            let ours: String = place.map(|(chapter, item)| things[chapter][item..].iter().flatten().take(20).map(|piece| piece.text.as_str()).collect()).unwrap_or_default();
+            let bare = |text: &str| text.chars().filter(|letter| letter.is_alphanumeric()).collect::<String>();
+            let theirs: String = bare(text).chars().take(20).collect();
+            all += 1;
+            if !bare(&ours).find(&theirs).is_some_and(|at| at < 24) {
+                wrong += 1;
+                println!("{pointer} {place:?}: ours {ours:?}, KOReader {theirs:?}");
+            }
+        }
+        println!("{}: {wrong} of {all} pages begin elsewhere", file.display());
+    }
+}
+
+/// A stand-in for KOReader's sync server, which knows one account: `ann`, whose password is `secret`.
+/// Returns its address, the one place it keeps (as JSON, "{}" at first), and all requests that came.
+fn server() -> (String, Arc<Mutex<String>>, Arc<Mutex<Vec<String>>>) {
+    use std::io::{BufRead, BufReader, Read};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = format!("http://{}", listener.local_addr().unwrap());
+    let (place, came) = (Arc::new(Mutex::new("{}".to_string())), Arc::new(Mutex::new(Vec::new())));
+    let (kept, log) = (place.clone(), came.clone());
+    std::thread::spawn(move || {
+        for stream in listener.incoming().map_while(Result::ok) {
+            let mut lines = BufReader::new(stream);
+            let (mut head, mut length) = (String::new(), 0);
+            while lines.read_line(&mut head).unwrap_or(0) > 2 {}
+            let head = head.to_lowercase();
+            if let Some(line) = head.lines().find_map(|line| line.strip_prefix("content-length:")) {
+                length = line.trim().parse().unwrap();
+            }
+            let mut body = vec![0; length];
+            lines.read_exact(&mut body).unwrap();
+            let body = String::from_utf8(body).unwrap();
+            // md5("secret")
+            let known = head.contains("x-auth-user: ann\r\n") && head.contains("x-auth-key: 5ebe2294ecd0e0f08eab7690d2a6ee69\r\n") && head.contains("accept: application/vnd.koreader.v1+json\r\n");
+            let first = head.lines().next().unwrap_or_default().to_string();
+            let answer = match known {
+                false if head.contains("x-auth-user: down\r\n") => ("522 Timed out", String::new()),
+                false => ("401 Unauthorized", r#"{"code":2001,"message":"Unauthorized"}"#.to_string()),
+                true if first.starts_with("get /users/auth ") => ("200 OK", r#"{"authorized":"OK"}"#.to_string()),
+                true if first.starts_with("get /syncs/progress/") => ("200 OK", kept.lock().unwrap().clone()),
+                true if first.starts_with("put /syncs/progress ") => {
+                    let mut said: serde_json::Value = serde_json::from_str(&body).unwrap();
+                    said["timestamp"] = 1_800_000_000.into();
+                    *kept.lock().unwrap() = said.to_string();
+                    ("200 OK", r#"{"timestamp":1800000000}"#.to_string())
+                }
+                true => ("404 Not Found", String::new()),
+            };
+            log.lock().unwrap().push(format!("{} {body}", first.trim_end_matches(" http/1.1")));
+            let _ = write!(lines.get_mut(), "HTTP/1.1 {}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}", answer.0, answer.1.len(), answer.1);
+        }
+    });
+    (address, place, came)
+}
+
+#[test]
+fn a_file_is_known_as_koreader_knows_it() {
+    let folder = folder();
+    let whole: Vec<u8> = (0..20_000u64).map(|n| ((n * n / 7 + n) % 251) as u8).collect();
+    fs::write(folder.join("x"), &whole).unwrap();
+    // KOReader's `util.partialMD5` of the same bytes (its own code was compared on the tablet).
+    assert_eq!(sync::digest(&folder.join("x")).unwrap(), "629c421f5dedf7c56401b5ad00519270");
+    fs::remove_dir_all(folder).unwrap();
+}
+
+#[test]
+fn logging_in_keeps_a_key_and_not_the_password() {
+    use std::os::unix::fs::PermissionsExt;
+    let (folder, (address, ..)) = (folder(), server());
+    assert_eq!(Account::login(&folder, &address, "ann", "wrong"), Err("The name or the password is wrong.".into()));
+    assert_eq!(Account::login(&folder, &address, "down", "secret"), Err("The server is out of order. Try again later.".into()));
+    assert_eq!(Account::login(&folder, &address, " ", "secret"), Err("Type the name and the password.".into()));
+    assert!(Account::login(&folder, "http://127.0.0.1:1", "ann", "secret").unwrap_err().starts_with("No connection."));
+    assert!(Account::load(&folder).is_none() && fs::read_dir(&folder).unwrap().count() == 0);
+    Account::login(&folder, &format!("{address}/"), " ann ", "secret").unwrap();
+    let file = folder.join("kosync.txt");
+    let text = fs::read_to_string(&file).unwrap();
+    assert!(!text.contains("secret") && text.contains("user=ann\n") && text.contains(&format!("server={address}\n")));
+    assert_eq!(fs::metadata(&file).unwrap().permissions().mode() & 0o777, 0o600);
+    // The tablet stays the same device after another login; and nothing is left after a logout.
+    let first = Account::load(&folder);
+    Account::login(&folder, &address, "ann", "secret").unwrap();
+    assert!(first.is_some() && Account::load(&folder) == first);
+    Account::logout(&folder).unwrap();
+    Account::logout(&folder).unwrap();
+    assert!(Account::load(&folder).is_none());
+    fs::remove_dir_all(folder).unwrap();
+}
+
+#[test]
+fn reading_goes_on_where_koreader_stopped() {
+    static LEFT: Mutex<Vec<(Progress, String)>> = Mutex::new(Vec::new());
+    let (address, place, came) = server();
+    let mut tablet = Tablet::new("könyv.epub", &epub_file(true, true), UPRIGHT);
+    let state = tablet.root.join("state");
+    Account::login(&state, &address, "ann", "secret").unwrap();
+    let digest = sync::digest(&tablet.root.join("könyv.epub")).unwrap();
+    // Until the sync has nothing more to do now (its next step is half a minute away).
+    let quiet = |tablet: &mut Tablet| {
+        let since = Instant::now();
+        while tablet.reader.wait().is_some_and(|wait| wait < Duration::from_millis(900)) {
+            assert!(since.elapsed() < Duration::from_secs(20), "the sync does not end");
+            std::thread::sleep(Duration::from_millis(5));
+            tablet.reader.tick(&mut tablet.screen.canvas());
+        }
+    };
+    let open = |tablet: &mut Tablet| {
+        tablet.reader = Reader::new(&tablet.root.join("könyv.epub"), &tablet.root.join("state/reader"));
+        tablet.reader.leave = |_, here, seen| LEFT.lock().unwrap().push((here.clone(), seen.to_string()));
+        tablet.reader.screen = Screen::Page;
+        tablet.reader.draw(&mut tablet.screen.canvas());
+        quiet(tablet);
+    };
+    let tap = |tablet: &mut Tablet, x: i32| {
+        tablet.reader.release(&mut tablet.screen.canvas(), (x, 900), (x, 900), Duration::from_millis(80));
+        quiet(tablet);
+    };
+    let kept = || serde_json::from_str::<serde_json::Value>(&place.lock().unwrap()).unwrap();
+    let phone = |progress: &str, percentage: f64, time: u64| *place.lock().unwrap() = serde_json::json!({ "document": "", "progress": progress, "percentage": percentage, "device": "Phone", "device_id": "77", "timestamp": time }).to_string();
+
+    // Nobody was there: the server hears where this tablet is. The document is known by its contents.
+    open(&mut tablet);
+    assert!(came.lock().unwrap().iter().any(|line| *line == format!("get /syncs/progress/{digest} ")));
+    assert!(kept()["document"] == digest.as_str() && kept()["device"] == "Supernote Nomad" && kept()["progress"].as_str().unwrap().starts_with("/body/DocFragment["));
+    // A page that is turned is sent after a while, not at once; or when the document is closed.
+    let before = came.lock().unwrap().len();
+    tap(&mut tablet, 1300);
+    assert!(came.lock().unwrap().len() == before && tablet.reader.due.is_some_and(|due| due > Instant::now() + Duration::from_secs(25)));
+    tablet.reader.due = Some(Instant::now());
+    quiet(&mut tablet);
+    let here = tablet.reader.here();
+    assert!(kept()["progress"] == here.progress.as_str() && kept()["percentage"] == here.percentage && here.percentage > 0.0 && here.percentage < 1.0);
+    tap(&mut tablet, 1300);
+    let here = tablet.reader.here();
+    open(&mut tablet); // (closes the one before)
+    assert_eq!(LEFT.lock().unwrap().drain(..).collect::<Vec<_>>(), [(here, String::new())]);
+
+    // The phone was read on: a question, and nothing is written over what the phone sent.
+    let far = tablet.reader.sheets.len() - 2;
+    let there = tablet.reader.place_of(far);
+    let Doc::Epub(book) = &mut tablet.reader.doc else { panic!() };
+    let pointer = book.pointer(there).unwrap();
+    phone(&pointer, 0.9, 5);
+    let sent = place.lock().unwrap().clone();
+    open(&mut tablet);
+    assert!(tablet.reader.screen == Screen::There && tablet.reader.at == 2);
+    tablet.shot("epub-there");
+    // Only its buttons answer; no page is turned behind it.
+    tap(&mut tablet, 1300);
+    tablet.reader.strip(&mut tablet.screen.canvas(), Does::Next);
+    assert!(tablet.reader.screen == Screen::There && tablet.reader.at == 2 && *place.lock().unwrap() == sent);
+    // Closed without an answer: asked again the next time, and nothing sent.
+    open(&mut tablet);
+    assert!(tablet.reader.screen == Screen::There && LEFT.lock().unwrap().is_empty());
+    // A touch that was meant for the page, as the question came up, does not answer it; a later one does.
+    let go = tablet.reader.spots.iter().find(|spot| spot.1 == Act::There(true)).unwrap().0;
+    let touch = |tablet: &mut Tablet| {
+        tablet.reader.touched((go.x + 9, go.y + 9), (go.x + 9, go.y + 9));
+        tablet.reader.screen
+    };
+    tablet.reader.there.as_mut().unwrap().2 = Instant::now();
+    assert_eq!(touch(&mut tablet), Screen::There);
+    tablet.reader.there.as_mut().unwrap().2 = Instant::now() - UNSEEN;
+    assert_eq!(touch(&mut tablet), Screen::Page);
+    assert!(tablet.reader.at == far && tablet.reader.kept.place == there && tablet.reader.due.is_none());
+    open(&mut tablet);
+    assert!(tablet.reader.screen == Screen::Page && tablet.reader.at == far && *place.lock().unwrap() == sent, "it was seen");
+
+    // Staying: the server gets this tablet's place, and does not ask about the phone's again.
+    phone("/body/DocFragment[1]/body", 0.01, 6);
+    open(&mut tablet);
+    tablet.reader.act(Act::There(false));
+    tablet.reader.draw(&mut tablet.screen.canvas());
+    assert!(tablet.reader.at == far && tablet.reader.screen == Screen::Page);
+    tablet.reader.due = Some(Instant::now());
+    quiet(&mut tablet);
+    assert!(kept()["device"] == "Supernote Nomad" && kept()["progress"] == pointer.as_str());
+
+    // After a sleep the first page turned asks at once, before anything is sent.
+    phone(&tablet.reader.place_of(1).0.to_string(), 2.0 / tablet.reader.sheets.len() as f64, 7);
+    tablet.reader.contact = Some(SystemTime::now() - STALE);
+    tap(&mut tablet, 100);
+    // What is no place in the book is taken by how far it is.
+    assert_eq!((tablet.reader.screen, tablet.reader.there.as_ref().map(|there| tablet.reader.page_of(there.1)), &kept()["device"]), (Screen::There, Some(1), &serde_json::json!("Phone")));
+    tablet.reader.act(Act::There(true));
+    tablet.reader.draw(&mut tablet.screen.canvas());
+
+    // No server: nothing happens, and what could not be sent is still to be sent.
+    fs::write(state.join("kosync.txt"), "server=http://127.0.0.1:1\nuser=ann\nkey=x\ndevice=y\n").unwrap();
+    open(&mut tablet);
+    tap(&mut tablet, 1300);
+    assert!(tablet.reader.screen == Screen::Page && tablet.reader.at == 2 && tablet.reader.contact.is_none());
+}
+
+#[test]
+fn a_pdfs_place_is_its_page() {
+    let (address, place, _) = server();
+    let root = folder();
+    fs::write(root.join("a.pdf"), pdf_file(4, (595, 842))).unwrap();
+    Account::login(&root.join("state"), &address, "ann", "secret").unwrap();
+    // KOReader sends a page's number as text; another program might send a number.
+    for (n, page) in ["\"3\"", "2", "\"99\""].into_iter().enumerate() {
+        *place.lock().unwrap() = format!(r#"{{"progress":{page},"percentage":0.5,"device":"Phone","device_id":"7","timestamp":{n}}}"#);
+        let mut reader = Reader::new(&root.join("a.pdf"), &root.join("state/reader"));
+        reader.leave = |_, _, _| {};
+        let mut screen = Image::new(UPRIGHT.0, UPRIGHT.1);
+        reader.draw(&mut screen.canvas());
+        while reader.there.is_none() {
+            std::thread::sleep(Duration::from_millis(5));
+            reader.tick(&mut screen.canvas());
+        }
+        reader.act(Act::There(true));
+        assert_eq!((reader.at, reader.here().progress), [(2, "3".to_string()), (1, "2".into()), (3, "4".into())][n]);
+    }
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn a_books_next_page_is_drawn_before_it_is_asked_for() {
+    let mut tablet = Tablet::new("könyv.epub", &epub_file(true, true), UPRIGHT);
+    let ahead = |tablet: &Tablet| tablet.reader.ahead.as_ref().map(|(key, _)| key.0);
+    // What comes from the page drawn ahead is what drawing it then would have shown.
+    let fresh = |tablet: &mut Tablet| {
+        let shown = tablet.screen.pixels().to_vec();
+        (tablet.reader.bare, tablet.reader.ahead) = (None, None);
+        tablet.draw();
+        shown == tablet.screen.pixels()
+    };
+    assert!(tablet.reader.screen == Screen::Page && ahead(&tablet) == Some(1));
+    for (x, at, next) in [(1300, 1, Some(2)), (1300, 2, Some(3)), (100, 1, Some(0)), (100, 0, Some(0)), (1300, 1, Some(2))] {
+        tablet.tap(x, 900);
+        assert_eq!(tablet.reader.at, at);
+        if next != Some(at) {
+            assert_eq!(ahead(&tablet), next);
+        }
+        assert!(fresh(&mut tablet), "page {at}");
+    }
+    // Nothing is drawn while a list or the panel is open, and never past the last page.
+    tablet.reader.act(Act::Open(Screen::Look));
+    assert!(tablet.reader.wait().is_none());
+    tablet.look(sized(28));
+    assert!(ahead(&tablet) == Some(tablet.reader.at + 1) && fresh(&mut tablet));
+    let last = tablet.reader.sheets.len() - 1;
+    tablet.reader.go(last);
+    tablet.draw();
+    assert!(tablet.reader.wait().is_none() && fresh(&mut tablet));
+}
+
+#[test]
+fn a_pdfs_letters_get_hard_edges_when_asked() {
+    let greys = |tablet: &Tablet| tablet.screen.pixels().iter().filter(|pixel| ![BLACK, WHITE].contains(pixel)).count();
+    let mut tablet = Tablet::new("trial.pdf", &pdf_file(3, (595, 842)), UPRIGHT);
+    let (soft, ink) = (greys(&tablet), tablet.ink());
+    tablet.tap(700, 900);
+    tablet.press(Act::Open(Screen::Look));
+    tablet.shot("pdf-look");
+    // Its letters' edges are all that can be set.
+    assert_eq!(tablet.reader.spots.iter().filter(|spot| matches!(spot.1, Act::Look(_))).count(), 1);
+    tablet.press(Act::Look(Style::default().with(Set::Smooth, 0)));
+    tablet.tap(700, 400);
+    assert!(soft > 5000 && greys(&tablet) == 0 && tablet.ink() > ink / 2, "{soft} greys became {}", greys(&tablet));
+    // The picture on the second page keeps its tones.
+    tablet.tap(1300, 900);
+    assert!(greys(&tablet) > 10_000);
 }
 
 #[test]
@@ -621,16 +1096,16 @@ fn a_pdf_opens_with_its_pages_and_outline() {
     assert_eq!(contents, [("Első rész", 0, 0), ("The picture", 1, 1), ("Last words", 0, 4)]);
     // The page is drawn whole, in the middle, at the screen's own resolution, in four greys;
     // the next one is ready before it is asked for.
-    let page = &tablet.reader.drawn[&0];
+    let page = &tablet.reader.pages[&0];
     assert!((1321..=1323).contains(&page.w) && (1871..=1872).contains(&page.h), "{} x {}", page.w, page.h);
     assert!(page.data.iter().all(|grey| grey % 85 == 0) && page.data.contains(&0) && page.data.contains(&0x55));
-    assert!(tablet.reader.drawn.contains_key(&1) && tablet.ink() > 20_000);
+    assert!(tablet.reader.pages.contains_key(&1) && tablet.ink() > 20_000);
     tablet.shot("pdf");
     // The picture on the second page keeps its tones as a pattern: every grey is there.
     tablet.tap(1300, 900);
     let picture: Vec<u32> = (0..300).map(|n| tablet.screen.pixels()[(1872 - 60 * 1872 / 842 - 200) * 1404 + 300 + n]).collect();
     assert!([0x0055_5555, 0x00aa_aaaa].iter().all(|grey| picture.contains(grey)) && picture.windows(2).filter(|pair| pair[0] != pair[1]).count() > 40, "{picture:x?}");
-    assert!(tablet.reader.drawn.len() == 3 && tablet.reader.drawn.contains_key(&2) && tablet.reader.drawn.contains_key(&0));
+    assert!(tablet.reader.pages.len() == 3 && tablet.reader.pages.contains_key(&2) && tablet.reader.pages.contains_key(&0));
     tablet.shot("pdf-picture");
 }
 
@@ -650,7 +1125,7 @@ fn a_pdf_page_fits_the_screen_as_reads_best() {
 
     // Lying, a turn goes down the page before it goes to the next one, and back the same way.
     let mut tablet = Tablet::new("trial.pdf", &pdf_file(3, (595, 842)), LYING);
-    let page = &tablet.reader.drawn[&0];
+    let page = &tablet.reader.pages[&0];
     assert!(page.w >= 1871 && page.h > 2600);
     let top = tablet.screen.pixels().to_vec();
     tablet.shot("pdf-lying-top");
@@ -797,13 +1272,13 @@ fn the_place_and_the_bookmarks_are_remembered() {
     }
     // What is kept, as written.
     let folder = std::env::temp_dir().join(format!("reader-test-{}-store", std::process::id()));
-    let kept = Kept { place: (4, 1234), size: 3, marks: vec![(0, 7), (9, 0)] };
+    let kept = Kept { place: (4, 1234), style: sized(28), marks: vec![(0, 7), (9, 0)], seen: String::new() };
     store::save(&folder, Path::new("/files/Document/a b.epub"), &kept).unwrap();
     assert_eq!(store::load(&folder, Path::new("/files/Document/a b.epub")), kept);
     assert_eq!(store::load(&folder, Path::new("/files/Document/other.epub")), Kept::default());
     let files: Vec<PathBuf> = fs::read_dir(&folder).unwrap().map(|entry| entry.unwrap().path()).collect();
     assert!(files.len() == 1 && files[0].extension().is_some_and(|kind| kind == "txt") && files[0].file_stem().is_some_and(|name| name.len() == 16));
-    assert_eq!(fs::read_to_string(&files[0]).unwrap(), "path=/files/Document/a b.epub\nplace=4 1234\nsize=3\nmark=0 7\nmark=9 0\n");
+    assert_eq!(fs::read_to_string(&files[0]).unwrap(), "path=/files/Document/a b.epub\nplace=4 1234\nhalf_points=28\nsides=0\nends=0\nlines=145\napart=0\ncolumns=0\nflush=1\ndivide=1\nfaces=1\nsmooth=1\nmark=0 7\nmark=9 0\n");
     fs::remove_dir_all(folder).unwrap();
 }
 
@@ -890,9 +1365,9 @@ fn damaged_files_are_refused_not_crashed_on() {
             } else {
                 match Book::read(bad, "x") {
                     Ok(mut book) => {
-                        let sheets = layout::book(&book.chapters, 600, 800, 1);
+                        let sheets = layout::book(&book.chapters, 600, 800, &sized(21));
                         let mut pixels = vec![WHITE; 600 * 800];
-                        sheets.iter().take(3).for_each(|sheet| layout::draw(&mut pixels, 600, sheet, &mut |name| book.file(name)));
+                        sheets.iter().take(3).for_each(|sheet| layout::draw(&mut pixels, 600, sheet, true, &mut |name| book.file(name)));
                     }
                     Err(_) => refused += 1,
                 }
@@ -911,7 +1386,7 @@ fn damaged_files_are_refused_not_crashed_on() {
             bad[at] = ['<', '>', '&', '"', '/', ';', '=', ' ', '\u{0}', 'ő', '!', '-', '[', ']'][noise(&mut seed) % 14];
         }
         let chapter = epub::chapter(&bad.iter().collect::<String>(), "a/b.xhtml", Some(hypher::Lang::Hungarian), &mut |_| Some((300, 200)));
-        layout::chapter(&chapter.blocks, 0, 700, 500, n % 4);
+        layout::chapter(&chapter.blocks, 0, 700, 500, &sized(LOOKS[n % 4]).with(Set::Columns, n as i32 % 2));
     }
     // Pictures: cut short or changed, they are left out.
     let whole = png_file(64, 48);
@@ -1045,15 +1520,14 @@ fn screens() {
     tablet.reader.act(Act::Go(0));
     tablet.tap(700, 900);
     tablet.shot("epub-bar");
-    tablet.press(Act::Open(Screen::Sizes));
-    tablet.shot("epub-sizes");
-    tablet.press(Act::Size(3));
+    tablet.press(Act::Open(Screen::Look));
+    tablet.shot("epub-look");
+    tablet.look(sized(28));
     tablet.shot("epub-opening-largest");
     tablet.tap(1300, 900);
     tablet.shot("epub-page-largest");
     tablet.tap(700, 900);
-    tablet.press(Act::Open(Screen::Sizes));
-    tablet.press(Act::Size(0));
+    tablet.look(sized(18));
     tablet.tap(1300, 900);
     tablet.shot("epub-page-small");
     // Contents, with a title too long for its row; no bookmarks yet; typing a page.
@@ -1079,8 +1553,8 @@ fn screens() {
     tablet.shot("lying-epub-page");
     tablet.tap(900, 700);
     tablet.press(Act::Mark);
-    tablet.press(Act::Open(Screen::Sizes));
-    tablet.shot("lying-epub-sizes");
+    tablet.press(Act::Open(Screen::Look));
+    tablet.shot("lying-epub-look");
     tablet.press(Act::Open(Screen::Bar));
     tablet.reader.contents = (0..30).map(|n| Entry { title: format!("Chapter {}", n + 1), depth: (n % 3 != 0) as usize, place: (n / 10, n % 10 * 30) }).collect();
     tablet.press(Act::Open(Screen::List { marks: false, from: 0 }));
@@ -1288,9 +1762,9 @@ fn a_word_divided_in_a_pdf_is_whole_again() {
 #[test]
 fn words_marked_in_a_book() {
     let mut tablet = Tablet::new("book.epub", &epub_file(true, false), (1404, 1872));
-    for (screen, size) in [((1404, 1872), 1), ((1872, 1404), 3), ((1404, 1872), 3)] {
+    for (screen, size) in [((1404, 1872), 21), ((1872, 1404), 28), ((1404, 1872), 28)] {
         tablet.again(screen);
-        tablet.reader.act(Act::Size(size));
+        tablet.reader.act(Act::Look(sized(size)));
         tablet.reader.act(Act::Go(1));
         tablet.draw();
         tablet.mark();
@@ -1316,10 +1790,10 @@ fn words_marked_in_a_book() {
         assert!(layout::words(&tablet.reader.sheets[tablet.reader.at]).iter().any(|&(_, item)| item == first));
     }
     // A word in two weights is one word, wherever in it one touches.
-    let piece = |text: &str, bold, glue| Piece { text: text.into(), lang: None, bold, glue, line: false };
+    let piece = |text: &str, bold, glue| Piece { text: text.into(), lang: None, face: if bold { Face::Bold } else { Face::Regular }, glue, line: false };
     let blocks = [Block::Text { pieces: vec![piece("One", false, false), piece("half", true, false), piece("hearted", false, true), piece("try.", false, false)], head: 0, indent: 0, mark: "•".into() }, Block::Gap, Block::Text { pieces: vec![piece("Next", false, false)], head: 0, indent: 0, mark: String::new() }];
     assert_eq!((layout::said(&blocks, 2, 2), layout::said(&blocks, 1, 1), layout::said(&blocks, 3, 5)), ("halfhearted".into(), "halfhearted".into(), "try.\nNext".into()));
-    let sheet = layout::chapter(&blocks, 0, 1404, 1872, 1).remove(0);
+    let sheet = layout::chapter(&blocks, 0, 1404, 1872, &sized(21)).remove(0);
     assert_eq!(layout::words(&sheet).iter().map(|word| word.1).collect::<Vec<_>>(), [0, 1, 2, 3, 5]);
 }
 

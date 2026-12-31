@@ -31,7 +31,8 @@ nomad/input-rs, nomad/pmic-rs
   Our own Rust drivers, written after the kernel's C drivers cyttsp5.c, wacom_i2c.c and rk817_charger.c
   (GPL-2.0, copyright their authors). GPL-2.0.
 
-nomad/ui/font/AtkinsonHyperlegibleNext-Regular.ttf, AtkinsonHyperlegibleNext-Bold.ttf
+nomad/ui/font/AtkinsonHyperlegibleNext-Regular.ttf, AtkinsonHyperlegibleNext-Bold.ttf,
+AtkinsonHyperlegibleNext-Italic.ttf
   Atkinson Hyperlegible Next. Copyright 2020-2024 The Atkinson Hyperlegible Next Project Authors
   (https://github.com/googlefonts/atkinson-hyperlegible-next). SIL Open Font License 1.1, text in
   nomad/ui/font/AtkinsonHyperlegibleNext-OFL.txt. Unchanged.
@@ -55,7 +56,9 @@ nomad/recognise/model
   nomad/recognise/NOTICE.
 
 nomad/reader
-  The program contains hyphenation patterns under licenses of their own, see nomad/reader/NOTICE.
+  The program contains hyphenation patterns under licenses of their own, see nomad/reader/NOTICE. How it writes
+  places in books and talks to KOReader's sync server comes from reading KOReader and its engine crengine
+  (https://github.com/koreader, AGPL-3.0 and GPL-2.0); no code is copied.
 
 nomad/snformat
   Our own code. The decoder of notebook bitmaps is a port of RattaRleDecoder and RattaRleX2Decoder from

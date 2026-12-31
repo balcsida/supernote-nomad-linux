@@ -5,7 +5,7 @@ edition = "2021"
 license = "Apache-2.0"
 
 [dependencies]
-ui = { path = "../ui" }
+ui = { path = "../ui", features = ["italic"] }
 # PDF pages to pixels, in Rust alone.
 hayro = "0.10"
 # EPUB: the archive, its XML and XHTML, its pictures.
@@ -15,6 +15,12 @@ quick-xml = { version = "0.42", features = ["escape-html"] }
 hypher = { version = "0.1.8", default-features = false, features = ["alloc", "english", "hungarian"] }
 png = "0.18"
 zune-jpeg = "0.5"
+# KOReader's progress sync. HTTPS as sncloud has it: certificates come along, the cryptography is ring's (C and
+# assembly, built by clang).
+md-5 = "0.10"
+serde_json = "1"
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+ureq = { version = "3", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots"] }
 
 [profile.release]
 strip = true

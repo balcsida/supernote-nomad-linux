@@ -19,6 +19,8 @@
 //!     sync_direction=download|both whether a sync may change the cloud
 //!     sync_every=off|MINUTES       how often a sync runs by itself
 //!     cloud_account=E-MAIL         who is logged in to the cloud, to show it; empty when nobody is
+//!     kosync_server=NAME           the server of KOReader's progress sync, for the next login there
+//!                                  (the reader keeps the account in a file of its own)
 //!     charge_limit=80|100          the level in percent at which charging stops; the system's start
 //!                                  reads this line and hands it to the power chip, which forgets it
 //!     auto_rotate=on|off           whether the screen turns the way the tablet is held (`autorotate`
@@ -52,6 +54,7 @@ pub fn default(name: &str) -> &'static str {
         "sync_folders" => "Note",
         "sync_direction" => "download",
         "sync_every" => "off",
+        "kosync_server" => "sync.koreader.rocks",
         "charge_limit" => "100",
         "auto_rotate" => "off",
         "open_last" => "on",

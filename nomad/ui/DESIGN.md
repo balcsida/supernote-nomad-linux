@@ -34,7 +34,8 @@ So:
 
 ## Type
 
-Atkinson Hyperlegible Next, regular and bold. Five sizes and no others: `TITLE` (the screen's
+Atkinson Hyperlegible Next, regular and bold (its italic, a feature of this crate, is for the
+text of books alone). Five sizes and no others: `TITLE` (the screen's
 name in the bar, the title of a question), `BODY` (rows, buttons, text), `STRONG` (the same,
 bold), `SMALL` (values, notes, counts), `HEAD` (headings of groups). Text is black; hierarchy
 comes from size, weight and place, not from grey. Left-aligned; only a button's label, a
@@ -46,6 +47,8 @@ choice and an empty page's line are centred.
   exclamation marks, no emoji, no "please", no "successfully", no "Oops".
 - A label is a word or two. A value is what it is now: "On", "Home", "12 notebooks",
   "Today 14:32". No sentence explains what a row does if its name can say it.
+- Use the words people know from other programs: "Default", "Set all to default", "Line
+  spacing", "Font smoothing". No home-made ones for them.
 - Explanations (`kit::note`) only where a person would otherwise be lost, one sentence, in
   the user's terms: nothing about files, programs, settings keys, pixels, waveforms or paths.
   A folder is shown by its name, never by its path.

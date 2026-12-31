@@ -4,22 +4,26 @@
 
 /// The first and the last place where two rows of pixels differ; nothing if they are the same.
 ///
-/// Eight pixels at a time, which the compiler turns into four comparisons of 64 bits; only the
-/// eight that hold a difference, and what is left over at the end of a row, are looked at one
-/// by one.
+/// Eight pixels at a time; only the eight that hold a difference, and what is left over at the
+/// end of a row, are looked at one by one.
 pub fn span(a: &[u32], b: &[u32]) -> Option<(usize, usize)> {
     assert_eq!(a.len(), b.len());
     const N: usize = 8;
     let ((whole_a, rest_a), (whole_b, rest_b)) = (a.as_chunks::<N>(), b.as_chunks::<N>());
+    // Not `a != b`: in our finished programs Rust 1.99 calls the C library for that, which compares a
+    // byte at a time (24 ms for a page, not 9). Written out, as a loop is slow in tests.
+    let differ = |(a, b): (&[u32; N], &[u32; N])| {
+        (a[0] ^ b[0]) | (a[1] ^ b[1]) | (a[2] ^ b[2]) | (a[3] ^ b[3]) | (a[4] ^ b[4]) | (a[5] ^ b[5]) | (a[6] ^ b[6]) | (a[7] ^ b[7]) != 0
+    };
     let within = |chunk: usize| (chunk * N..chunk * N + N).filter(|&i| a[i] != b[i]);
-    let first = match whole_a.iter().zip(whole_b).position(|(a, b)| a != b) {
+    let first = match whole_a.iter().zip(whole_b).position(differ) {
         Some(chunk) => within(chunk).next()?,
         None => whole_a.len() * N + rest_a.iter().zip(rest_b).position(|(a, b)| a != b)?,
     };
     // There is a difference, so looking from the end finds one too.
     let last = match rest_a.iter().zip(rest_b).rposition(|(a, b)| a != b) {
         Some(i) => whole_a.len() * N + i,
-        None => within(whole_a.iter().zip(whole_b).rposition(|(a, b)| a != b)?).last()?,
+        None => within(whole_a.iter().zip(whole_b).rposition(differ)?).last()?,
     };
     Some((first, last))
 }

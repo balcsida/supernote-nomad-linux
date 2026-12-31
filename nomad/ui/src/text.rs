@@ -20,6 +20,9 @@ pub enum Face {
     Regular,
     Bold,
     Icon,
+    /// Only with the feature `italic`: the font file is 70 KB in every program that has it.
+    #[cfg(feature = "italic")]
+    Italic,
 }
 
 /// A face at a size: `px` is the height of the typeface's own square, as in print.
@@ -63,11 +66,13 @@ pub fn warm() {
 }
 
 fn font(face: Face) -> &'static Font {
-    static FONTS: [OnceLock<Font>; 3] = [OnceLock::new(), OnceLock::new(), OnceLock::new()];
+    static FONTS: [OnceLock<Font>; 4] = [const { OnceLock::new() }; 4];
     FONTS[face as usize].get_or_init(|| {
         let file: &[u8] = match face {
             Face::Regular => include_bytes!("../font/AtkinsonHyperlegibleNext-Regular.ttf"),
             Face::Bold => include_bytes!("../font/AtkinsonHyperlegibleNext-Bold.ttf"),
+            #[cfg(feature = "italic")]
+            Face::Italic => include_bytes!("../font/AtkinsonHyperlegibleNext-Italic.ttf"),
             // Only the icons our programs name (`font/used-icons.sh` makes it): the whole font
             // takes 130 ms to read on the tablet, this one a tenth of that.
             Face::Icon => include_bytes!("../font/Phosphor-used.ttf"),

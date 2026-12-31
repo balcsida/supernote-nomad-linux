@@ -90,6 +90,7 @@ State: **done**, **partly**, **not done** with the reason.
 | Auto sync | syncs by itself when the file list is opened | **done**: off, every 15 minutes or every hour (`sync_every=`); `settings apply` and a change of the setting start `sncloud sync --every MINUTES` in the background and stop the one before (its number is in `/run/nomad-sync.pid`) |
 | Which folders | ticks the folders that sync | **done**: a tick list of Note, Document, EXPORT, SCREENSHOT, INBOX and MyStyle (`sync_folders=`); they land in the tablet's files folder (`$NOMAD_FILES`), or where an older `sync_folder=` line says |
 | What syncs (to-dos, digests) | switches per kind of data | **not done**: only notebooks exist here |
+| KOReader's progress sync | nothing like it | **ours**: name, password and server for the reader's sync with KOReader on other devices, handed to `reader sync login --stdin` through a pipe; the reader keeps the key in `kosync.txt`, the password is kept nowhere |
 | Other clouds | Dropbox, Google Drive, OneDrive; a private Supernote cloud | **not done** |
 | Server region | picks the cloud's region | **not done**: `sncloud` talks to the one server it knows |
 
@@ -101,7 +102,7 @@ State: **done**, **partly**, **not done** with the reason.
 | Writing without touching | sliders against ink that starts before the tip lands | **not done**: the pen driver reports "down" from the pen's own switch; no complaint yet |
 | Side button | what the button on some pens does while held | **not done** here: the notes app's business (it gets the button) |
 | Pen and eraser kind | modes for Ratta's eraser pen and for other makers' pens | **not done**: the notes app treats a pen's other end as an eraser |
-| Hand, writing posture | which side bar does what; eight ways of holding the pen | **partly**: the "Side strips" page chooses what each of the four swipes (left or right strip, up or down) does in a notebook and in a document, from what each program can do (`ui::strips`; kept as `strip_PROGRAM_SWIPE=WORD`, read by the programs at every swipe), and puts all back to the usual; nothing about how the pen is held |
+| Hand, writing posture | which side bar does what; eight ways of holding the pen | **partly**: the "Side strips" page chooses what each of the four swipes (left or right strip, up or down) does in a notebook and in a document, from what each program can do (`ui::strips`; kept as `strip_PROGRAM_SWIPE=WORD`, read by the programs at every swipe), and sets them all to default; nothing about how the pen is held |
 | Eraser and lasso gestures | what two fingers held on a bar or the screen do | **not done**: the notes app's business |
 | Finger touch on or off | none found in what was read | not offered |
 

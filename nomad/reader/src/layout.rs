@@ -2,22 +2,17 @@
 //! Sets a chapter's blocks as pages, the way a paperback is set: one column with wide
 //! margins, lines set flush on both sides and words divided by the rules of their language, a
 //! paragraph's first line drawn in, headings larger, bold and ragged with white around them,
-//! lists and quotes moved in, pictures in the middle of the column. The tablet's own typeface,
-//! in sizes of our own for reading.
+//! lists and quotes moved in, pictures in the middle of the column. The tablet's own typeface.
+//! That is the default look; what of it can be set otherwise is in `style`.
 //!
 //! shortcut: each line is filled by itself, not the paragraph as a whole (`paragraph-breaker`
 //! does that, for several times the time); a page may end on a paragraph's first line or begin
 //! with its last one.
 
-use crate::{epub::{self, Block, Chapter, Piece}, picture, store::Place};
+use crate::{epub::{self, Block, Chapter, Piece}, picture, store::Place, style::{Set, Style}};
 use hypher::Lang;
 use std::borrow::Cow;
-use ui::{Canvas, Face, Rect, Type, BLACK};
-
-/// The text sizes to choose from, and what they are called. At the panel's 300 dots an inch
-/// these are about 9, 10.5, 12 and 14 point.
-pub const SIZES: [i32; 4] = [38, 44, 50, 58];
-pub const NAMES: [&str; 4] = ["Small", "Medium", "Large", "Largest"];
+use ui::{Canvas, Face, Rect, Type, BLACK, WHITE};
 
 /// One thing at its place on a page.
 #[derive(Clone, Debug, PartialEq)]
@@ -37,21 +32,30 @@ pub struct Sheet {
     pub parts: Vec<Part>,
 }
 
-/// The column the text stands in on a page of that size: a margin of a centimetre or more at
-/// the sides, white above and below (below, what is left of a line adds to it), and never more
-/// than some sixty letters wide.
-pub fn column(width: i32, height: i32, px: i32) -> Rect {
-    let w = (width - 2 * (width / 11)).min(30 * px);
+/// The column the text stands in on a page of that size (the left one of two): unless it is set
+/// otherwise with a margin of a centimetre or more at the sides, white above and below (below,
+/// what is left of a line adds to it), and never more than some sixty letters wide.
+pub fn column(width: i32, height: i32, style: &Style) -> Rect {
+    let (px, mm) = (style.px(), |set| style.get(set) * 300 * 10 / 254);
+    let (sides, count) = (if style.on(Set::Sides) { mm(Set::Sides) } else { width / 11 }, 1 + style.get(Set::Columns));
+    let between = gutter(style) * (count - 1);
+    let w = (width - 2 * sides - between) / count;
+    let w = if style.on(Set::Sides) { w } else { w.min(30 * px) };
     // Upright these are a thirteenth and a fourteenth of the height; lying they stay as large,
     // so that the bar and the foot, when they are brought up, do not cut through a line.
-    let (top, bottom) = (144.min(height / 6), 134.min(height / 6));
-    Rect::new((width - w) / 2, top, w, height - top - bottom)
+    let (top, bottom) = if style.on(Set::Ends) { (mm(Set::Ends), mm(Set::Ends)) } else { (144.min(height / 6), 134.min(height / 6)) };
+    Rect::new((width - w * count - between) / 2, top, w, height - top - bottom)
 }
 
-/// Letters of one weight on a line: how wide its words are together, how many spaces it has,
+/// The white between two columns.
+fn gutter(style: &Style) -> i32 {
+    style.px() * 2
+}
+
+/// Letters of one face on a line: how wide its words are together, how many spaces it has,
 /// and which piece each word begins with.
 struct Run {
-    bold: bool,
+    face: Face,
     text: String,
     wide: i32,
     gaps: i32,
@@ -78,14 +82,14 @@ impl Line {
         self.runs.iter().map(|run| run.gaps).sum()
     }
 
-    fn add(&mut self, bold: bool, text: &str, wide: i32, piece: usize) {
+    fn add(&mut self, face: Face, text: &str, wide: i32, piece: usize) {
         match self.runs.last_mut() {
-            Some(run) if run.bold == bold => {
+            Some(run) if run.face == face => {
                 run.items.extend(run.text.ends_with(' ').then_some(piece));
                 run.text.push_str(text);
                 run.wide += wide;
             }
-            _ => self.runs.push(Run { bold, text: text.to_string(), wide, gaps: 0, items: vec![piece] }),
+            _ => self.runs.push(Run { face, text: text.to_string(), wide, gaps: 0, items: vec![piece] }),
         }
     }
 
@@ -104,13 +108,13 @@ const GOOD: i32 = 20;
 
 /// The letters from byte `from` to byte `to` of the word that `pieces` are together: each
 /// piece's share of them, without the soft hyphens.
-fn cut(pieces: &[Piece], from: usize, to: usize) -> impl Iterator<Item = (usize, bool, Cow<'_, str>)> {
+fn cut(pieces: &[Piece], from: usize, to: usize) -> impl Iterator<Item = (usize, Face, Cow<'_, str>)> {
     let mut start = 0;
     pieces.iter().enumerate().filter_map(move |(n, piece)| {
         let (a, b) = (from.saturating_sub(start), to.saturating_sub(start).min(piece.text.len()));
         start += piece.text.len();
         let text = piece.text.get(a..b).filter(|text| !text.is_empty())?;
-        Some((n, piece.bold, if text.contains('\u{ad}') { text.replace('\u{ad}', "").into() } else { text.into() }))
+        Some((n, piece.face, if text.contains('\u{ad}') { text.replace('\u{ad}', "").into() } else { text.into() }))
     })
 }
 
@@ -150,12 +154,12 @@ fn breaks(text: &str, lang: Option<Lang>) -> Vec<(usize, bool)> {
 }
 
 /// Breaks `pieces` into lines of at most `room` pixels, the first one `indent` shorter.
-/// `kinds` are the regular and the bold type, `space` is the least white between two words.
+/// `kind` gives the type for a piece's face, `space` is the least white between two words.
 /// Widths are summed word by word, each rounded up, so a line is never drawn wider than
-/// counted here. `flush`: the lines are to be stretched, and words divided to fill them; else
-/// only a word longer than a line is.
-fn lines(pieces: &[Piece], kinds: [Type; 2], space: i32, room: i32, indent: i32, flush: bool) -> Vec<Line> {
-    let dash = kinds[0].width("-").max(kinds[1].width("-"));
+/// counted here. `flush`: the lines are to be stretched. `divide`: words are divided to fill
+/// them; else only a word longer than a line is.
+fn lines(pieces: &[Piece], kind: impl Fn(Face) -> Type, space: i32, room: i32, indent: i32, flush: bool, divide: bool) -> Vec<Line> {
+    let dash = kind(Face::Regular).width("-").max(kind(Face::Bold).width("-"));
     let (mut lines, mut n) = (Vec::<Line>::new(), 0);
     while n < pieces.len() {
         // A word: this piece and those glued to it.
@@ -167,7 +171,7 @@ fn lines(pieces: &[Piece], kinds: [Type; 2], space: i32, room: i32, indent: i32,
             }
             lines.push(Line::new(n, flush));
         }
-        let wide = |from: usize, to: usize| cut(word, from, to).map(|(_, bold, text)| kinds[bold as usize].width(&text)).sum::<i32>();
+        let wide = |from: usize, to: usize| cut(word, from, to).map(|(_, face, text)| kind(face).width(&text)).sum::<i32>();
         // What is still to be set of it, in bytes; once around for every line it stands on.
         let (mut from, long) = (0, word.iter().map(|piece| piece.text.len()).sum::<usize>());
         let (all, mut divided) = (wide(0, long), None);
@@ -183,7 +187,7 @@ fn lines(pieces: &[Piece], kinds: [Type; 2], space: i32, room: i32, indent: i32,
             let whole = if from == 0 { all <= left } else { fits(long, 0) };
             let to = if whole {
                 Some((long, false))
-            } else if alone || flush && room - filled > gaps * space * enough / 10 {
+            } else if alone || divide && room - filled > gaps * space * enough / 10 {
                 let (whole, breaks) = divided.get_or_insert_with(|| {
                     let whole: String = word.iter().map(|piece| piece.text.as_str()).collect();
                     let breaks = breaks(&whole, word[0].lang);
@@ -205,12 +209,12 @@ fn lines(pieces: &[Piece], kinds: [Type; 2], space: i32, room: i32, indent: i32,
                     run.text.push(' ');
                     run.gaps += 1;
                 }
-                for (piece, bold, text) in cut(word, from, to) {
-                    line.add(bold, &text, if word.len() == 1 && to - from == long { all } else { kinds[bold as usize].width(&text) }, n + piece);
+                for (piece, face, text) in cut(word, from, to) {
+                    line.add(face, &text, if word.len() == 1 && to - from == long { all } else { kind(face).width(&text) }, n + piece);
                 }
                 if let Some(run) = line.runs.last_mut().filter(|_| hyphen) {
                     run.text.push('-');
-                    run.wide += kinds[run.bold as usize].width("-");
+                    run.wide += kind(run.face).width("-");
                 }
                 from = to;
             }
@@ -238,10 +242,12 @@ enum Above {
     Head(i32),
 }
 
-/// The pages of chapter `number` on a screen of `width` x `height` at text size `size`.
-pub fn chapter(blocks: &[Block], number: usize, width: i32, height: i32, size: usize) -> Vec<Sheet> {
-    let px = SIZES[size.min(SIZES.len() - 1)];
-    let (column, lead, step) = (column(width, height, px), px * 29 / 20, px * 3 / 2);
+/// The pages of chapter `number` on a screen of `width` x `height`.
+pub fn chapter(blocks: &[Block], number: usize, width: i32, height: i32, style: &Style) -> Vec<Sheet> {
+    let (px, column) = (style.px(), column(width, height, style));
+    // The deepest list keeps half of a narrow column.
+    let (lead, step) = (px * style.get(Set::Lines) / 100, (px * 3 / 2).min(column.w / 8));
+    let apart = lead * style.get(Set::Apart) / 100;
     let foot = column.y + column.h;
     let mut sheets = vec![Sheet { chapter: number, first: 0, parts: Vec::new() }];
     // Where the next line's capitals begin, what was set last, the number of the next thing.
@@ -269,7 +275,9 @@ pub fn chapter(blocks: &[Block], number: usize, width: i32, height: i32, size: u
                     2 => (px * 13 / 10, px * 17 / 10, lead * 5 / 4, lead / 2),
                     _ => (px * 11 / 10, lead, lead, lead / 4),
                 };
-                let kinds = [Type { face: Face::Regular, px: kind_px }, Type { face: Face::Bold, px: kind_px }];
+                // Without the book's bold and italics a heading is still one.
+                let kind = |face| Type { face: if *head > 0 || style.on(Set::Faces) { face } else { Face::Regular }, px: kind_px };
+                let (regular, bold) = (Type { face: Face::Regular, px: kind_px }, Type { face: Face::Bold, px: kind_px });
                 let class = match (*head > 0, !mark.is_empty(), *indent > 0) {
                     (true, ..) => Above::Head(after),
                     (_, true, _) => Above::List,
@@ -280,13 +288,13 @@ pub fn chapter(blocks: &[Block], number: usize, width: i32, height: i32, size: u
                     (Above::Clear, _) => 0,
                     (_, Above::Head(_)) => before,
                     (Above::Head(after), _) => after,
-                    (was, is) if was == is => 0,
-                    _ => lead / 2,
+                    (was, is) if was == is => apart,
+                    _ => apart.max(lead / 2),
                 };
                 let left = column.x + *indent as i32 * step;
-                let drawn_in = if above == Above::Body && class == Above::Body { px } else { 0 };
-                let (space, room) = (kinds[0].width(" ").max(kinds[1].width(" ")), column.x + column.w - left);
-                let lines = lines(pieces, kinds, space, room, drawn_in, *head == 0);
+                let drawn_in = if above == Above::Body && class == Above::Body { px.min(column.w / 8) } else { 0 };
+                let (space, room) = (regular.width(" ").max(bold.width(" ")), column.x + column.w - left);
+                let lines = lines(pieces, kind, space, room, drawn_in, *head == 0 && style.on(Set::Flush), *head == 0 && style.on(Set::Divide));
                 // A heading stays with the two lines that follow it.
                 let together = if *head > 0 { lines.len() as i32 * line + after + lead } else { 0 };
                 if !blank(&sheets) && y + white + together + kind_px > foot {
@@ -301,13 +309,13 @@ pub fn chapter(blocks: &[Block], number: usize, width: i32, height: i32, size: u
                     }
                     let parts = &mut sheets.last_mut().unwrap().parts;
                     if n == 0 && !mark.is_empty() {
-                        parts.push(Part::Text { x: left - kinds[0].width(mark) - px * 2 / 5, y, kind: kinds[0], text: mark.clone(), gap: space as f32, items: Vec::new() });
+                        parts.push(Part::Text { x: left - regular.width(mark) - px * 2 / 5, y, kind: regular, text: mark.clone(), gap: space as f32, items: Vec::new() });
                     }
                     let drawn_in = if n == 0 { drawn_in } else { 0 };
                     let gap = text.gap(room - drawn_in, space);
                     let mut x = (left + drawn_in) as f32;
                     for run in text.runs {
-                        parts.push(Part::Text { x: x.round() as i32, y, kind: kinds[run.bold as usize], text: run.text, gap, items: run.items.iter().map(|piece| count + piece).collect() });
+                        parts.push(Part::Text { x: x.round() as i32, y, kind: kind(run.face), text: run.text, gap, items: run.items.iter().map(|piece| count + piece).collect() });
                         x += run.wide as f32 + run.gaps as f32 * gap;
                     }
                     y += line;
@@ -336,12 +344,27 @@ pub fn chapter(blocks: &[Block], number: usize, width: i32, height: i32, size: u
         count += block.count();
     }
     sheets.retain(|sheet| !sheet.parts.is_empty());
-    sheets
+    if !style.on(Set::Columns) {
+        return sheets;
+    }
+    // What was set so far are columns: every second one moves over to stand beside the one before.
+    let mut columns = sheets.into_iter();
+    std::iter::from_fn(|| {
+        let mut sheet = columns.next()?;
+        for mut part in columns.next().into_iter().flat_map(|right| right.parts) {
+            match &mut part {
+                Part::Text { x, .. } => *x += column.w + gutter(style),
+                Part::Picture { place, .. } => place.x += column.w + gutter(style),
+            }
+            sheet.parts.push(part);
+        }
+        Some(sheet)
+    }).collect()
 }
 
 /// All the pages of a book.
-pub fn book(chapters: &[Chapter], width: i32, height: i32, size: usize) -> Vec<Sheet> {
-    chapters.iter().enumerate().flat_map(|(number, one)| chapter(&one.blocks, number, width, height, size)).collect()
+pub fn book(chapters: &[Chapter], width: i32, height: i32, style: &Style) -> Vec<Sheet> {
+    chapters.iter().enumerate().flat_map(|(number, one)| chapter(&one.blocks, number, width, height, style)).collect()
 }
 
 /// The page that `place` (a chapter and the number of a thing in it) is on.
@@ -388,17 +411,9 @@ pub fn said(blocks: &[Block], from: usize, to: usize) -> String {
     lines.join("\n")
 }
 
-/// Draws a page into a screen's `pixels`. `file` gives a picture's file from the book.
-pub fn draw(pixels: &mut [u32], width: i32, sheet: &Sheet, file: &mut dyn FnMut(&str) -> Option<Vec<u8>>) {
-    for part in &sheet.parts {
-        if let Part::Picture { place, name } = part {
-            if let Some(picture) = file(name).and_then(|file| picture::decode(&file)) {
-                let mut picture = picture.scaled(place.w as usize, place.h as usize);
-                picture.four(false);
-                picture.onto(pixels, width as usize, place.x as usize, place.y as usize, 0);
-            }
-        }
-    }
+/// Draws a page into a screen's white `pixels`. `file` gives a picture's file from the book;
+/// without `smooth` letters have no grey edges, which the panel is slower to show.
+pub fn draw(pixels: &mut [u32], width: i32, sheet: &Sheet, smooth: bool, file: &mut dyn FnMut(&str) -> Option<Vec<u8>>) {
     let mut canvas = Canvas::new(pixels, width, pixels.len() as i32 / width);
     for part in &sheet.parts {
         if let Part::Text { x, y, kind, text, gap, .. } = part {
@@ -406,6 +421,18 @@ pub fn draw(pixels: &mut [u32], width: i32, sheet: &Sheet, file: &mut dyn FnMut(
             for word in text.split(' ') {
                 let at = pen.round() as i32;
                 pen += (canvas.text(word, at, *y, *kind, BLACK) - at) as f32 + gap;
+            }
+        }
+    }
+    if !smooth {
+        pixels.iter_mut().for_each(|pixel| *pixel = if *pixel & 255 < 128 { BLACK } else { WHITE });
+    }
+    for part in &sheet.parts {
+        if let Part::Picture { place, name } = part {
+            if let Some(picture) = file(name).and_then(|file| picture::decode(&file)) {
+                let mut picture = picture.scaled(place.w as usize, place.h as usize);
+                picture.four(false);
+                picture.onto(pixels, width as usize, place.x as usize, place.y as usize, 0);
             }
         }
     }
