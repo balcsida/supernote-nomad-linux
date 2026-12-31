@@ -190,12 +190,29 @@ const GREYS: [u32; 4] = [BLACK, 0x0055_5555, 0x00aa_aaaa, WHITE];
 /// As long a name as a keyboard can have here (`bluetooth::name`).
 const LONG: &str = "Wireless Mechanical Keyboard with Numbers, No. 2";
 
+/// The reader as far as its sync with KOReader goes: `sync login --stdin` reads the server, the name
+/// and the password, and `sync logout` forgets them.
+const READER: &str = r#"#!/bin/sh
+echo "$*" >> "${0%/*}/../reading"
+file="$NOMAD_STATE/kosync.txt"
+case "$1 $2" in
+"sync login") [ "$3" = --stdin ] || exit 2
+    read -r server; read -r user; read -r password
+    [ -n "$user" ] || { echo "Type the name and the password." >&2; exit 1; }
+    [ "$password" != broken ] || { echo "thread main panicked at src/sync.rs:1" >&2; exit 101; }
+    [ "$password" = "right horse" ] || { echo "The name or the password is wrong." >&2; exit 1; }
+    printf 'server=https://%s\nuser=%s\nkey=made-up-key\ndevice=1\n' "$server" "$user" > "$file" ;;
+"sync logout") /bin/rm -f "$file" ;;
+*) exit 2 ;;
+esac
+"#;
+
 /// Every page there is; the ones with a name in them for a network called Home.
 fn pages() -> Vec<Page> {
     let home = || "Home".to_string();
     vec![
         Page::Wifi, Page::Network(home()), Page::Password(home()), Page::Hidden, Page::Bluetooth, Page::Paired("dev_01".into(), LONG.into()), Page::Pairing(LONG.into(), "012345".into()), Page::Display, Page::Strips, Page::Strip("notes", Strip::LeftDown), Page::Strip("reader", Strip::RightDown), Page::Time, Page::Zones, Page::ByHand,
-        Page::Cloud, Page::Folders, Page::Changes, Page::Login, Page::Code, Page::Storage, Page::Battery, Page::Power, Page::About, Page::Licences,
+        Page::Cloud, Page::Folders, Page::Changes, Page::Login, Page::Code, Page::Reading, Page::ReadingLogin, Page::ReadingServer, Page::Storage, Page::Battery, Page::Power, Page::About, Page::Licences,
     ]
 }
 
@@ -235,7 +252,7 @@ impl Tablet {
         for folder in folders {
             fs::create_dir_all(root.join(folder)).unwrap();
         }
-        for (name, script) in [("iwctl", IWCTL), ("date", DATE), ("ntpd", NTPD), ("swaymsg", SWAYMSG), ("restart", RESTART), ("df", DF), ("wifi", WIFI), ("bluetooth", BLUETOOTH), ("settings", KEYBOARDS), ("sncloud", SNCLOUD)] {
+        for (name, script) in [("iwctl", IWCTL), ("date", DATE), ("ntpd", NTPD), ("swaymsg", SWAYMSG), ("restart", RESTART), ("df", DF), ("wifi", WIFI), ("bluetooth", BLUETOOTH), ("settings", KEYBOARDS), ("sncloud", SNCLOUD), ("reader", READER)] {
             fs::write(root.join("bin").join(name), script).unwrap();
             fs::set_permissions(root.join("bin").join(name), fs::Permissions::from_mode(0o755)).unwrap();
         }
@@ -1214,6 +1231,52 @@ fn battery_level_health_and_the_charge_limit() {
     tablet.shot("no-battery");
     tablet.open(Page::Battery);
     assert!(tablet.app.items.is_empty());
+}
+
+#[test]
+fn koreaders_sync_logs_in_and_out() {
+    let mut tablet = Tablet::new();
+    tablet.tap("Cloud");
+    assert_eq!(tablet.value("KOReader sync"), "Not logged in");
+    tablet.tap("KOReader sync");
+    tablet.shot("reading-logged-out");
+    // Another server, and with nothing typed the usual one.
+    let usual = store::default("kosync_server");
+    for (typed, kept) in [("books.example.com", "books.example.com"), ("", usual)] {
+        tablet.tap("Server");
+        tablet.app.fields[0].clear();
+        tablet.type_text(typed);
+        tablet.tap("Use");
+        assert_eq!((tablet.app.page.clone(), tablet.value("Server")), (Page::Reading, kept));
+    }
+    tablet.tap("Log in");
+    // What the reader says is shown if it is meant for people.
+    for (name, password, said) in [("", "x", "Type the name and the password."), ("ann", "wrong", "The name or the password is wrong."), ("", "broken", "Could not log in. Try again later.")] {
+        tablet.app.focus = 0;
+        tablet.type_text(name);
+        tablet.press(Key::Enter);
+        tablet.type_text(password);
+        tablet.press(Key::Enter);
+        assert!(tablet.app.message() == "Logging in…" && tablet.app.fields[1].text().is_empty());
+        tablet.wait();
+        assert_eq!((tablet.app.page.clone(), tablet.app.said.as_str()), (Page::ReadingLogin, said));
+    }
+    tablet.app.focus = 1;
+    tablet.type_text("right horse");
+    tablet.press(Key::Enter);
+    tablet.wait();
+    assert_eq!((tablet.app.page.clone(), tablet.app.said.as_str(), tablet.value("Logged in as"), tablet.value("Server")), (Page::Reading, "Logged in.", "ann", usual));
+    tablet.shot("reading-logged-in");
+    // Nothing that was typed is among the program's arguments; the password is nowhere, the key in one place.
+    assert!(!tablet.file("reading").contains("ann") && tablet.files_with("right horse").is_empty());
+    assert_eq!(tablet.files_with("made-up-key"), ["cache/mainline/settings/kosync.txt"]);
+    tablet.open(Page::Cloud);
+    assert_eq!(tablet.value("KOReader sync"), "ann");
+    tablet.tap("KOReader sync");
+    tablet.tap("Log out");
+    tablet.answer(true);
+    tablet.wait();
+    assert_eq!((tablet.app.page.clone(), tablet.app.said.as_str(), tablet.files_with("made-up-key").len()), (Page::Reading, "Logged out.", 0));
 }
 
 #[test]

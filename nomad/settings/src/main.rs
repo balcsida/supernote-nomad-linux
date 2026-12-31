@@ -115,6 +115,10 @@ enum Page {
     Changes,
     Login,
     Code,
+    /// The place in books, in step with KOReader's; its login, and which server.
+    Reading,
+    ReadingLogin,
+    ReadingServer,
     Storage,
     Battery,
     Power,
@@ -141,6 +145,9 @@ impl Page {
             Page::Changes => "What would change".into(),
             Page::Login => "Log in".into(),
             Page::Code => "Code".into(),
+            Page::Reading => "KOReader sync".into(),
+            Page::ReadingLogin => "Log in".into(),
+            Page::ReadingServer => "Server".into(),
             Page::Storage => "Storage".into(),
             Page::Battery => "Battery".into(),
             Page::Power => "Power".into(),
@@ -155,8 +162,9 @@ impl Page {
             Page::Network(_) | Page::Password(_) | Page::Hidden => Page::Wifi,
             Page::Paired(..) | Page::Pairing(..) => Page::Bluetooth,
             Page::Zones | Page::ByHand => Page::Time,
-            Page::Login | Page::Folders | Page::Changes => Page::Cloud,
+            Page::Login | Page::Folders | Page::Changes | Page::Reading => Page::Cloud,
             Page::Code => Page::Login,
+            Page::ReadingLogin | Page::ReadingServer => Page::Reading,
             Page::Licences => Page::About,
             Page::Strip(..) => Page::Strips,
             _ => return None,
@@ -208,6 +216,10 @@ enum Act {
     Login,
     SendCode,
     Logout,
+    /// The account of KOReader's progress sync: in, or out.
+    Reading(bool),
+    /// Keeps the server that was typed.
+    Server,
     Direction(&'static str),
     Every(&'static str),
     /// Ticks one of the cloud's folders, or takes its tick away.
@@ -378,6 +390,8 @@ enum Doing {
     /// With the account that was typed.
     Login(String),
     Logout,
+    /// The account of KOReader's progress sync: in, or out.
+    Reading(bool),
     /// A sync; `true` for one that only asks.
     Cloud(bool),
 }
@@ -666,6 +680,19 @@ fn sync_args(sys: &System, store: &Store, first: &[&str]) -> Vec<String> {
 fn cloud(sys: &System, store: &Store, args: &[&str], input: &[&str], seconds: u64) -> io::Result<Job> {
     let state = store.folder().to_string_lossy().into_owned();
     sys.start("sncloud", args, &[("XDG_CONFIG_HOME", &state), ("XDG_STATE_HOME", &state)], input, Duration::from_secs(seconds))
+}
+
+/// The reader's program, which keeps the place in books in step with KOReader's (`reader sync`).
+fn reading(sys: &System, store: &Store, args: &[&str], input: &[&str]) -> io::Result<Job> {
+    let state = store.folder().to_string_lossy().into_owned();
+    sys.start("reader", args, &[("NOMAD_STATE", &state)], input, Duration::from_secs(40))
+}
+
+/// The name and the server that the reader is logged in with, from the file where it keeps them.
+fn reading_account(store: &Store) -> Option<(String, String)> {
+    let text = fs::read_to_string(store.folder().join("kosync.txt")).ok()?;
+    let server = value(&text, "server");
+    Some((value(&text, "user").to_string(), server.split_once("://").map_or(server, |(_, name)| name).to_string()))
 }
 
 /// What `sncloud status` says: lines of NAME=VALUE (see `value`).
@@ -1037,7 +1064,12 @@ impl Settings {
             Page::Password(_) => vec![limited(Field::secret(), 64)],
             Page::Hidden => vec![limited(Field::new(), 32), limited(Field::secret(), 64)],
             Page::ByHand => vec![limited(Field::new(), 10), limited(Field::new(), 5)],
-            Page::Login => vec![Field::new(), Field::secret()],
+            Page::Login | Page::ReadingLogin => vec![Field::new(), Field::secret()],
+            Page::ReadingServer => {
+                let mut server = Field::new();
+                server.set(self.store.get("kosync_server"));
+                vec![server]
+            }
             Page::Code => vec![limited(Field::new(), 8)],
             _ => Vec::new(),
         };
@@ -1226,15 +1258,26 @@ impl Settings {
                     items.push(info("Result", result));
                 }
                 let every = self.store.get("sync_every");
+                let place = reading_account(&self.store).map_or("Not logged in".into(), |account| account.0);
                 items.extend([
                     Item::Buttons(vec![("Sync now", Act::Cloud(false), true), ("Preview", Act::Cloud(true), false)]),
                     Item::Heading("What syncs"),
                     go("", "Folders", self.store.get("sync_folders").split_whitespace().collect::<Vec<_>>().join(", "), Page::Folders),
                     Item::Choice("Direction", vec![("Download only", Act::Direction("download")), ("Both ways", Act::Direction("both"))], (self.store.get("sync_direction") == "both") as usize),
                     Item::Choice("Sync automatically", vec![("Off", Act::Every("off")), ("15 minutes", Act::Every("15")), ("1 hour", Act::Every("60"))], ["15", "60"].iter().position(|minutes| *minutes == every).map_or(0, |n| n + 1)),
+                    Item::Heading("Books"),
+                    go("", "KOReader sync", place, Page::Reading),
                 ]);
                 items
             }
+            Page::Reading => match reading_account(&self.store) {
+                Some((name, server)) => vec![info("Logged in as", name), info("Server", server), tap("", "Log out", "", Tail::Go, Act::Reading(false))],
+                None => vec![
+                    Item::Note("Books open on the page where KOReader stopped on another device, if both have the same file. New accounts are made in KOReader."),
+                    go("", "Log in", "Not logged in", Page::ReadingLogin),
+                    go("", "Server", self.store.get("kosync_server"), Page::ReadingServer),
+                ],
+            },
             Page::Folders => {
                 let ticked: Vec<&str> = self.store.get("sync_folders").split_whitespace().collect();
                 FOLDERS.into_iter().map(|name| tap("", name, "", Tail::Tick(ticked.contains(&name)), Act::Folder(name))).collect::<Vec<_>>()
@@ -1261,6 +1304,13 @@ impl Settings {
                 tap("", "Show password", "", Tail::Switch(!self.fields[1].secret), Act::ShowSecret),
                 Item::Buttons(vec![("Log in", Act::Login, true)]),
             ],
+            Page::ReadingLogin => vec![
+                Item::Field("Name", 0),
+                Item::Field("Password", 1),
+                tap("", "Show password", "", Tail::Switch(!self.fields[1].secret), Act::ShowSecret),
+                Item::Buttons(vec![("Log in", Act::Reading(true), true)]),
+            ],
+            Page::ReadingServer => vec![Item::Field("Server", 0), Item::Buttons(vec![("Use", Act::Server, true)])],
             Page::Code => vec![Item::Note("Supernote Cloud sent a code to your e-mail. It is good for two minutes."), Item::Field("Code", 0), Item::Buttons(vec![("Log in", Act::SendCode, true)])],
             Page::Storage => {
                 let free = self.facts.disk.map_or(String::new(), |(all, free)| format!("{} of {}", size(free), size(all)));
@@ -1402,6 +1452,7 @@ impl Settings {
             Act::Unpair(_, name) => ("Forget this keyboard?", format!("“{name}” will not connect any more. To use it again you have to pair it."), "Forget"),
             Act::Logout => ("Log out?", "Your files stay on this tablet. They stop syncing until you log in again.".into(), "Log out"),
             Act::Restart(false) => ("Restart the tablet?", "It switches off and starts again.".into(), "Restart"),
+            Act::Reading(false) => ("Log out?", "Your place in books stays on this tablet. Other devices no longer learn of it.".into(), "Log out"),
             Act::Restart(true) => ("Restart into Android?", "The tablet leaves this system and starts the Supernote software.".into(), "Restart"),
             Act::UsualStrips => ("Back to the usual?", "Every swipe does again what it did at first.".into(), "Put back"),
             _ => return None,
@@ -1424,8 +1475,8 @@ impl Settings {
             Some((Doing::Clock, _)) => "Setting the clock…".into(),
             // While the code is typed nothing is going on.
             Some((Doing::Login(_), _)) if self.asked > self.sent => String::new(),
-            Some((Doing::Login(_), _)) => "Logging in…".into(),
-            Some((Doing::Logout, _)) => "Logging out…".into(),
+            Some((Doing::Login(_) | Doing::Reading(true), _)) => "Logging in…".into(),
+            Some((Doing::Logout | Doing::Reading(false), _)) => "Logging out…".into(),
             Some((Doing::Cloud(true), _)) => "Checking…".into(),
             Some((Doing::Cloud(false), _)) => "Syncing…".into(),
             None => String::new(),
@@ -1491,7 +1542,7 @@ impl Settings {
         if matches!(act, Act::BluetoothPower | Act::Pair(..) | Act::Reach(..)) && matches!(self.job, Some((Doing::Search, _))) {
             self.leave();
         }
-        let starts = matches!(act, Act::BluetoothPower | Act::Search | Act::Pair(..) | Act::Reach(..) | Act::WifiPower | Act::Connect(_) | Act::JoinTyped | Act::JoinHidden | Act::NetworkTime | Act::Login | Act::Logout | Act::Cloud(_));
+        let starts = matches!(act, Act::BluetoothPower | Act::Search | Act::Pair(..) | Act::Reach(..) | Act::WifiPower | Act::Connect(_) | Act::JoinTyped | Act::JoinHidden | Act::NetworkTime | Act::Login | Act::Logout | Act::Reading(_) | Act::Cloud(_));
         if starts && self.job.is_some() {
             self.said = "Still busy. Try again in a moment.".into();
             return;
@@ -1703,6 +1754,22 @@ impl Settings {
                 let out = cloud(&self.sys, &self.store, &["logout"], &[], 4);
                 self.took(Doing::Logout, out);
             }
+            Act::Server => {
+                let server = self.fields[0].text().trim().to_string();
+                self.keep("kosync_server", if server.is_empty() { store::default("kosync_server") } else { &server });
+                self.open(Page::Reading);
+            }
+            // The server, the name and the password are three lines for it, not arguments; the
+            // answer is what to say.
+            Act::Reading(true) => {
+                let started = reading(&self.sys, &self.store, &["sync", "login", "--stdin"], &[self.store.get("kosync_server"), self.fields[0].text(), self.fields[1].text()]);
+                self.took(Doing::Reading(true), started);
+                self.fields[1].clear();
+            }
+            Act::Reading(false) => {
+                let out = reading(&self.sys, &self.store, &["sync", "logout"], &[]);
+                self.took(Doing::Reading(false), out);
+            }
             Act::Direction(to) => {
                 self.keep("sync_direction", to);
                 self.auto();
@@ -1824,7 +1891,13 @@ impl Settings {
                 self.auto();
                 "Logged out.".into()
             }
-            (Doing::Logout, false) => "Could not log out. Try again.".into(),
+            (Doing::Logout | Doing::Reading(false), false) => "Could not log out. Try again.".into(),
+            (Doing::Reading(on), true) => {
+                self.open(Page::Reading);
+                if on { "Logged in." } else { "Logged out." }.into()
+            }
+            // The reader says what is wrong in whole sentences; anything else is not for people.
+            (Doing::Reading(true), false) => output.text.lines().last().filter(|said| said.ends_with('.')).unwrap_or("Could not log in. Try again later.").to_string(),
             (Doing::Cloud(true), true) => {
                 // "download Note/Work/Plan.note": what it would do, and the file's name. Folders
                 // made or removed along the way are not listed.
