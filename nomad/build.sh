@@ -88,9 +88,7 @@ f=dl/apk/musl-dev-1.2.6-r7.apk
 echo "65ae46cabebe8c72e99a81ffcdff53529b4850877dc362e4571f4879e9693cd7  $f" | sha256sum -c --quiet
 mkdir -p dl/musl-dev && tar xzf $f -C dl/musl-dev usr/include 2>/dev/null
 export CC_aarch64_unknown_linux_musl=clang AR_aarch64_unknown_linux_musl=llvm-ar
-# The tablet's processor is four Cortex-A55: the programs and the C in them are built for that one.
-export CFLAGS_aarch64_unknown_linux_musl="--target=aarch64-linux-musl -mcpu=cortex-a55 -nostdlibinc -isystem $PWD/dl/musl-dev/usr/include"
-export CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_RUSTFLAGS="-C target-cpu=cortex-a55"
+export CFLAGS_aarch64_unknown_linux_musl="--target=aarch64-linux-musl -nostdlibinc -isystem $PWD/dl/musl-dev/usr/include"
 (cd nomad/notes && cargo build -q --release --target aarch64-unknown-linux-musl)   # the notebook app
 cp nomad/notes/target/aarch64-unknown-linux-musl/release/notes $O/rootfs/usr/local/bin/
 # Supernote Cloud sync. Its TLS library has C and assembly in it, which clang builds (sncloud/.cargo/config.toml).
