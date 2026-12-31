@@ -12,7 +12,7 @@ The programs have their own, longer lists next to the stock software's features:
 | | State | Notes |
 |---|---|---|
 | Start from the `recovery` partition, Android untouched | works | |
-| Boot menu, Linux or Android | works | touch or pen; the last choice after 10 s |
+| Boot menu, Linux or Android | works | touch or pen; the last choice after 5 s |
 | Restart into either system from Linux | works | Settings, Power |
 | Deep sleep | works | since 26 December 2026. Longest so far about 99 minutes. Measured once, over 5 minutes: about 39 mA. Light sleep is the fallback: create `/cache/mainline/light-sleep` |
 | Deepest sleep ("ultra") | works, off by default | create `/cache/mainline/ultra-sleep` and restart. Measured once, over 5 minutes: about 13 mA |
