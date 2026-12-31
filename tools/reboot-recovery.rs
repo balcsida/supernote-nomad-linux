@@ -1,11 +1,11 @@
-//! Run as root on the tablet, under Android: restarts it into the recovery partition ONCE. It asks the kernel
-//! directly, so only the boot-mode register is set, which the boot loader clears when it reads it, and Android
-//! never writes "boot-recovery" to misc. If the image in recovery dies, the next (forced) restart is Android.
+//! Run as root on the tablet, under Android or under our Linux: restarts it into the recovery partition ONCE. It
+//! asks the kernel directly, so only the boot-mode register is set, which the boot loader clears when it reads it,
+//! and nobody writes "boot-recovery" to misc. If what is in recovery dies, the next (forced) restart is Android.
 //! Android's own tools cannot do this: their `reboot recovery` goes through init, which writes misc.
 //!
 //!     rustc --edition 2021 -O --target aarch64-unknown-linux-musl -C linker=rust-lld reboot-recovery.rs
 
-use std::{fs, io, os::fd::AsRawFd, process::Command, process::ExitCode, thread::sleep, time::Duration};
+use std::{fs, io, os::fd::AsRawFd, path::Path, process::Command, process::ExitCode, thread::sleep, time::Duration};
 
 extern "C" {
     fn sync();
@@ -30,12 +30,14 @@ fn restart() -> io::Result<()> {
     // them forever (seen once). After `stop` only the data partition is synced, by itself.
     // SAFETY: No arguments, cannot fail.
     unsafe { sync() };
-    android("/system/bin/stop")?;
-    sleep(Duration::from_secs(3));
-    let data = fs::File::open("/data")?;
-    // SAFETY: The descriptor is open until the end of this function.
-    if unsafe { syncfs(data.as_raw_fd()) } != 0 {
-        return Err(io::Error::last_os_error());
+    if Path::new("/system/bin/stop").exists() {
+        android("/system/bin/stop")?;
+        sleep(Duration::from_secs(3));
+        let data = fs::File::open("/data")?;
+        // SAFETY: The descriptor is open until the end of this block.
+        if unsafe { syncfs(data.as_raw_fd()) } != 0 {
+            return Err(io::Error::last_os_error());
+        }
     }
     fs::write("/proc/sysrq-trigger", "u")?; // every file system read-only
     sleep(Duration::from_secs(3));
