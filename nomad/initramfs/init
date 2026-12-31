@@ -45,6 +45,8 @@ save() {   # write the current state; called repeatedly, so a later hang still l
     echo "== screen: waveform=$W $(wc -c < /lib/firmware/rockchip/ebc.wbf 2>/dev/null) bytes, panel temperature=$T C"
     ls /dev/fb0 /dev/dri 2>&1; cat /sys/class/drm/*/status /sys/class/drm/*/modes /sys/class/graphics/fb0/virtual_size 2>&1
     echo "== cpu: regulator read $V uV before scaling; now $(cat /sys/devices/system/cpu/cpufreq/policy0/scaling_cur_freq 2>&1) kHz, governor $(cat /sys/devices/system/cpu/cpufreq/policy0/scaling_governor 2>&1)"
+    echo "== power chip: supplies (0xb1), what they do asleep (0xb5), why it came on and went off (0xf5, 0xf6)"
+    i2cxfer /dev/i2c-0 20 b1 8 2>&1; i2cxfer /dev/i2c-0 20 f5 2 2>&1
     echo "== modules"; cat /proc/modules 2>&1 | cut -d' ' -f1-4
     echo "== regulators"; cat /sys/kernel/debug/regulator/regulator_summary 2>&1
     echo "== drivers bound"; for d in /sys/bus/platform/devices/*; do [ -e $d/driver ] && echo "$(basename $d) -> $(basename $(readlink $d/driver))"; done
