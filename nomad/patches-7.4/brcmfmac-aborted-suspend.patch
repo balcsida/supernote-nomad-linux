@@ -1,0 +1,18 @@
+brcmfmac: a sleep that is called off must not start the driver twice.
+With cap-power-off-card the driver is taken down in the sleep of function 1 and started again in the wake-up of
+function 2. Function 2 goes to sleep first, so a sleep that is called off between the two (a key press at that
+moment) woke function 2 with the driver still running: a second copy was started on the same device, and the first
+one's next packet found the second's half-built state (a crash in brcmf_fws_fc_active, 2026-12-31).
+diff --git a/drivers/net/wireless/broadcom/brcm80211/brcmfmac/bcmsdh.c b/drivers/net/wireless/broadcom/brcm80211/brcmfmac/bcmsdh.c
+--- a/drivers/net/wireless/broadcom/brcm80211/brcmfmac/bcmsdh.c
++++ b/drivers/net/wireless/broadcom/brcm80211/brcmfmac/bcmsdh.c
+@@ -1240,6 +1240,9 @@ static int brcmf_ops_sdio_resume(struct device *dev)
+ 		return 0;
+ 
+ 	if (!sdiodev->wowl_enabled && cap_power_off) {
++		/* suspend was aborted before function 1's turn: never removed */
++		if (sdiodev->bus)
++			return 0;
+ 		/* bus was powered off and device removed, probe again */
+ 		ret = brcmf_sdiod_probe(sdiodev);
+ 		if (ret)
