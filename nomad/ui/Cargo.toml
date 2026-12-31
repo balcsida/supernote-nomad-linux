@@ -5,6 +5,10 @@ edition = "2021"
 license = "Apache-2.0"
 description = "What the Nomad's own programs draw with: a canvas, a font, an on-screen keyboard, a text field, a Wayland window"
 
+[features]
+# The typeface's italic, for programs that show other people's text.
+italic = []
+
 [dependencies]
 fontdue = "0.9"
 # Keyboard layouts as the compositor describes them (XKB), in Rust alone.

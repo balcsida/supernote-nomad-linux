@@ -33,7 +33,8 @@ So:
 
 ## Type
 
-Atkinson Hyperlegible Next, regular and bold. Five sizes and no others: `TITLE` (the screen's
+Atkinson Hyperlegible Next, regular and bold (its italic, a feature of this crate, is for the
+text of books alone). Five sizes and no others: `TITLE` (the screen's
 name in the bar, the title of a question), `BODY` (rows, buttons, text), `STRONG` (the same,
 bold), `SMALL` (values, notes, counts), `HEAD` (headings of groups). Text is black; hierarchy
 comes from size, weight and place, not from grey. Left-aligned; only a button's label, a
