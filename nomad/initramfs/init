@@ -189,7 +189,8 @@ if [ -e /dev/fb0 ] && command -v bootmenu > /dev/null; then
   # Sleep: after a short press of the power key, when the cover closes, and after the minutes chosen in Settings
   # (nomad/sleepd). The deep kind; the light one if the file asks for it or the firmware did not take its settings.
   if ! [ -e "$L/by-hand" ]; then
-    [ -e "$L/light-sleep" ] || load rockchip_pm_rs
+    # With the file ultra-sleep it is the firmware's deepest sleep, "ultra", instead of the ordinary deep one.
+    [ -e "$L/light-sleep" ] || load rockchip_pm_rs $([ -e "$L/ultra-sleep" ] && echo ultra=1)
     if [ -d /sys/module/rockchip_pm_rs ]; then
       echo deep > /sys/power/mem_sleep; sleepd --mem > /tmp/sleepd.log 2>&1 &
     else

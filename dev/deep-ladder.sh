@@ -16,6 +16,8 @@
 # 2026-12-26, 21:45: the firmware never came back. Found then: the power chip is told to switch core logic and the power
 # controller's own supplies off in a sleep, unless the kernel says otherwise, which only Android's did. The driver now
 # does (rails=), so the steps are Android's own mode, first with every supply kept, then with Android's list.
+# 2026-12-29: that works since 26 December. The steps are now the stock system's sleep once, then the firmware's deepest
+# one ("ultra"), in which the power controller goes off too.
 # A module that is not in the image yet: put it on the tablet as /tmp/rockchip_pm_rs.ko.
 # It needs someone at the power key.
 LOG=/cache/mainline/sleep-test.log
@@ -32,18 +34,18 @@ modprobe -r rockchip_pm_rs 2> /dev/null; load trace=1 || end "the module does no
 echo deep > /sys/power/mem_sleep; echo "#### $(date +%T) rehearsal without the firmware" >> $LOG; sync
 SLEEP_TEST=inside sleep-test core mem 0
 dmesg | tail -40 | grep -q 'awake again, mark set: true' || end "no mark was set: nothing tried"
-while read -r mode wake console rails what; do
+while read -r mode wake console ultra what; do
   modprobe -r rockchip_pm_rs 2> /dev/null
-  load sleep_mode=$mode wakeup=$wake rails=$rails trace=1 || end "the firmware refused $mode $wake"
+  load sleep_mode=$mode wakeup=$wake ultra=$ultra trace=1 || end "the firmware refused $mode $wake"
   echo $console > $C; echo deep > /sys/power/mem_sleep
-  echo "#### $(date +%T) mode $mode, wake $wake, console_suspend $console, supplies $rails: $what" >> $LOG; sync
+  echo "#### $(date +%T) mode $mode, wake $wake, console_suspend $console, ultra $ultra: $what" >> $LOG; sync
   N=$(cat /sys/power/suspend_stats/success)
   SLEEP_TEST=inside sleep-test none mem 25
   [ "$(cat /sys/power/suspend_stats/success)" -gt "$N" ] || end "no sleep in this step, stopped"
   sleep 5
 done <<'STEPS'
-0x4e6 0x10 N 0xff2f the stock system's sleep, every supply kept
-0x4e6 0x10 N 0x2505 the same with the stock system's supplies
-0x4e6 0x10 Y 0x2505 the same with the serial port's clock off, as in daily use
+0x4e6 0x10 Y 0 the stock system's sleep, as in daily use
+0x4e6 0x10 N 1 ultra, with the serial port's clock left on
+0x4e6 0x10 Y 1 ultra, as in daily use
 STEPS
 end "all steps woke"
