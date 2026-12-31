@@ -46,6 +46,8 @@ choice and an empty page's line are centred.
   exclamation marks, no emoji, no "please", no "successfully", no "Oops".
 - A label is a word or two. A value is what it is now: "On", "Home", "12 notebooks",
   "Today 14:32". No sentence explains what a row does if its name can say it.
+- Use the words people know from other programs: "Default", "Set all to default", "Line
+  spacing", "Font smoothing". No home-made ones for them.
 - Explanations (`kit::note`) only where a person would otherwise be lost, one sentence, in
   the user's terms: nothing about files, programs, settings keys, pixels, waveforms or paths.
   A folder is shown by its name, never by its path.
