@@ -44,15 +44,15 @@ const fn switch(set: Set, name: &'static str, label: &'static str, usual: i32) -
 
 pub const KINDS: [Kind; 10] = [
     steps(Set::Size, "half_points", "Text size", [12, 48, 1, 21]),
-    steps(Set::Sides, "sides", "Side margins", [0, 41, 2, 0]),
-    steps(Set::Ends, "ends", "Top and bottom", [0, 41, 2, 0]),
+    steps(Set::Sides, "sides", "Side margin", [0, 41, 2, 0]),
+    steps(Set::Ends, "ends", "Top/bottom margin", [0, 41, 2, 0]),
     steps(Set::Lines, "lines", "Line spacing", [100, 220, 5, 145]),
-    steps(Set::Apart, "apart", "Paragraph gap", [0, 200, 25, 0]),
+    steps(Set::Apart, "apart", "Paragraph spacing", [0, 200, 25, 0]),
     switch(Set::Columns, "columns", "Two columns", 0),
-    switch(Set::Flush, "flush", "Justified", 1),
+    switch(Set::Flush, "flush", "Justify text", 1),
     switch(Set::Divide, "divide", "Hyphenation", 1),
     switch(Set::Faces, "faces", "Bold and italics", 1),
-    switch(Set::Smooth, "smooth", "Smooth letters", 1),
+    switch(Set::Smooth, "smooth", "Font smoothing", 1),
 ];
 
 impl Kind {
@@ -88,7 +88,7 @@ impl Style {
     }
 
     /// One step up or down from here, if there is one. A margin that suits the screen steps from
-    /// the 11 mm that it about is, and never back to it: that is what the usual look is for.
+    /// the 11 mm that it about is, and never back to it: that is what "Set all to default" is for.
     pub fn step(self, set: Set, up: bool) -> Option<Self> {
         let kind = &KINDS[set as usize];
         let margin = matches!(set, Set::Sides | Set::Ends);
@@ -102,7 +102,7 @@ impl Style {
         let value = self.get(set);
         match set {
             Set::Size => format!("{}{} pt", value / 2, if value % 2 > 0 { ".5" } else { "" }),
-            Set::Sides | Set::Ends if value == 0 => "Usual".into(),
+            Set::Sides | Set::Ends if value == 0 => "Default".into(),
             Set::Sides | Set::Ends => format!("{value} mm"),
             Set::Apart if value == 0 => "None".into(),
             _ => format!("{value} %"),

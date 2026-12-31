@@ -795,8 +795,8 @@ impl Reader {
             let place = cell(n / across, n % across, across);
             kit::row(canvas, place, &kit::Row { label: kind.label, ..kit::Row::default() });
             let right = place.x + place.w - kit::MARGIN;
-            canvas.label(Rect::new(right - kit::ROW - 190, place.y, 190, kit::ROW), &style.shown(kind.set), SMALL, BLACK, Align::Centre);
-            for (sign, up, x) in [("−", false, right - 2 * kit::ROW - 190), ("+", true, right - kit::ROW)] {
+            canvas.label(Rect::new(right - kit::ROW - 150, place.y, 150, kit::ROW), &style.shown(kind.set), SMALL, BLACK, Align::Centre);
+            for (sign, up, x) in [("−", false, right - 2 * kit::ROW - 150), ("+", true, right - kit::ROW)] {
                 let (button, to) = (Rect::new(x, place.y, kit::ROW, kit::ROW), style.step(kind.set, up));
                 canvas.label(button, sign, TITLE, if to.is_some() { BLACK } else { kit::PALE }, Align::Centre);
                 self.spots.push((button, to.map_or(Act::None, Act::Look)));
@@ -809,7 +809,7 @@ impl Reader {
         }
         if book {
             let (place, usual) = (cell(below + switches.len() / 2, switches.len() % 2, 2), Style::default());
-            kit::row(canvas, place, &kit::Row { label: "Usual look", off: style == usual, ..kit::Row::default() });
+            kit::row(canvas, place, &kit::Row { label: "Set all to default", off: style == usual, ..kit::Row::default() });
             self.spots.push((place, if style == usual { Act::None } else { Act::Look(usual) }));
         }
         canvas.fill(Rect::new(0, top, w, kit::EDGE), BLACK);

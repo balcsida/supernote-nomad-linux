@@ -3,7 +3,7 @@
 //! margins, lines set flush on both sides and words divided by the rules of their language, a
 //! paragraph's first line drawn in, headings larger, bold and ragged with white around them,
 //! lists and quotes moved in, pictures in the middle of the column. The tablet's own typeface.
-//! That is the usual look; what of it can be set otherwise is in `style`.
+//! That is the default look; what of it can be set otherwise is in `style`.
 //!
 //! shortcut: each line is filled by itself, not the paragraph as a whole (`paragraph-breaker`
 //! does that, for several times the time); a page may end on a paragraph's first line or begin

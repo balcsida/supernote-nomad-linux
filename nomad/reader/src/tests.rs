@@ -712,7 +712,7 @@ fn the_look_is_set_on_its_panel_and_kept() {
         style = next;
     }
     assert_eq!(tablet.reader.kept.style, style);
-    // Without smooth letters a page of text is black and white alone; with them it is not.
+    // Without font smoothing a page of text is black and white alone; with them it is not.
     let greys = |tablet: &Tablet| tablet.screen.pixels().iter().filter(|pixel| ![BLACK, WHITE].contains(pixel)).count();
     tablet.tap(700, 400);
     assert!(tablet.reader.screen == Screen::Page && greys(&tablet) == 0 && tablet.ink() > 10_000);
@@ -724,7 +724,7 @@ fn the_look_is_set_on_its_panel_and_kept() {
     assert_eq!(tablet.reader.kept.style, style);
     fs::copy(tablet.root.join("könyv.epub"), tablet.root.join("other.epub")).unwrap();
     assert_eq!(Reader::new(&tablet.root.join("other.epub"), &tablet.root.join("state/reader")).kept, Kept { style, ..Kept::default() });
-    // The usual look, on the page where reading was.
+    // All set to default, on the page where reading was.
     tablet.tap(700, 900);
     tablet.press(Act::Open(Screen::Look));
     tablet.press(Act::Look(usual));
