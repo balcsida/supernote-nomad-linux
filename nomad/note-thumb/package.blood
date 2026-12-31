@@ -1,0 +1,5 @@
+Package {
+    name: "note_thumb"
+    version: "0.1.0"
+    entry: "note_thumb.main"
+}
