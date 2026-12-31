@@ -38,8 +38,8 @@ sh nomad/build.sh       # the Linux image, if you have not built it yet
 sh barebox/build.sh     # makes out-7.4/nomad-barebox.img
 ```
 
-It needs a cross gcc (`aarch64-linux-gnu-gcc`), `bison`, `flex`, `lz4` and `mkbootimg` on top of what the
-image needs. barebox's source does not fit a file system that ignores case (macOS).
+It needs a cross gcc (`aarch64-linux-gnu-gcc`), `bison` and `flex` on top of what the image needs. barebox's
+source does not fit a file system that ignores case (macOS).
 
 The build applies the patches in `barebox/` to barebox's source: `crumb.patch` is the console in RAM,
 `emmc-max-clock.patch` is a fix the eMMC needs.
