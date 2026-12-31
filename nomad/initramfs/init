@@ -108,6 +108,11 @@ if [ -n "$(find /lib/modules -name 'ebc_rs.ko*')" ]; then SCREEN=ebc_rs TEMP=tem
 case "$T" in [1-9]|[1-4][0-9]) load $SCREEN $TEMP=$T;; *) T="unknown ($T), driver assumes 25"; load $SCREEN;; esac
 # Touchscreen, side strips and pen: our Rust drivers; without them the kernel's C driver, which knows the strips only.
 if [ -n "$(find /lib/modules -name truetouch_rs.ko)" ]; then
+  # Touch, strips and pen share a supply of the power chip (LDO 8, 3.0 V, "vcc_tp" in the stock device tree). Android
+  # leaves it on over a restart, but once the chip itself was off, nobody has switched it on before us. Same registers
+  # and values as the kernel's rk808-regulator writes: the voltage, then the switch.
+  { i2cxfer /dev/i2c-0 20 "da 60" 0 && i2cxfer /dev/i2c-0 20 "b3 88" 0; } > /tmp/touch-supply 2>&1 || echo "nomad: touch supply: $(cat /tmp/touch-supply)" > /dev/kmsg
+  usleep 20000
   load truetouch_rs; load wacom_pen_rs
   # the boot menu looks for both when it starts
   await 'grep -qx "Nomad touchscreen" /sys/class/input/event*/device/name && grep -q Digitizer /sys/class/input/event*/device/name'
