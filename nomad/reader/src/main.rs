@@ -36,16 +36,24 @@ mod picture;
 mod pointer;
 mod store;
 mod style;
+mod sync;
 
 use picture::Grey;
-use std::{collections::HashMap, fs, path::{Path, PathBuf}, time::Duration};
+use std::{collections::HashMap, fs, path::{Path, PathBuf}, time::{Duration, Instant, SystemTime}};
 use store::{Kept, Place};
 use style::{Kind, Set, Style, KINDS};
+use sync::{Account, Elsewhere, Progress, Sync};
 use ui::{kit, plan::{Excerpt, What}, strips::Does, Align, App, Canvas, Field, Key, Keyboard, Pen, Rect, Swipe, BLACK, BODY, SMALL, TITLE, WHITE};
 
 /// The keyboard's height, and the foot line's.
 const KEYS: i32 = 620;
 const FOOT: i32 = 124;
+/// A place is sent when it was not left for so long, or at once if the server was not heard for `STALE`:
+/// the tablet may have slept, and another device been read on.
+const REST: Duration = Duration::from_secs(30);
+const STALE: Duration = Duration::from_secs(600);
+/// How long it takes until a question that came up by itself is on the panel and was noticed.
+const UNSEEN: Duration = Duration::from_millis(700);
 /// The screen a thumbnail of an EPUB's first page of text is set for.
 const UPRIGHT: (i32, i32) = (1404, 1872);
 
@@ -77,6 +85,8 @@ enum Screen {
     Goto,
     /// Marking what is to become a digest, and what is marked.
     Digest(Option<Chosen>),
+    /// Another device was read on (`Reader::there`): go there or stay?
+    There,
 }
 
 /// What is marked on the page.
@@ -104,6 +114,8 @@ enum Act {
     Typed,
     /// Hands what is marked to the planner.
     Keep,
+    /// To where another device was, or not.
+    There(bool),
     /// Nothing: a touch here must not reach the page below.
     None,
 }
@@ -177,6 +189,14 @@ pub struct Reader {
     /// How the marked part is handed over, and what is said of it until the next touch.
     keep: fn(&Excerpt) -> &'static str,
     said: &'static str,
+    /// The sync with KOReader on other devices, if there is an account: when its next step is due, when
+    /// the server was last heard, where another device was, what place that is here and since when that is
+    /// known, and what makes the last step when the document is closed.
+    sync: Option<Sync>,
+    due: Option<Instant>,
+    contact: Option<SystemTime>,
+    there: Option<(Elsewhere, Place, Instant)>,
+    leave: fn(&Path, &Progress, &str),
 }
 
 impl Reader {
@@ -199,9 +219,11 @@ impl Reader {
             Doc::None => (stem(&file), Vec::new()),
         };
         let kept = store::load(folder, &file);
+        let sync = Account::load(folder.parent().unwrap_or(folder)).filter(|_| !matches!(doc, Doc::None)).map(|account| Sync::new(account, file.clone()));
+        let due = sync.is_some().then(Instant::now);
         let mut field = Field::new();
         field.limit = 6;
-        Self { file, folder: folder.to_path_buf(), kept, doc, title, contents, sheets: Vec::new(), size: (0, 0), at: 0, step: 0, screen: Screen::Bar, pages: HashMap::new(), asked: None, bare: None, ahead: None, onward: true, field, keyboard: Keyboard::new(), spots: Vec::new(), pen: None, open: true, locked, visit: None, words: Vec::new(), lines: Vec::new(), keep: Excerpt::keep, said: "" }
+        Self { file, folder: folder.to_path_buf(), kept, doc, title, contents, sheets: Vec::new(), size: (0, 0), at: 0, step: 0, screen: Screen::Bar, pages: HashMap::new(), asked: None, bare: None, ahead: None, onward: true, field, keyboard: Keyboard::new(), spots: Vec::new(), pen: None, open: true, locked, visit: None, words: Vec::new(), lines: Vec::new(), keep: Excerpt::keep, said: "", sync, due, contact: None, there: None, leave: sync::leave }
     }
 
     fn pages(&self) -> usize {
@@ -343,6 +365,63 @@ impl Reader {
         (self.at, self.step) = (at.min(self.pages().saturating_sub(1)), 0);
         self.kept.place = self.place_of(self.at);
         self.save();
+        self.moved();
+    }
+
+    /// Reading is somewhere else now: the server is to know, soon.
+    fn moved(&mut self) {
+        if self.sync.is_some() {
+            let fresh = self.contact.is_some_and(|then| then.elapsed().is_ok_and(|since| since < STALE));
+            self.due = Some(Instant::now() + if fresh { REST } else { Duration::ZERO });
+        }
+    }
+
+    /// Where reading is, as KOReader says it.
+    fn here(&mut self) -> Progress {
+        let (page, pages, place) = (self.page_of(self.kept.place) + 1, self.pages().max(1), self.kept.place);
+        let progress = if let Doc::Epub(book) = &mut self.doc { book.pointer(place).unwrap_or_default() } else { page.to_string() };
+        // Four places after the point, as KOReader has them.
+        Progress { progress, percentage: (page as f64 / pages as f64 * 1e4).round() / 1e4 }
+    }
+
+    /// The place that KOReader means; if it cannot be found, one that is about as far in the document.
+    fn place_there(&mut self, there: &Progress) -> Place {
+        let found = match &mut self.doc {
+            Doc::Epub(book) => book.place(&there.progress),
+            _ => there.progress.parse::<f64>().ok().map(|page| ((page as usize).saturating_sub(1), 0)),
+        };
+        found.unwrap_or_else(|| self.place_of(((there.percentage * self.pages() as f64).round() as usize).clamp(1, self.pages().max(1)) - 1))
+    }
+
+    /// Hears what came of the last step of the sync, and makes the next one if it is due. `true` if
+    /// there is something to ask the person.
+    fn sync(&mut self) -> bool {
+        let Some(sync) = &mut self.sync else { return false };
+        match sync.heard() {
+            Some(Ok(answer)) => {
+                self.contact = Some(SystemTime::now());
+                if let Some(elsewhere) = answer {
+                    let place = self.place_there(&elsewhere.there);
+                    if self.page_of(place) != self.page_of(self.kept.place) {
+                        self.there = Some((elsewhere, place, Instant::now()));
+                        return true;
+                    }
+                    self.kept.seen = elsewhere.mark;
+                    self.save();
+                }
+            }
+            // No network, most often. The next page that is turned tries again.
+            Some(Err(problem)) => eprintln!("reader: the place was not synced: {problem}"),
+            None if !sync.busy && self.there.is_none() && self.size.0 > 0 && self.due.is_some_and(|due| due <= Instant::now()) => {
+                self.due = None;
+                let here = self.here();
+                if let Some(sync) = &mut self.sync {
+                    sync.step(here, self.kept.seen.clone());
+                }
+            }
+            None => {}
+        }
+        false
     }
 
     /// One screen on or back.
@@ -441,6 +520,23 @@ impl Reader {
                     (self.said, self.screen) = ((self.keep)(&self.excerpt(chosen)), Screen::Page);
                 }
             }
+            Act::There(go) => {
+                self.screen = Screen::Page;
+                if let Some((elsewhere, place, _)) = self.there.take() {
+                    self.kept.seen = elsewhere.mark;
+                    match go {
+                        true => {
+                            self.go(self.page_of(place));
+                            // The server has this place already, and to the letter.
+                            self.due = None;
+                        }
+                        false => {
+                            self.save();
+                            self.moved();
+                        }
+                    }
+                }
+            }
             Act::None => {}
         }
     }
@@ -472,6 +568,8 @@ impl Reader {
         let swiped = ui::swipe(from, to);
         self.said = "";
         match (self.screen, swiped) {
+            // A finger on its way to turn the page must not answer a question that just came up.
+            (Screen::There, _) if self.there.as_ref().is_some_and(|there| there.2.elapsed() < UNSEEN) => {}
             (Screen::Digest(_), _) if !self.panel().contains(from) => self.screen = Screen::Digest(self.choose(from, to)),
             (_, Some(way @ (Swipe::Left | Swipe::Right))) => self.leaf(way == Swipe::Left),
             (_, Some(_)) => {}
@@ -585,7 +683,11 @@ impl Reader {
             kit::empty(&mut canvas, Rect::new(0, kit::BAR, w, h - kit::BAR), icon, words);
             return self.spots.push((bar.left, Act::Close));
         }
-        if matches!(self.screen, Screen::Page | Screen::Bar | Screen::Look | Screen::Digest(_)) {
+        // The question waits until nothing else is being done.
+        if self.there.is_some() && matches!(self.screen, Screen::Page | Screen::Bar) {
+            self.screen = Screen::There;
+        }
+        if matches!(self.screen, Screen::Page | Screen::Bar | Screen::Look | Screen::Digest(_) | Screen::There) {
             self.page(pixels);
         }
         let pages = self.pages();
@@ -593,6 +695,14 @@ impl Reader {
         match self.screen {
             Screen::Page if !self.said.is_empty() => drop(kit::notice(&mut canvas, self.said)),
             Screen::Page => {}
+            Screen::There => {
+                let Some((elsewhere, place, _)) = &self.there else { return };
+                let (page, here) = (self.page_of(*place) + 1, self.page_of(self.kept.place) + 1);
+                let device = if elsewhere.device.is_empty() { "Another device" } else { &elsewhere.device };
+                let boxes = kit::ask(&mut canvas, &format!("Go to page {page}?"), &format!("{device} is there. This tablet is on page {here}."), &["Stay", "Go there"]);
+                self.spots.push((Rect::new(0, 0, w, h), Act::None));
+                self.spots.extend(boxes.into_iter().zip([Act::There(false), Act::There(true)]));
+            }
             // A heavy line under what is marked: black behind so many words would leave a shadow.
             Screen::Digest(chosen) => {
                 match chosen {
@@ -745,6 +855,8 @@ impl App for Reader {
         self.said = "";
         match (self.screen, key) {
             (Screen::Page, Key::Escape) => self.act(Act::Close),
+            (Screen::There, Key::Escape) => self.act(Act::There(false)),
+            (Screen::There, Key::Enter) => self.act(Act::There(true)),
             (Screen::Goto | Screen::Look, Key::Escape) => self.act(Act::Open(Screen::Bar)),
             (_, Key::Escape) => self.act(Act::Page),
             (Screen::Goto, key) => self.number(key),
@@ -773,14 +885,19 @@ impl App for Reader {
         }
     }
 
-    /// While a PDF page is being drawn, look for it often; draw a book's next page once this one is
-    /// on its way to the screen; otherwise sleep.
+    /// While a PDF page is being drawn, look for it often, and for the server's answer now and then; draw
+    /// a book's next page once this one is on its way to the screen; otherwise sleep until it is time
+    /// for the next step of the sync.
     fn wait(&self) -> Option<Duration> {
-        self.asked.map(|_| Duration::from_millis(40)).or_else(|| self.next().map(|_| Duration::from_millis(20)))
+        let drawn = self.asked.map(|_| Duration::from_millis(40)).or_else(|| self.next().map(|_| Duration::from_millis(20)));
+        let answer = self.sync.as_ref().filter(|sync| sync.busy).map(|_| Duration::from_millis(250));
+        let step = self.due.filter(|_| answer.is_none() && self.there.is_none()).map(|due| due.saturating_duration_since(Instant::now()));
+        // (The time runs from the last tick, so there are some before it is up: not too many.)
+        [drawn, answer, step.map(|left| if left.is_zero() { left } else { left.max(Duration::from_secs(1)) })].into_iter().flatten().min()
     }
 
     fn tick(&mut self, canvas: &mut Canvas) {
-        if self.take() {
+        if self.take() | self.sync() {
             self.show(canvas);
         }
         if let Some(key) = self.next() {
@@ -792,6 +909,16 @@ impl App for Reader {
 
     fn running(&self) -> bool {
         self.open
+    }
+}
+
+/// However the document is closed, a place that the server does not have yet is still sent.
+impl Drop for Reader {
+    fn drop(&mut self) {
+        if self.sync.as_ref().is_some_and(|sync| sync.busy || self.due.is_some()) && self.there.is_none() && self.size.0 > 0 {
+            let here = self.here();
+            (self.leave)(&self.file, &here, &self.kept.seen);
+        }
     }
 }
 
@@ -827,6 +954,7 @@ fn thumb(file: &Path, width: usize, height: usize) -> Result<Grey, String> {
 
 fn main() {
     let arguments: Vec<String> = std::env::args().skip(1).collect();
+    let state = std::env::var_os("NOMAD_STATE").map_or("/cache/mainline/settings".into(), PathBuf::from);
     match arguments.iter().map(String::as_str).collect::<Vec<_>>()[..] {
         ["thumb", file, out, width, height] => {
             let made = thumb(Path::new(file), width.parse().unwrap_or(0), height.parse().unwrap_or(0)).and_then(|picture| fs::write(out, picture.ppm()).map_err(|e| format!("cannot write {out}: {e}")));
@@ -835,8 +963,13 @@ fn main() {
                 std::process::exit(1);
             }
         }
+        ["sync", ref arguments @ ..] => {
+            if let Err(problem) = sync::main(&state, arguments) {
+                eprintln!("{problem}");
+                std::process::exit(1);
+            }
+        }
         [file, ref place @ ..] if place.is_empty() || place.len() == 2 => {
-            let state = std::env::var_os("NOMAD_STATE").map_or("/cache/mainline/settings".into(), PathBuf::from);
             let mut reader = Reader::new(Path::new(file), &state.join("reader"));
             if let [part, item] = place {
                 reader.visit = Some((part.parse().unwrap_or(0), item.parse().unwrap_or(0)));
@@ -854,7 +987,7 @@ fn main() {
             }
         }
         _ => {
-            eprintln!("usage: reader PATH [PART ITEM] | reader thumb FILE OUT WIDTH HEIGHT");
+            eprintln!("usage: reader PATH [PART ITEM] | reader thumb FILE OUT WIDTH HEIGHT | reader sync ...");
             std::process::exit(2);
         }
     }

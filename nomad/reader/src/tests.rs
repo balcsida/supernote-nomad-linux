@@ -12,7 +12,7 @@ use epub::{Block, Book, Piece};
 use layout::{Part, Sheet};
 use std::{
     io::Write as _,
-    sync::atomic::{AtomicU32, Ordering},
+    sync::{atomic::{AtomicU32, Ordering}, Arc, Mutex},
     time::Instant,
 };
 use ui::{Face, Image, Type};
@@ -184,10 +184,16 @@ struct Tablet {
     screen: Image,
 }
 
+/// A folder of a test's own.
+fn folder() -> PathBuf {
+    let root = std::env::temp_dir().join(format!("reader-test-{}-{}", std::process::id(), COUNT.fetch_add(1, Ordering::Relaxed)));
+    fs::create_dir_all(&root).unwrap();
+    root
+}
+
 impl Tablet {
     fn new(name: &str, file: &[u8], size: (i32, i32)) -> Self {
-        let root = std::env::temp_dir().join(format!("reader-test-{}-{}", std::process::id(), COUNT.fetch_add(1, Ordering::Relaxed)));
-        fs::create_dir_all(&root).unwrap();
+        let root = folder();
         fs::write(root.join(name), file).unwrap();
         let mut reader = Reader::new(&root.join(name), &root.join("state/reader"));
         // A document opens with its bar, which holds the way out; the tests start from the bare page.
@@ -826,6 +832,209 @@ fn against_koreader() {
     }
 }
 
+/// A stand-in for KOReader's sync server, which knows one account: `ann`, whose password is `secret`.
+/// Returns its address, the one place it keeps (as JSON, "{}" at first), and all requests that came.
+fn server() -> (String, Arc<Mutex<String>>, Arc<Mutex<Vec<String>>>) {
+    use std::io::{BufRead, BufReader, Read};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = format!("http://{}", listener.local_addr().unwrap());
+    let (place, came) = (Arc::new(Mutex::new("{}".to_string())), Arc::new(Mutex::new(Vec::new())));
+    let (kept, log) = (place.clone(), came.clone());
+    std::thread::spawn(move || {
+        for stream in listener.incoming().map_while(Result::ok) {
+            let mut lines = BufReader::new(stream);
+            let (mut head, mut length) = (String::new(), 0);
+            while lines.read_line(&mut head).unwrap_or(0) > 2 {}
+            let head = head.to_lowercase();
+            if let Some(line) = head.lines().find_map(|line| line.strip_prefix("content-length:")) {
+                length = line.trim().parse().unwrap();
+            }
+            let mut body = vec![0; length];
+            lines.read_exact(&mut body).unwrap();
+            let body = String::from_utf8(body).unwrap();
+            // md5("secret")
+            let known = head.contains("x-auth-user: ann\r\n") && head.contains("x-auth-key: 5ebe2294ecd0e0f08eab7690d2a6ee69\r\n") && head.contains("accept: application/vnd.koreader.v1+json\r\n");
+            let first = head.lines().next().unwrap_or_default().to_string();
+            let answer = match known {
+                false => ("401 Unauthorized", r#"{"code":2001,"message":"Unauthorized"}"#.to_string()),
+                true if first.starts_with("get /users/auth ") => ("200 OK", r#"{"authorized":"OK"}"#.to_string()),
+                true if first.starts_with("get /syncs/progress/") => ("200 OK", kept.lock().unwrap().clone()),
+                true if first.starts_with("put /syncs/progress ") => {
+                    let mut said: serde_json::Value = serde_json::from_str(&body).unwrap();
+                    said["timestamp"] = 1_800_000_000.into();
+                    *kept.lock().unwrap() = said.to_string();
+                    ("200 OK", r#"{"timestamp":1800000000}"#.to_string())
+                }
+                true => ("404 Not Found", String::new()),
+            };
+            log.lock().unwrap().push(format!("{} {body}", first.trim_end_matches(" http/1.1")));
+            let _ = write!(lines.get_mut(), "HTTP/1.1 {}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}", answer.0, answer.1.len(), answer.1);
+        }
+    });
+    (address, place, came)
+}
+
+#[test]
+fn a_file_is_known_as_koreader_knows_it() {
+    let folder = folder();
+    let whole: Vec<u8> = (0..20_000u64).map(|n| ((n * n / 7 + n) % 251) as u8).collect();
+    fs::write(folder.join("x"), &whole).unwrap();
+    // KOReader's `util.partialMD5` of the same bytes (its own code was compared on the tablet).
+    assert_eq!(sync::digest(&folder.join("x")).unwrap(), "629c421f5dedf7c56401b5ad00519270");
+    fs::remove_dir_all(folder).unwrap();
+}
+
+#[test]
+fn logging_in_keeps_a_key_and_not_the_password() {
+    use std::os::unix::fs::PermissionsExt;
+    let (folder, (address, ..)) = (folder(), server());
+    assert_eq!(Account::login(&folder, &address, "ann", "wrong"), Err("The name or the password is wrong.".into()));
+    assert_eq!(Account::login(&folder, &address, " ", "secret"), Err("Type the name and the password.".into()));
+    assert!(Account::login(&folder, "http://127.0.0.1:1", "ann", "secret").unwrap_err().starts_with("No connection."));
+    assert!(Account::load(&folder).is_none() && fs::read_dir(&folder).unwrap().count() == 0);
+    Account::login(&folder, &format!("{address}/"), " ann ", "secret").unwrap();
+    let file = folder.join("kosync.txt");
+    let text = fs::read_to_string(&file).unwrap();
+    assert!(!text.contains("secret") && text.contains("user=ann\n") && text.contains(&format!("server={address}\n")));
+    assert_eq!(fs::metadata(&file).unwrap().permissions().mode() & 0o777, 0o600);
+    // The tablet stays the same device after another login; and nothing is left after a logout.
+    let first = Account::load(&folder);
+    Account::login(&folder, &address, "ann", "secret").unwrap();
+    assert!(first.is_some() && Account::load(&folder) == first);
+    Account::logout(&folder).unwrap();
+    Account::logout(&folder).unwrap();
+    assert!(Account::load(&folder).is_none());
+    fs::remove_dir_all(folder).unwrap();
+}
+
+#[test]
+fn reading_goes_on_where_koreader_stopped() {
+    static LEFT: Mutex<Vec<(Progress, String)>> = Mutex::new(Vec::new());
+    let (address, place, came) = server();
+    let mut tablet = Tablet::new("könyv.epub", &epub_file(true, true), UPRIGHT);
+    let state = tablet.root.join("state");
+    Account::login(&state, &address, "ann", "secret").unwrap();
+    let digest = sync::digest(&tablet.root.join("könyv.epub")).unwrap();
+    // Until the sync has nothing more to do now (its next step is half a minute away).
+    let quiet = |tablet: &mut Tablet| {
+        let since = Instant::now();
+        while tablet.reader.wait().is_some_and(|wait| wait < Duration::from_millis(900)) {
+            assert!(since.elapsed() < Duration::from_secs(20), "the sync does not end");
+            std::thread::sleep(Duration::from_millis(5));
+            tablet.reader.tick(&mut tablet.screen.canvas());
+        }
+    };
+    let open = |tablet: &mut Tablet| {
+        tablet.reader = Reader::new(&tablet.root.join("könyv.epub"), &tablet.root.join("state/reader"));
+        tablet.reader.leave = |_, here, seen| LEFT.lock().unwrap().push((here.clone(), seen.to_string()));
+        tablet.reader.screen = Screen::Page;
+        tablet.reader.draw(&mut tablet.screen.canvas());
+        quiet(tablet);
+    };
+    let tap = |tablet: &mut Tablet, x: i32| {
+        tablet.reader.release(&mut tablet.screen.canvas(), (x, 900), (x, 900), Duration::from_millis(80));
+        quiet(tablet);
+    };
+    let kept = || serde_json::from_str::<serde_json::Value>(&place.lock().unwrap()).unwrap();
+    let phone = |progress: &str, percentage: f64, time: u64| *place.lock().unwrap() = serde_json::json!({ "document": "", "progress": progress, "percentage": percentage, "device": "Phone", "device_id": "77", "timestamp": time }).to_string();
+
+    // Nobody was there: the server hears where this tablet is. The document is known by its contents.
+    open(&mut tablet);
+    assert!(came.lock().unwrap().iter().any(|line| *line == format!("get /syncs/progress/{digest} ")));
+    assert!(kept()["document"] == digest.as_str() && kept()["device"] == "Supernote Nomad" && kept()["progress"].as_str().unwrap().starts_with("/body/DocFragment["));
+    // A page that is turned is sent after a while, not at once; or when the document is closed.
+    let before = came.lock().unwrap().len();
+    tap(&mut tablet, 1300);
+    assert!(came.lock().unwrap().len() == before && tablet.reader.due.is_some_and(|due| due > Instant::now() + Duration::from_secs(25)));
+    tablet.reader.due = Some(Instant::now());
+    quiet(&mut tablet);
+    let here = tablet.reader.here();
+    assert!(kept()["progress"] == here.progress.as_str() && kept()["percentage"] == here.percentage && here.percentage > 0.0 && here.percentage < 1.0);
+    tap(&mut tablet, 1300);
+    let here = tablet.reader.here();
+    open(&mut tablet); // (closes the one before)
+    assert_eq!(LEFT.lock().unwrap().drain(..).collect::<Vec<_>>(), [(here, String::new())]);
+
+    // The phone was read on: a question, and nothing is written over what the phone sent.
+    let far = tablet.reader.sheets.len() - 2;
+    let there = tablet.reader.place_of(far);
+    let Doc::Epub(book) = &mut tablet.reader.doc else { panic!() };
+    let pointer = book.pointer(there).unwrap();
+    phone(&pointer, 0.9, 5);
+    let sent = place.lock().unwrap().clone();
+    open(&mut tablet);
+    assert!(tablet.reader.screen == Screen::There && tablet.reader.at == 2);
+    tablet.shot("epub-there");
+    // Only its buttons answer; no page is turned behind it.
+    tap(&mut tablet, 1300);
+    tablet.reader.strip(&mut tablet.screen.canvas(), Does::Next);
+    assert!(tablet.reader.screen == Screen::There && tablet.reader.at == 2 && *place.lock().unwrap() == sent);
+    // Closed without an answer: asked again the next time, and nothing sent.
+    open(&mut tablet);
+    assert!(tablet.reader.screen == Screen::There && LEFT.lock().unwrap().is_empty());
+    // A touch that was meant for the page, as the question came up, does not answer it; a later one does.
+    let go = tablet.reader.spots.iter().find(|spot| spot.1 == Act::There(true)).unwrap().0;
+    let touch = |tablet: &mut Tablet| {
+        tablet.reader.touched((go.x + 9, go.y + 9), (go.x + 9, go.y + 9));
+        tablet.reader.screen
+    };
+    tablet.reader.there.as_mut().unwrap().2 = Instant::now();
+    assert_eq!(touch(&mut tablet), Screen::There);
+    tablet.reader.there.as_mut().unwrap().2 = Instant::now() - UNSEEN;
+    assert_eq!(touch(&mut tablet), Screen::Page);
+    assert!(tablet.reader.at == far && tablet.reader.kept.place == there && tablet.reader.due.is_none());
+    open(&mut tablet);
+    assert!(tablet.reader.screen == Screen::Page && tablet.reader.at == far && *place.lock().unwrap() == sent, "it was seen");
+
+    // Staying: the server gets this tablet's place, and does not ask about the phone's again.
+    phone("/body/DocFragment[1]/body", 0.01, 6);
+    open(&mut tablet);
+    tablet.reader.act(Act::There(false));
+    tablet.reader.draw(&mut tablet.screen.canvas());
+    assert!(tablet.reader.at == far && tablet.reader.screen == Screen::Page);
+    tablet.reader.due = Some(Instant::now());
+    quiet(&mut tablet);
+    assert!(kept()["device"] == "Supernote Nomad" && kept()["progress"] == pointer.as_str());
+
+    // After a sleep the first page turned asks at once, before anything is sent.
+    phone(&tablet.reader.place_of(1).0.to_string(), 2.0 / tablet.reader.sheets.len() as f64, 7);
+    tablet.reader.contact = Some(SystemTime::now() - STALE);
+    tap(&mut tablet, 100);
+    // What is no place in the book is taken by how far it is.
+    assert_eq!((tablet.reader.screen, tablet.reader.there.as_ref().map(|there| tablet.reader.page_of(there.1)), &kept()["device"]), (Screen::There, Some(1), &serde_json::json!("Phone")));
+    tablet.reader.act(Act::There(true));
+    tablet.reader.draw(&mut tablet.screen.canvas());
+
+    // No server: nothing happens, and what could not be sent is still to be sent.
+    fs::write(state.join("kosync.txt"), "server=http://127.0.0.1:1\nuser=ann\nkey=x\ndevice=y\n").unwrap();
+    open(&mut tablet);
+    tap(&mut tablet, 1300);
+    assert!(tablet.reader.screen == Screen::Page && tablet.reader.at == 2 && tablet.reader.contact.is_none());
+}
+
+#[test]
+fn a_pdfs_place_is_its_page() {
+    let (address, place, _) = server();
+    let root = folder();
+    fs::write(root.join("a.pdf"), pdf_file(4, (595, 842))).unwrap();
+    Account::login(&root.join("state"), &address, "ann", "secret").unwrap();
+    // KOReader sends a page's number as text; another program might send a number.
+    for (n, page) in ["\"3\"", "2", "\"99\""].into_iter().enumerate() {
+        *place.lock().unwrap() = format!(r#"{{"progress":{page},"percentage":0.5,"device":"Phone","device_id":"7","timestamp":{n}}}"#);
+        let mut reader = Reader::new(&root.join("a.pdf"), &root.join("state/reader"));
+        reader.leave = |_, _, _| {};
+        let mut screen = Image::new(UPRIGHT.0, UPRIGHT.1);
+        reader.draw(&mut screen.canvas());
+        while reader.there.is_none() {
+            std::thread::sleep(Duration::from_millis(5));
+            reader.tick(&mut screen.canvas());
+        }
+        reader.act(Act::There(true));
+        assert_eq!((reader.at, reader.here().progress), [(2, "3".to_string()), (1, "2".into()), (3, "4".into())][n]);
+    }
+    fs::remove_dir_all(root).unwrap();
+}
+
 #[test]
 fn a_books_next_page_is_drawn_before_it_is_asked_for() {
     let mut tablet = Tablet::new("könyv.epub", &epub_file(true, true), UPRIGHT);
@@ -1061,7 +1270,7 @@ fn the_place_and_the_bookmarks_are_remembered() {
     }
     // What is kept, as written.
     let folder = std::env::temp_dir().join(format!("reader-test-{}-store", std::process::id()));
-    let kept = Kept { place: (4, 1234), style: sized(28), marks: vec![(0, 7), (9, 0)] };
+    let kept = Kept { place: (4, 1234), style: sized(28), marks: vec![(0, 7), (9, 0)], seen: String::new() };
     store::save(&folder, Path::new("/files/Document/a b.epub"), &kept).unwrap();
     assert_eq!(store::load(&folder, Path::new("/files/Document/a b.epub")), kept);
     assert_eq!(store::load(&folder, Path::new("/files/Document/other.epub")), Kept::default());

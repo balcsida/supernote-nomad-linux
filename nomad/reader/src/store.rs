@@ -7,6 +7,7 @@
 //!                         chapter and the number of the first thing on the page in its text
 //!     half_points=21 ...  how its pages are set (`style`); older files have size=0..3 instead
 //!     mark=PART ITEM      a bookmark; one line for each
+//!     seen=...            the last message of another device that was seen (`sync`)
 //!
 //! Beside them `style.txt` has how pages were set last, in whichever document: one that has not
 //! been opened before begins with that.
@@ -22,6 +23,7 @@ pub struct Kept {
     pub place: Place,
     pub style: Style,
     pub marks: Vec<Place>,
+    pub seen: String,
 }
 
 const STYLE: &str = "style.txt";
@@ -45,6 +47,7 @@ pub fn load(folder: &Path, document: &Path) -> Kept {
             // The four sizes there once were: 9, 10.5, 12 and 14 point.
             "size" => kept.style = kept.style.with(Set::Size, [18, 21, 24, 28][value.parse().unwrap_or(1).min(3)]),
             "mark" => kept.marks.extend(place(value)),
+            "seen" => kept.seen = value.to_string(),
             name => kept.style.read(name, value),
         }
     }
@@ -55,6 +58,9 @@ pub fn load(folder: &Path, document: &Path) -> Kept {
 pub fn save(folder: &Path, document: &Path, kept: &Kept) -> std::io::Result<()> {
     let mut text = format!("path={}\nplace={} {}\n{}", document.display(), kept.place.0, kept.place.1, kept.style.lines());
     kept.marks.iter().for_each(|mark| text += &format!("mark={} {}\n", mark.0, mark.1));
+    if !kept.seen.is_empty() {
+        text += &format!("seen={}\n", kept.seen);
+    }
     replace(&file(folder, document), &text)
 }
 
