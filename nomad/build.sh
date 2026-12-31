@@ -9,7 +9,7 @@ cd "$(dirname "$0")/.."                      # the repository's top folder
 L=${L:-linux-7.4} B=${B:-build-7.4} P=${P:-nomad/patches-7.4} O=${O:-out-7.4}
 K="make -s -C $L ARCH=arm64 LLVM=1 O=../$B"
 die() { echo "build.sh: $*" >&2; exit 1; }
-for t in git make clang rustc cargo bindgen curl cpio depmod mkbootimg; do command -v $t >/dev/null || die "$t is not installed (docs/building.md lists what is needed)"; done
+for t in git make clang rustc cargo bindgen curl cpio zstd depmod mkbootimg; do command -v $t >/dev/null || die "$t is not installed (docs/building.md lists what is needed)"; done
 # The kernel source is not in this repository. $L must be a git checkout of it, kept for this build alone:
 # the next line throws away every change and every untracked file in it.
 [ -d $L/.git ] || die "no kernel source in $L: git clone --depth 1 --branch v7.4 https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git $L"
@@ -126,14 +126,16 @@ if [ -s fw/custom_wf.bin ]; then cp fw/custom_wf.bin $O/rootfs/lib/firmware/rock
 for m in gpio-rockchip fan53555 cpufreq-dt simple-mfd-i2c sy7636a-regulator sy7636a-hwmon panel-simple rockchip_ebc brcmfmac hci_uart uhid hidp $INPUT; do   # the ones init loads
   grep -q "/$m\.ko" $O/rootfs/lib/modules/*/modules.dep || { echo "module missing: $m"; exit 1; }
 done
-(cd $O/rootfs && find . | cpio -o -H newc -R 0:0 2>/dev/null | gzip -9) > $O/initramfs.cpio.gz
+# zstd: the kernel unpacks this at the bootloader's CPU speed, and zstd unpacks faster than gzip and packs smaller.
+# Level 19 is the highest whose window the kernel's unpacker takes (nomad.config has what it needs).
+(cd $O/rootfs && find . | cpio -o -H newc -R 0:0 2>/dev/null | zstd -19 -T0) > $O/initramfs.cpio.zst
 DTB=$B/arch/arm64/boot/dts/rockchip/rk3566-supernote-nomad.dtb
 # Console as paper: palette entry 0 (background) white, 7 and 15 (text, bold text) black; the other colours stay.
 PAPER="vt.default_red=255,170,0,170,0,170,0,0,85,255,85,255,85,255,85,0 vt.default_grn=255,0,170,85,0,0,170,0,85,85,255,255,85,85,255,0 vt.default_blu=255,0,0,0,170,170,170,0,85,85,85,85,255,255,255,0"
 mkbootimg --header_version 2 --pagesize 2048 --os_version 11.0.0 --os_patch_level 2024-02 \
   --base 0x10000000 --kernel_offset 0x8000 --ramdisk_offset 0x1000000 --second_offset 0xf00000 \
   --tags_offset 0x100 --dtb_offset 0x1f00000 \
-  --kernel $B/arch/arm64/boot/Image --ramdisk $O/initramfs.cpio.gz --second $DTB --dtb $DTB \
+  --kernel $B/arch/arm64/boot/Image --ramdisk $O/initramfs.cpio.zst --second $DTB --dtb $DTB \
   --cmdline "console=ttyS2,1500000n8 earlycon=uart8250,mmio32,0xfe660000 clk_ignore_unused pd_ignore_unused panic=10 fbcon=font:TER16x32 $PAPER rdinit=/init" \
   -o $O/nomad-recovery.img
 ls -la $O/nomad-recovery.img

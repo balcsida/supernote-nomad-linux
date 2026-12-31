@@ -8,7 +8,7 @@ same tools, but I have not tried them.
 
 ## What you need on the PC
 
-- `git`, `make`, `curl`, `cpio`, `gzip`, `tar`, `depmod` (kmod)
+- `git`, `make`, `curl`, `cpio`, `gzip`, `zstd`, `tar`, `depmod` (kmod)
 - clang, lld and the LLVM tools. The kernel is built with `LLVM=1`, so no cross gcc is needed.
 - Rust with `cargo`, the `rust-src` component and the target `aarch64-unknown-linux-musl`:
 
