@@ -5,12 +5,13 @@
 #   iwctl --passphrase PASSWORD station wlan0 connect NAME            join; needed once per network
 #   iwctl station wlan0 show                                          how it stands
 # iwd keeps the networks it has joined, with their passwords, in /cache/mainline/iwd (readable by root only).
+# The chip has no address of its own stored: Android takes the one the bootloader passes on, and so do we. It goes
+# into the settings the driver hands the chip at each start: there is one after every deep sleep.
+MAC=$(tr ' ' '\n' < /proc/cmdline | sed -n 's/^androidboot.productwifimac=//p')
+[ -n "$MAC" ] && sed -i "s/^macaddr=.*/macaddr=$MAC/" /lib/firmware/brcm/brcmfmac43456-sdio.txt
 modprobe brcmfmac
 for i in $(seq 50); do [ -e /sys/class/net/wlan0 ] && break; sleep 0.2; done
 [ -e /sys/class/net/wlan0 ] || { echo "wifi: no wlan0; see dmesg | grep -iE 'brcmf|mmc1'" >&2; exit 1; }
-# The chip has no address of its own stored: Android takes the one the bootloader passes on, and so do we.
-MAC=$(tr ' ' '\n' < /proc/cmdline | sed -n 's/^androidboot.productwifimac=//p')
-[ -n "$MAC" ] && ip link set wlan0 address "$MAC"
 mkdir -p /etc/iwd
 # The D-Bus daemon, once for iwd and BlueZ: `bluetooth` does the same, maybe at the same moment.
 (flock 9; mkdir -p /run/dbus; dbus-uuidgen --ensure; pgrep -x dbus-daemon > /dev/null || dbus-daemon --system 9>&-) 9> /run/dbus.lock
