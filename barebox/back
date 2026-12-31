@@ -1,0 +1,22 @@
+#!/bin/sh
+# back: undoes barebox/try. Puts the Linux image back at the start of the recovery partition, from the copy the
+# trial keeps 64 MiB in. Run on the tablet, as root, under Linux (however it was started). If the tablet only
+# starts Android, flash the image from there instead (sh dev/cycle.sh on the PC).
+set -e
+die() { echo "back: $*" >&2; exit 1; }
+L=/cache/mainline
+for u in /sys/class/block/*/uevent; do
+  grep -q '^PARTNAME=recovery$' "$u" && R=/dev/$(basename "$(dirname "$u")")
+done
+[ -n "$R" ] && [ -s $L/barebox-trial ] || die "no trial to undo"
+read -r SIZE SUM < $L/barebox-trial; MIB=$(((SIZE >> 20) + 1))
+echo "back: barebox left this word: $(dd if="$R" bs=512 skip=$((127 << 11)) count=1 2>/dev/null | head -c 63)"
+[ "$(dd if="$R" bs=1M skip=64 count=$MIB 2>/dev/null | head -c "$SIZE" | sha256sum | cut -c1-64)" = "$SUM" ] || die "the kept copy of the image is damaged: nothing was changed"
+dd if="$R" of="$R" bs=1M skip=64 count=$MIB conv=notrunc,fsync 2>/dev/null
+echo 3 > /proc/sys/vm/drop_caches            # the check below is to read the storage, not the kernel's copy
+[ "$(head -c "$SIZE" "$R" | sha256sum | cut -c1-64)" = "$SUM" ] || die "the image does not read back right"
+# The image is the one that asked "Linux or Android" before the trial; only what lies behind it has changed.
+sha256sum < "$R" | cut -c1-64 > $L/boot-menu-image.new && mv $L/boot-menu-image.new $L/boot-menu-image
+[ ! -e $L/boot-menu-on.trial ] || mv $L/boot-menu-on.trial $L/boot-menu-on
+rm $L/barebox-trial
+echo "back: the Linux image is back in place"
