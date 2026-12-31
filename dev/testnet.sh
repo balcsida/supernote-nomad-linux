@@ -6,7 +6,9 @@ for i in $(seq ${1:-60}); do
 done
 sleep 2; IF=$(for n in /sys/class/net/*; do readlink "$n/device/driver" 2>/dev/null | grep -q cdc_ncm && basename "$n"; done | head -1)   # udev renames usb0 just after it appears
 [ -n "$IF" ] || { echo "no test system on USB after ${1:-60} s"; exit 1; }
-nmcli dev set "$IF" managed no >/dev/null 2>&1   # NetworkManager otherwise removes the address after a minute
-sudo -n ip addr add 172.16.42.2/24 dev "$IF" 2>/dev/null; sudo -n ip link set "$IF" up
+# A connection of its own, kept in memory only: needs no root, and NetworkManager leaves the address alone.
+nmcli -t -f NAME connection show | grep -qx nomad-usb || nmcli connection add save no type ethernet con-name nomad-usb ifname '*' autoconnect no \
+	ipv4.method manual ipv4.addresses 172.16.42.2/24 ipv4.never-default yes ipv6.method disabled > /dev/null
+nmcli dev set "$IF" managed yes; nmcli -w 10 connection up nomad-usb ifname "$IF" > /dev/null
 for i in $(seq 15); do ping -c1 -W1 172.16.42.1 >/dev/null 2>&1 && { echo "test system up on $IF"; exit 0; }; done
 echo "interface $IF is there but 172.16.42.1 does not answer"; exit 1
