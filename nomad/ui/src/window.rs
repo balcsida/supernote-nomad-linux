@@ -11,6 +11,7 @@
 //! This is the one part that needs a compositor to try: nothing here is tested by `cargo test`.
 
 use crate::{
+    clean::Cleaner,
     shutter::{Shutter, Stage, Tablet},
     strips::{self, Does},
     typed::Typed,
@@ -129,6 +130,9 @@ struct Window {
     picture: Option<Picture>,
     /// The part of the picture that has changed since the compositor last got it.
     damage: Option<Rect>,
+    /// What the picture on its way changed, and who cleans the panel where something went.
+    handed: Option<Rect>,
+    cleaner: Cleaner,
     /// The compositor has not shown the last picture yet; no new one until then.
     waiting: bool,
     /// The program wants to hear of the next picture shown even if it is the same one.
@@ -170,6 +174,7 @@ impl Window {
             self.surface.attach(Some(&picture.buffer), 0, 0);
             self.surface.set_buffer_scale(self.scale);
             self.surface.damage_buffer(x, y, w, h);
+            self.handed = Some(Rect { x, y, w, h });
         } else if !std::mem::take(&mut self.again) {
             return;
         }
@@ -227,7 +232,7 @@ impl Dispatch<XdgSurface, ()> for Window {
         if width > 0 && height > 0 && window.picture.as_ref().is_none_or(|p| (p.width, p.height) != (width, height)) {
             crate::mark("window: size known");
             window.picture = Picture::new(&window.shm, qh, width, height);
-            window.damage = None;
+            (window.damage, window.handed) = (None, None);
             crate::mark("window: picture made");
             window.with(|app, canvas| app.draw(canvas));
             crate::mark("window: drawn");
@@ -247,6 +252,13 @@ impl Dispatch<WlCallback, ()> for Window {
         if let wl_callback::Event::Done { .. } = event {
             crate::mark("window: a picture was shown");
             window.waiting = false;
+            // Only now, and not when it was handed over: a window behind another shows nothing,
+            // and must not have the one in front cleaned.
+            if let (Some(drawn), Some(picture)) = (window.handed.take(), &window.picture) {
+                // SAFETY: The mapping is that large and nothing else in this program uses it.
+                let pixels = unsafe { std::slice::from_raw_parts(picture.pixels, (picture.width * picture.height) as usize) };
+                window.cleaner.shown(pixels, picture.width, drawn, window.turns);
+            }
             let mut again = false;
             window.with(|app, canvas| again = app.shown(canvas));
             window.again |= again;
@@ -447,6 +459,8 @@ pub fn run(app: impl App + 'static, title: &str, id: &str) -> Result<(), Box<dyn
         output: "*".into(),
         picture: None,
         damage: None,
+        handed: None,
+        cleaner: Cleaner::new(),
         waiting: false,
         again: false,
         closed: false,

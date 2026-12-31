@@ -18,7 +18,7 @@ The start-up script makes the tablet a USB device with two functions (the PC sho
   nc 172.16.42.1 2323
   ```
 
-  `testnet.sh` uses `nmcli` (so that NetworkManager leaves the card alone) and `sudo -n`. By hand:
+  `testnet.sh` uses NetworkManager's `nmcli` and needs no root. By hand:
 
   ```sh
   sudo ip addr add 172.16.42.2/24 dev <the cdc_ncm interface>

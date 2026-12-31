@@ -28,8 +28,9 @@ So:
 - **A hovering pen changes nothing.** Only its tip, pressed, is a touch.
 - **Touch targets are a centimetre** (118 pixels) or more: `kit::ROW`, `kit::BAR`. The panel
   has 300 dots an inch: 1404 x 1872 upright, 1872 x 1404 lying; both must work.
-- **After a panel or a dark picture goes away** the page under it may show its shadow; a program
-  may run `ebc-refresh` (redraws the whole panel) when it leaves such a screen, not more often.
+- **After a panel or a dark picture goes away** the page under it may show its shadow. The kit's
+  window has the screen driver clean that spot once the screen has rested (`ui::clean`), unless
+  more than half of the screen changed: a page turn never flashes. Programs do nothing for it.
 
 ## Type
 

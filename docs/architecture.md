@@ -29,7 +29,8 @@
 
 The other half of the boot menu runs on Android: `dev/android-boot-menu.sh`, started by Magisk, writes
 `boot-recovery` again at every start of Android, under the conditions listed in
-[install-alongside.md](install-alongside.md). `restart` does the same from the Linux side.
+[install-alongside.md](install-alongside.md). On the Linux side `ask-next-start` does the same: init runs it 30 seconds
+after a desktop that is still there, and `restart` in case it has not run yet.
 
 ## The kernel side
 
@@ -84,6 +85,6 @@ They find each other through a few fixed things:
 | `recovery` partition | The image: kernel, device tree, initramfs |
 | `misc` partition, first 2048 bytes | The boot loader's "start recovery" switch |
 | `waveform` partition | The panel's waveform, read at every start, never written |
-| `/cache/mainline/` | `settings/`, `iwd/` (Wi-Fi networks with passwords), `apk/` and `desktop.sqfs` (the desktop's packages), `dmesg.txt` and `state.txt` (logs), `boot-choice`, `boot-menu-on`, `boot-menu-image` |
+| `/cache/mainline/` | `settings/`, `iwd/` (Wi-Fi networks with passwords), `apk/` and `desktop.sqfs` (the desktop's packages), `dmesg.txt` and `state.txt` (logs), `boot-choice`, `boot-menu-on`, `boot-menu-image`, `light-sleep` and `ultra-sleep` (which sleep to use) |
 | `/android/media/0/` | Notebooks and documents, shared with Android (`/data/media/0` there) |
 | memory | Everything else |

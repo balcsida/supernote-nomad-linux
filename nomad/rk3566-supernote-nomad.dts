@@ -252,7 +252,11 @@
 	bus-width = <4>;
 	cap-sd-highspeed;
 	cap-sdio-irq;
-	keep-power-in-suspend;
+	/*
+	 * The deepest sleep takes the chip's supply. So the driver switches it off before any sleep and starts it
+	 * anew afterwards; the vendor tree has "keep-power-in-suspend" here.
+	 */
+	cap-power-off-card;
 	/*
 	 * The vendor kernel runs this bus at 150 MHz. Under this kernel that was not dependable: of 12
 	 * starts 7 failed on the first try and 2 for good (the sampling point it tunes to sits on an edge).

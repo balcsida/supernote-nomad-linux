@@ -21,7 +21,7 @@ These work today only because Android runs now and then, or because flashing goe
   Android there has to be another way: writing the partition from the running Linux (possible in principle,
   never tried), or Rockchip's USB download mode (I do not know how to enter it on this tablet and have never
   used it).
-- The way back: a forced restart lands in Android today. With Linux in `boot` there is nothing behind it.
+- The way back: a forced restart before the desktop is up lands in Android today. With Linux in `boot` there is nothing behind it.
 - The Wi-Fi chip's clock: its 32 kHz clock comes from the power chip (RK817). Linux does not turn it on. It
   runs because Android leaves it on and a restart does not reset the chip. Started cold, straight into Linux,
   Wi-Fi may not come up. Fixing it means describing more of the RK817 to Linux, which has its own trap

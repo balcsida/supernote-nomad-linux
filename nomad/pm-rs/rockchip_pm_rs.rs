@@ -20,6 +20,12 @@
 //! - "virtual power off", "pwm-regulator-config", "apios-suspend": the tablet's Android sets none;
 //! - the "power-ctrl" pins: none either; the call that ends their (empty) list is made.
 //!
+//! `ultra=1` asks for the firmware's deepest sleep instead ("ultra", a kind of its own in Android's
+//! /sys/power/mem_sleep): the power controller goes off too and only the memory and the switch
+//! that wakes the tablet keep their supplies. Waking up is then a start of the processor from its
+//! very first step, by the boot loader's own first stage: it needs the stock boot loader, and a
+//! processor supply that stays on (the device tree's `vdd_cpu`).
+//!
 //! Loading it changes nothing by itself: the light sleep ("s2idle") never asks the firmware.
 //! init loads it at every start, unless /cache/mainline/light-sleep exists.
 
@@ -59,9 +65,13 @@ module! {
             default: 0,
             description: "The firmware reports each sleep on the serial port (rockchip,sleep-debug-en), whose clock Linux has stopped by then",
         },
+        ultra: u32 {
+            default: 0,
+            description: "1: the firmware's deepest sleep, in which the power controller goes off too",
+        },
         rails: u32 {
-            default: 0x2505,
-            description: "Supplies that stay on in deep sleep: RK817_POWER_SLP_EN 0 (low byte: 1 logic, 2 GPU, 4 memory, 8 3.3 V, 0x20 boost) and 1 (high byte: LDO 1 to 8). The default is the tablet's Android's",
+            default: 0,
+            description: "Supplies that stay on in deep sleep: RK817_POWER_SLP_EN 0 (low byte: 1 logic, 2 GPU, 4 memory, 8 3.3 V, 0x10 LDO 9, 0x20 boost) and 1 (high byte: LDO 1 to 8). 0: as the tablet's Android has it, 0x2505, or 0x14 for ultra",
         },
         trace: u32 {
             default: 0,
@@ -81,6 +91,8 @@ const LINUX_PM_STATE: usize = 0x09;
 const PM_INVALID_GPIO: usize = 0xffff;
 /// `PM_SUSPEND_MEM` of linux/suspend.h, the same number in Rockchip's kernel.
 const PM_SUSPEND_MEM: usize = 3;
+/// `PM_SUSPEND_MEM_ULTRA`, which only the tablet's Android kernel has.
+const PM_SUSPEND_MEM_ULTRA: usize = 5;
 
 /// One setting; the firmware's answer is 0 if it took it (sip_smc_set_suspend_mode).
 fn set(what: usize, first: usize, second: usize) -> isize {
@@ -97,10 +109,18 @@ const CHIP: u16 = 0x20;
 const SLEEP_ENABLE: u8 = 0xb5;
 /// Memory, core logic, and LDO 1 and 3 (the power controller's own): no sleep ends without them.
 const VITAL: u32 = 0x0505;
+/// The same for ultra: memory, and LDO 9, which feeds the switch that wakes the tablet
+/// ("sleep_sta_ctl" in the vendor tree).
+const VITAL_ULTRA: u32 = 0x0014;
+/// RK817_LDO_ON_VSEL_REG(8) + 1: the voltage of LDO 9 in a sleep, in steps of 25 mV from 0.6 V.
+const LDO9_ASLEEP: u8 = 0xdd;
+const LDO9_3V3: u8 = 0x6c;
 
 /// Says which supplies stay on in the sleep, and reads it back.
-fn keep(rails: u32) -> Result {
-    if rails & VITAL != VITAL || rails > 0xffff {
+fn keep(rails: u32, ultra: bool) -> Result {
+    let (vital, stock) = if ultra { (VITAL_ULTRA, 0x0014) } else { (VITAL, 0x2505) };
+    let rails = if rails == 0 { stock } else { rails };
+    if rails & vital != vital || rails > 0xffff {
         return Err(EINVAL);
     }
     // SAFETY: The adapter is held until it is put; `data` has room for the byte asked for.
@@ -116,7 +136,8 @@ fn keep(rails: u32) -> Result {
             to_result(bindings::i2c_smbus_xfer(bus, CHIP, 0, way as _, register, kind, &mut data)).map(|()| data.byte)
         };
         let result = (|| {
-            for (register, value) in (SLEEP_ENABLE..).zip([rails as u8, (rails >> 8) as u8]) {
+            let list = [(SLEEP_ENABLE, rails as u8), (SLEEP_ENABLE + 1, (rails >> 8) as u8), (LDO9_ASLEEP, LDO9_3V3)];
+            for &(register, value) in &list[..if ultra { 3 } else { 2 }] {
                 let was = byte(register, bindings::I2C_SMBUS_READ, 0)?;
                 byte(register, bindings::I2C_SMBUS_WRITE, value)?;
                 let is = byte(register, bindings::I2C_SMBUS_READ, 0)?;
@@ -134,12 +155,12 @@ fn keep(rails: u32) -> Result {
 
 /// Before every sleep, as the C driver's `pm_config_prepare`: which kind of sleep it is. The
 /// firmware is only asked for the deep one, so that is what it is told.
-// shortcut: the C driver passes the kind chosen in /sys/power/mem_sleep, which a module cannot
-// read before the devices are asked; Rockchip's two other kinds ("lite", "ultra") do not exist
-// in this kernel anyway.
+// The C driver passes the kind chosen in /sys/power/mem_sleep. Rockchip's two other kinds do not
+// exist there in this kernel: "ultra" is this module's parameter, "lite" is left out.
 unsafe extern "C" fn sleep_event(_block: *mut bindings::notifier_block, event: usize, _data: *mut c_void) -> c_int {
     if event as u32 == bindings::PM_SUSPEND_PREPARE {
-        set(LINUX_PM_STATE, PM_SUSPEND_MEM, 0);
+        let ultra = module_parameters::ultra.value() != 0;
+        set(LINUX_PM_STATE, if ultra { PM_SUSPEND_MEM_ULTRA } else { PM_SUSPEND_MEM }, 0);
     }
     if event as u32 == bindings::PM_POST_SUSPEND {
         trace::awake();
@@ -170,7 +191,8 @@ impl kernel::Module for RockchipPm {
             module_parameters::wakeup.value() as usize,
             module_parameters::debug.value() as usize,
         );
-        keep(module_parameters::rails.value())?;
+        let ultra = module_parameters::ultra.value() != 0;
+        keep(module_parameters::rails.value(), ultra)?;
         // In the C driver's order (pm_config_probe).
         let answers = [
             set(SUSPEND_MODE_CONFIG, mode, 0),
@@ -178,7 +200,7 @@ impl kernel::Module for RockchipPm {
             set(GPIO_POWER_CONFIG, 0, PM_INVALID_GPIO),
             set(SUSPEND_DEBUG_ENABLE, debug, 0),
         ];
-        pr_info!("rockchip_pm_rs: sleep mode {:#x}, wake by {:#x}: the firmware answers {:?}\n", mode, wake, answers);
+        pr_info!("rockchip_pm_rs: sleep mode {:#x}, ultra {}, wake by {:#x}: the firmware answers {:?}\n", mode, ultra, wake, answers);
         // The C driver does not look at the answers. Here a firmware that does not know what
         // may wake it must not be sent to sleep: whoever loads this learns of it.
         if answers[0] != 0 || answers[1] != 0 {

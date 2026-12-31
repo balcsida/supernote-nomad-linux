@@ -1,25 +1,12 @@
 #!/bin/sh
 # Restarts the tablet:   restart [android|linux]
 #
-# With a system named, that one is what the boot menu starts by itself this time.
-#
-# With the boot menu switched on (the file /cache/mainline/boot-menu-on) the tablet comes back to the question
-# "Linux or Android"; without it Android starts. The bootloader starts the recovery partition, where this system
-# lives, for as long as the first block of the misc partition says "boot-recovery"; init wipes that the moment
-# it runs. So it is written only when the recovery partition still holds the image that asked the question at
-# this start: an image that never got that far must not be started again and again.
+# With a system named, that one is what the boot menu starts by itself this time. When the menu comes at all:
+# see ask-next-start.
 L=/cache/mainline
 case "$1" in android|linux) echo "$1" > $L/boot-choice ;; esac
-for u in /sys/class/block/*/uevent; do
-  grep -q '^PARTNAME=misc$' "$u" && M=/dev/$(basename "$(dirname "$u")")
-  grep -q '^PARTNAME=recovery$' "$u" && R=/dev/$(basename "$(dirname "$u")")
-done
 sync
-if [ -e $L/boot-menu-on ] && [ -n "$M" ] && [ -n "$R" ] && [ -s $L/boot-menu-image ] &&
-   [ "$(sha256sum < $R | cut -c1-64)" = "$(cut -c1-64 $L/boot-menu-image)" ] &&
-   [ "$(dd if=$M bs=2048 count=1 2>/dev/null | tr -d '\000' | wc -c)" = 0 ]; then
-  { printf 'boot-recovery'; dd if=/dev/zero bs=1 count=51 2>/dev/null; printf 'recovery\n'; } | dd of=$M conv=notrunc,fsync 2>/dev/null
-fi
+ask-next-start
 # Android's storage as a clean stop leaves it, if nothing holds a file there; else at least written down whole.
 sync; umount /android 2>/dev/null || mount -o remount,ro /android 2>/dev/null
 mount -o remount,ro /cache 2>/dev/null

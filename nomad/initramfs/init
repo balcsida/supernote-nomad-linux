@@ -45,6 +45,8 @@ save() {   # write the current state; called repeatedly, so a later hang still l
     echo "== screen: waveform=$W $(wc -c < /lib/firmware/rockchip/ebc.wbf 2>/dev/null) bytes, panel temperature=$T C"
     ls /dev/fb0 /dev/dri 2>&1; cat /sys/class/drm/*/status /sys/class/drm/*/modes /sys/class/graphics/fb0/virtual_size 2>&1
     echo "== cpu: regulator read $V uV before scaling; now $(cat /sys/devices/system/cpu/cpufreq/policy0/scaling_cur_freq 2>&1) kHz, governor $(cat /sys/devices/system/cpu/cpufreq/policy0/scaling_governor 2>&1)"
+    echo "== power chip: supplies (0xb1), what they do asleep (0xb5), why it came on and went off (0xf5, 0xf6)"
+    i2cxfer /dev/i2c-0 20 b1 8 2>&1; i2cxfer /dev/i2c-0 20 f5 2 2>&1
     echo "== modules"; cat /proc/modules 2>&1 | cut -d' ' -f1-4
     echo "== regulators"; cat /sys/kernel/debug/regulator/regulator_summary 2>&1
     echo "== drivers bound"; for d in /sys/bus/platform/devices/*; do [ -e $d/driver ] && echo "$(basename $d) -> $(basename $(readlink $d/driver))"; done
@@ -108,6 +110,11 @@ if [ -n "$(find /lib/modules -name 'ebc_rs.ko*')" ]; then SCREEN=ebc_rs TEMP=tem
 case "$T" in [1-9]|[1-4][0-9]) load $SCREEN $TEMP=$T;; *) T="unknown ($T), driver assumes 25"; load $SCREEN;; esac
 # Touchscreen, side strips and pen: our Rust drivers; without them the kernel's C driver, which knows the strips only.
 if [ -n "$(find /lib/modules -name truetouch_rs.ko)" ]; then
+  # Touch, strips and pen share a supply of the power chip (LDO 8, 3.0 V, "vcc_tp" in the stock device tree). Android
+  # leaves it on over a restart, but once the chip itself was off, nobody has switched it on before us. Same registers
+  # and values as the kernel's rk808-regulator writes: the voltage, then the switch.
+  { i2cxfer /dev/i2c-0 20 "da 60" 0 && i2cxfer /dev/i2c-0 20 "b3 88" 0; } > /tmp/touch-supply 2>&1 || echo "nomad: touch supply: $(cat /tmp/touch-supply)" > /dev/kmsg
+  usleep 20000
   load truetouch_rs; load wacom_pen_rs
   # the boot menu looks for both when it starts
   await 'grep -qx "Nomad touchscreen" /sys/class/input/event*/device/name && grep -q Digitizer /sys/class/input/event*/device/name'
@@ -185,11 +192,15 @@ if [ -e /dev/fb0 ] && command -v bootmenu > /dev/null; then
    until command -v sway > /dev/null; do
      sleep 3; NOMAD_STATE=$L/settings settings first again; desktop >> /tmp/desktop.log 2>&1
    done
-   echo "nomad: desktop started" > /dev/kmsg; sleep 3; ebc-refresh) &
+   echo "nomad: desktop started" > /dev/kmsg; sleep 3; ebc-refresh
+   # A good start: from now on every next one asks again, after a forced restart or an empty battery too. Before
+   # this point the bootloader is left with Android, the way out of an image that does not get here.
+   sleep 30; pgrep -x sway > /dev/null && ask-next-start) &
   # Sleep: after a short press of the power key, when the cover closes, and after the minutes chosen in Settings
   # (nomad/sleepd). The deep kind; the light one if the file asks for it or the firmware did not take its settings.
   if ! [ -e "$L/by-hand" ]; then
-    [ -e "$L/light-sleep" ] || load rockchip_pm_rs
+    # With the file ultra-sleep it is the firmware's deepest sleep, "ultra", instead of the ordinary deep one.
+    [ -e "$L/light-sleep" ] || load rockchip_pm_rs $([ -e "$L/ultra-sleep" ] && echo ultra=1)
     if [ -d /sys/module/rockchip_pm_rs ]; then
       echo deep > /sys/power/mem_sleep; sleepd --mem > /tmp/sleepd.log 2>&1 &
     else

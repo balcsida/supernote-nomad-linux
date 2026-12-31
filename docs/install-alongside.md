@@ -59,9 +59,12 @@ through Settings, Power, "Restart into Android", or with `restart android` in a 
 
 ### Sleep is new
 
-Deep sleep works on my tablet since 26 December 2026, and I have no measurements of the battery use yet. If yours does not
+Deep sleep works on my tablet since 26 December 2026. If yours does not
 wake up, hold the power button until it restarts, and create the file `/cache/mainline/light-sleep`: Linux then
 uses the light sleep, which needs nothing from the firmware.
+
+The file `/cache/mainline/ultra-sleep` asks for the firmware's deepest sleep instead, which took a third of the current when
+I measured it. It is newer still, so try the ordinary one first.
 
 ### Anyone with a USB cable is root
 
@@ -156,7 +159,7 @@ A good start looks like this: a few seconds after Android disappears from USB, t
 (`lsusb` shows `1d6b:0104`), and the screen shows two boxes, "Linux" and "Android". After 10 seconds without
 a touch the last choice starts. `cycle.sh` sets that to Linux for this start.
 
-`testnet.sh` wants NetworkManager's `nmcli` and `sudo` without a password. If your PC has neither, set the
+`testnet.sh` wants NetworkManager's `nmcli`. If your PC does not have it, set the
 address by hand: [shell.md](shell.md). You need it for a shell and for a download
 through the PC, not for a first start over Wi-Fi.
 
@@ -200,7 +203,8 @@ The script writes only when all three of these hold:
   started again and again, and neither is the stock recovery;
 - the start of `misc` is empty. Somebody else's command there is left alone.
 
-Under Linux, Settings, Power, "Restart" and the `restart` command follow the same three rules.
+Under Linux the same three rules hold. The order is written about half a minute after the desktop is up, so the menu
+also comes after a forced restart or an empty battery. Before that point a forced restart lands in Android.
 
 To have Android start directly again, delete the switch file. The next start may still ask once.
 

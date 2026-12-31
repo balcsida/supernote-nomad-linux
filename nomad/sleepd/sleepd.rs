@@ -9,7 +9,7 @@
 //! storage out (`sync`) and then `freeze` to /sys/power/state: the light sleep, in which Linux
 //! itself idles. With `--mem` it writes `mem`, the kind chosen in /sys/power/mem_sleep, and
 //! afterwards takes the USB connection off and on again: after the deep sleep the computer sees
-//! the tablet but gets no answer. The
+//! the tablet but gets no answer; and starts Bluetooth anew if it was on. The
 //! picture for a sleeping tablet is the screen driver's business: it shows it when the kernel
 //! announces the sleep, and the page again after it.
 //!
@@ -42,6 +42,7 @@ use std::{
     io::{Read, Write},
     os::{fd::AsRawFd, unix::fs::OpenOptionsExt},
     path::Path,
+    process::Command,
     sync::mpsc,
     thread,
     time::{Duration, Instant},
@@ -261,6 +262,7 @@ fn sleep(state: &str, devices: &[(String, File)]) -> bool {
     press(devices, KEY_WAKEUP);
     if slept && state == "mem" {
         thread::spawn(replug);
+        thread::spawn(bluetooth_again);
     }
     slept
 }
@@ -275,6 +277,19 @@ fn replug() {
     thread::sleep(Duration::from_millis(300));
     if let Err(e) = off.and_then(|()| fs::write(CONTROLLER, name)) {
         eprintln!("sleepd: USB does not come back: {e}");
+    }
+}
+
+/// The deep sleep takes the radio's supply, and with it what its driver had told it: Bluetooth
+/// that was on is started anew.
+fn bluetooth_again() {
+    if !Path::new("/sys/class/bluetooth/hci0").exists() {
+        return;
+    }
+    for way in [&["off"][..], &[]] {
+        if !Command::new("bluetooth").args(way).status().is_ok_and(|done| done.success()) {
+            eprintln!("sleepd: bluetooth {way:?} failed");
+        }
     }
 }
 
