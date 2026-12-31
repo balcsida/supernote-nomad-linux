@@ -53,12 +53,12 @@ save() {   # write the current state; called repeatedly, so a later hang still l
   } > $L/state.txt 2>&1
   sync
 }
-# Waits until the shell words $1 hold, at most $2 tenths of a second (30 if not given): for what a driver
-# brings a moment after it is loaded. Until 2026-12-25 every module was followed by a second's sleep and
-# a log written to storage, which took 20 s of every start.
+# Waits until the shell words $1 hold, at most $2 tenths of a second (30 if not given), looking every 20 ms:
+# for what a driver brings a moment after it is loaded. Until 2026-12-25 every module was followed by a
+# second's sleep and a log written to storage, which took 20 s of every start.
 await() {
   n=0
-  until eval "$1" 2>/dev/null; do n=$((n + 1)); [ $n -gt ${2:-30} ] && { echo "nomad: gave up waiting for: $1" > /dev/kmsg; return 1; }; sleep 0.1; done
+  until eval "$1" 2>/dev/null; do n=$((n + 1)); [ $n -gt $((${2:-30} * 5)) ] && { echo "nomad: gave up waiting for: $1" > /dev/kmsg; return 1; }; sleep 0.02; done
 }
 
 # USB gadget: a serial port (shell on it) and a network card (shell on 172.16.42.1 port 2323)
