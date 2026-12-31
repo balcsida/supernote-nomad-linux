@@ -14,6 +14,7 @@ use core::{
         c_int,
         c_void, //
     },
+    mem::zeroed,
     ptr,
 };
 use kernel::{
@@ -55,6 +56,9 @@ struct Controller {
     size: (u16, u16),
     orientation: pip::Orientation,
     message: [u8; pip::MAX_MESSAGE],
+    irq: u32,
+    /// The controller's reset line, or null.
+    reset: *mut bindings::gpio_desc,
 }
 
 /// Reads the controller's pending message into `message`; that also lets go of its interrupt
@@ -145,6 +149,72 @@ fn start(client: &i2c::I2cClient, message: &mut [u8; pip::MAX_MESSAGE]) -> Resul
     }
     sysinfo(client, message, 3000)
 }
+
+/// Restarts the controller with a pulse on its reset line, which its makers' driver holds for
+/// 7 ms, and starts it.
+fn restart(client: &i2c::I2cClient, reset: *mut bindings::gpio_desc, message: &mut [u8; pip::MAX_MESSAGE]) -> Result<pip::Sysinfo> {
+    // SAFETY: `reset` is the device's own line; the calls accept a missing (null) one.
+    unsafe {
+        bindings::gpiod_set_value_cansleep(reset, 1);
+        fsleep(Delta::from_millis(10));
+        bindings::gpiod_set_value_cansleep(reset, 0);
+    }
+    fsleep(Delta::from_millis(20));
+    start(client, message)
+}
+
+// ---- Sleep. As in rk817_rs: the kernel crate has no callbacks for it, so the C structure is
+// hung on the driver in `probe`.
+
+/// The device's `Controller`, which `probe` leaves in the field for a driver's private notes
+/// and `drop` takes out again; the device's lock, held around these callbacks, keeps it there.
+unsafe fn controller<'a>(dev: *mut bindings::device) -> Option<&'a mut Controller> {
+    // SAFETY: See above. Nobody else uses the `Controller` while its interrupt is off.
+    unsafe { (*dev).platform_data.cast::<Controller>().as_mut() }
+}
+
+unsafe extern "C" fn suspend(dev: *mut bindings::device) -> c_int {
+    // SAFETY: The device's own number; the call returns when the interrupt thread is through.
+    unsafe {
+        let data: *mut Controller = (*dev).platform_data.cast();
+        if !data.is_null() {
+            bindings::disable_irq((*data).irq);
+        }
+    }
+    0
+}
+
+unsafe extern "C" fn resume(dev: *mut bindings::device) -> c_int {
+    // SAFETY: `suspend` has switched the interrupt off.
+    let Some(Controller { client, message, irq, reset, .. }) = (unsafe { controller(dev) }) else { return 0 };
+    // A deep sleep may take the controller's supply. One that has kept it, or has started its
+    // application by itself, answers at once.
+    // SAFETY: A plain number, written by the sleep code before it calls the drivers.
+    if unsafe { bindings::pm_suspend_target_state } == PM_SUSPEND_MEM && sysinfo(client, message, 200).is_err() {
+        match restart(client, *reset, message) {
+            Ok(_) => dev_info!(&**client, "controller restarted after the sleep\n"),
+            Err(e) => dev_err!(&**client, "controller did not start after the sleep: {:?}\n", e),
+        }
+    }
+    // SAFETY: As in `suspend`.
+    unsafe { bindings::enable_irq(*irq) };
+    0
+}
+
+/// `PM_SUSPEND_MEM` of linux/suspend.h: the sleep in which the firmware switches supplies off.
+const PM_SUSPEND_MEM: bindings::suspend_state_t = 3;
+
+/// A table that C reads; it never changes.
+struct Table<T>(T);
+// SAFETY: Read-only after the module is loaded.
+unsafe impl<T> Sync for Table<T> {}
+
+static SLEEP: Table<bindings::dev_pm_ops> = Table(bindings::dev_pm_ops {
+    suspend: Some(suspend),
+    resume: Some(resume),
+    // SAFETY: All-zero is a set of no callbacks.
+    ..unsafe { zeroed() }
+});
 
 /// Creates and registers the input device; it is removed with the I2C device.
 fn register_input(
@@ -251,8 +321,8 @@ kernel::of_device_table!(
 struct TrueTouch;
 
 struct TrueTouchData {
-    irq: u32,
     controller: KBox<Controller>,
+    dev: *mut bindings::device,
     // Dropped (switched off) last.
     _vdd: Regulator<Enabled>,
     _vddio: Regulator<Enabled>,
@@ -265,8 +335,11 @@ unsafe impl Send for TrueTouchData {}
 impl Drop for TrueTouchData {
     fn drop(&mut self) {
         // SAFETY: Registered in `probe` with this pointer. Afterwards the handler does not
-        // run any more, so the `Controller` can go.
-        unsafe { bindings::free_irq(self.irq, ptr::from_mut(&mut *self.controller).cast()) };
+        // run any more, so the `Controller` can go; the device is still there and locked.
+        unsafe {
+            (*self.dev).platform_data = ptr::null_mut();
+            bindings::free_irq(self.controller.irq, ptr::from_mut(&mut *self.controller).cast());
+        }
     }
 }
 
@@ -317,19 +390,13 @@ impl i2c::Driver for TrueTouch {
                 size: (0, 0),
                 orientation,
                 message: [0; pip::MAX_MESSAGE],
+                irq,
+                reset,
             },
             GFP_KERNEL,
         )?;
         let Controller { client, message, .. } = &mut *controller;
-        // A reset pulse restarts the controller; its makers' driver holds the line for 7 ms.
-        // SAFETY: `reset` is the GPIO from above; the calls accept a missing (null) one.
-        unsafe {
-            bindings::gpiod_set_value_cansleep(reset, 1);
-            fsleep(Delta::from_millis(10));
-            bindings::gpiod_set_value_cansleep(reset, 0);
-        }
-        fsleep(Delta::from_millis(20));
-        let panel = start(client, message).inspect_err(|e| {
+        let panel = restart(client, reset, message).inspect_err(|e| {
             dev_err!(dev, "controller did not start: {:?}\n", e);
         })?;
         dev_info!(
@@ -354,6 +421,14 @@ impl i2c::Driver for TrueTouch {
                 ptr::from_mut(&mut *controller).cast(),
             )
         })?;
-        Ok(TrueTouchData { irq, controller, _vdd: vdd, _vddio: vddio })
+        // SAFETY: `raw_dev` is bound to this driver, whose C structure is the module's own. The
+        // field is free (it is for boards without a device tree) and emptied in `drop`. Restarting
+        // takes a while: "async" lets the rest of the tablet wake meanwhile.
+        unsafe {
+            (*raw_dev).platform_data = ptr::from_mut(&mut *controller).cast();
+            (*(*raw_dev).driver).pm = &SLEEP.0;
+            (*raw_dev).power.set_async_suspend(true);
+        }
+        Ok(TrueTouchData { controller, dev: raw_dev, _vdd: vdd, _vddio: vddio })
     }
 }
