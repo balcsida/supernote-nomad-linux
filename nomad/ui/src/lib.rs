@@ -48,6 +48,7 @@
 //! assert!(canvas.damage().is_some() && bar.right.len() == 1);
 //! ```
 
+pub mod clean;
 mod field;
 pub mod icon;
 mod keyboard;
