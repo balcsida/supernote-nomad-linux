@@ -522,18 +522,9 @@ priv fn work(args: Vec<str>) needs { std.sys.Fs } fails { Bad, std.sys.IoError }
     let width = pixels(args[2])?
     let height = pixels(args[3])?
     let picture = thumb(std.sys.Fs.read(args[0])?, width, height)?
-    // By way of a second file: OUT is whole or not there.
-    let part = "${args[1]}.part"
-    try {
-        std.sys.Fs.write(part, picture)?
-        std.sys.Fs.rename(part, args[1])?
-    } catch {
-        failed => {
-            // As `notes thumb` does: no half a picture is left, and the first failure is the one told.
-            let _ = try std.sys.Fs.remove(part)
-            fail failed
-        }
-    }
+    // By way of a second file: OUT is whole or not there. Not `Fs.write`, which also waits
+    // until the disk has it (fsync): `notes thumb` does not, and it is most of the time.
+    std.sys.Fs.write_atomic(args[1], picture)?
 }
 
 pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
