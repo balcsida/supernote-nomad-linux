@@ -17,6 +17,7 @@ mkdir -p /etc/iwd
 (flock 9; mkdir -p /run/dbus; dbus-uuidgen --ensure; pgrep -x dbus-daemon > /dev/null || dbus-daemon --system 9>&-) 9> /run/dbus.lock
 # shortcut: iwd's own address handling, and our four-line /sbin/resolvconf for the name servers it is given
 # WPA3 needs our change to the driver (patches-7.4/brcmfmac-wpa3.patch): without it iwd waits forever.
-printf '[General]\nEnableNetworkConfiguration=true\n[Network]\nNameResolvingService=resolvconf\n' > /etc/iwd/main.conf
+# No remembered WPA3 logins: the chip loses its half of them in deep sleep, and iwd then waits for it forever.
+printf '[General]\nEnableNetworkConfiguration=true\nDisablePMKSA=true\n[Network]\nNameResolvingService=resolvconf\n' > /etc/iwd/main.conf
 if mountpoint -q /cache; then mkdir -p /cache/mainline/iwd && export STATE_DIRECTORY=/cache/mainline/iwd; fi
 pgrep -x iwd > /dev/null || /usr/libexec/iwd > /tmp/iwd.log 2>&1 &
