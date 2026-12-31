@@ -8,7 +8,7 @@
 //! a picture in the middle of a line gets a line of its own; `<pre>` keeps its line breaks but
 //! not its spaces. Books locked with DRM do not open.
 
-use crate::{picture, Entry};
+use crate::{picture, pointer::{self, Trail}, store::Place, Entry};
 use hypher::Lang;
 use quick_xml::{escape::resolve_html5_entity, events::{BytesStart, Event}, Reader, XmlVersion};
 use std::{collections::HashMap, io::{Cursor, Read}};
@@ -75,6 +75,8 @@ fn language(code: &str) -> Option<Lang> {
 pub struct Chapter {
     /// Its file's name in the archive.
     pub name: String,
+    /// The number of this file in the reading order as KOReader counts, from 1.
+    pub fragment: usize,
     pub blocks: Vec<Block>,
     /// The `id`s in it, and the number of the thing each stands before.
     pub anchors: HashMap<String, usize>,
@@ -297,7 +299,17 @@ struct Maker<'a> {
     langs: Vec<(String, u32, Option<Lang>)>,
 }
 
-impl Maker<'_> {
+impl<'a> Maker<'a> {
+    fn new(file: &str, lang: Option<Lang>, sizes: &'a mut dyn FnMut(&str) -> Option<(usize, usize)>) -> Self {
+        let chapter = Chapter { name: file.to_string(), ..Chapter::default() };
+        Maker { chapter, sizes, pieces: Vec::new(), count: 0, head: 0, bold: 0, italic: 0, quote: 0, lists: Vec::new(), hidden: 0, pre: 0, mark: String::new(), space: false, line: false, fresh: false, langs: vec![(String::new(), 0, lang)] }
+    }
+
+    /// The number that the next counted thing gets.
+    fn next(&self) -> usize {
+        self.count + self.pieces.len()
+    }
+
     fn text(&mut self, text: &str) {
         if self.hidden > 0 {
             return;
@@ -355,7 +367,8 @@ impl Maker<'_> {
     fn start(&mut self, tag: &BytesStart, base: &str, empty: bool) {
         let name = name(tag.name());
         if let Some(id) = attr(tag, "id").or_else(|| attr(tag, "name").filter(|_| name == "a")) {
-            self.chapter.anchors.entry(id).or_insert(self.count + self.pieces.len());
+            let next = self.next();
+            self.chapter.anchors.entry(id).or_insert(next);
             self.fresh = true;
         }
         if !empty {
@@ -454,8 +467,7 @@ impl Maker<'_> {
 /// A chapter's XHTML as blocks. `file` is its name in the archive, `lang` the book's language,
 /// `sizes` tells how large a picture is. What follows a mistake the reader cannot pass is left out.
 pub fn chapter(text: &str, file: &str, lang: Option<Lang>, sizes: &mut dyn FnMut(&str) -> Option<(usize, usize)>) -> Chapter {
-    let chapter = Chapter { name: file.to_string(), ..Chapter::default() };
-    let mut maker = Maker { chapter, sizes, pieces: Vec::new(), count: 0, head: 0, bold: 0, italic: 0, quote: 0, lists: Vec::new(), hidden: 0, pre: 0, mark: String::new(), space: false, line: false, fresh: false, langs: vec![(String::new(), 0, lang)] };
+    let mut maker = Maker::new(file, lang, sizes);
     let mut reader = reader(text.trim_start_matches('\u{feff}'));
     loop {
         match reader.read_event() {
@@ -477,7 +489,71 @@ pub fn chapter(text: &str, file: &str, lang: Option<Lang>, sizes: &mut dyn FnMut
     maker.chapter
 }
 
+/// Where in a chapter's XHTML the things are that `chapter` makes of it with the same `sizes`.
+pub fn trail(text: &str, file: &str, sizes: &mut dyn FnMut(&str) -> Option<(usize, usize)>) -> Trail {
+    let (mut maker, mut trail) = (Maker::new(file, None, sizes), Trail::default());
+    let mut reader = reader(text.trim_start_matches('\u{feff}'));
+    loop {
+        let event = match reader.read_event() {
+            Ok(Event::Eof) | Err(_) => break trail,
+            Ok(event) => event,
+        };
+        match &event {
+            Event::Start(tag) | Event::Empty(tag) => {
+                let (name, empty) = (name(tag.name()), matches!(event, Event::Empty(_)));
+                let block = BLOCKS.contains(&&*name) || ["h1", "h2", "h3", "h4", "h5", "h6", "blockquote", "ul", "ol", "hr"].contains(&&*name);
+                trail.open(&name, block, maker.next());
+                let blocks = maker.chapter.blocks.len();
+                maker.start(tag, file, empty);
+                if ["img", "image", "hr"].contains(&&*name) && maker.chapter.blocks[blocks..].last().is_some_and(|last| matches!(last, Block::Picture { .. } | Block::Gap)) {
+                    trail.is(maker.next() - 1);
+                }
+                trail.empty(&name, empty);
+            }
+            Event::End(tag) => {
+                let name = name(tag.name());
+                trail.close(&name);
+                maker.end(&name);
+            }
+            event => match said(event) {
+                Some(text) => {
+                    for letter in text.chars() {
+                        let next = maker.next();
+                        let before = trail.letter(letter, matches!(event, Event::GeneralRef(_)), next);
+                        maker.text(letter.encode_utf8(&mut [0; 4]));
+                        if maker.next() > next {
+                            trail.word(next, before);
+                        }
+                    }
+                }
+                None => trail.cut(),
+            },
+        }
+    }
+}
+
 impl Book {
+    /// The trail through a chapter. It is made when it is asked for: it takes as long as reading the
+    /// chapter did, and nobody needs it to read.
+    pub fn trail(&mut self, chapter: usize) -> Option<Trail> {
+        let (name, blocks) = self.chapters.get(chapter).map(|chapter| (chapter.name.clone(), &chapter.blocks))?;
+        let sizes: HashMap<String, (usize, usize)> = blocks.iter().filter_map(|block| if let Block::Picture { name, w, h } = block { Some((name.clone(), (*w, *h))) } else { None }).collect();
+        Some(trail(&self.text(&name)?, &name, &mut |name| sizes.get(name).copied()))
+    }
+
+    /// `place` as KOReader writes it (see `pointer`).
+    pub fn pointer(&mut self, place: Place) -> Option<String> {
+        let way = self.trail(place.0)?.way(place.1);
+        Some(format!("/body/DocFragment[{}]/{}", self.chapters[place.0].fragment, way.unwrap_or("body[1].0".into())))
+    }
+
+    /// The place that KOReader means by `pointer`.
+    pub fn place(&mut self, pointer: &str) -> Option<Place> {
+        let (fragment, way) = pointer::split(pointer)?;
+        let chapter = self.chapters.iter().position(|chapter| chapter.fragment == fragment)?;
+        Some((chapter, self.trail(chapter)?.item(way).unwrap_or(0)))
+    }
+
     /// The file called `name` in the archive, or its first `most` bytes.
     fn part(&mut self, name: &str, most: u64) -> Option<Vec<u8>> {
         let mut bytes = Vec::new();
@@ -511,8 +587,13 @@ impl Book {
         book.title = if package.title.is_empty() { named.to_string() } else { package.title.clone() };
 
         let (mut sizes, mut read) = (HashMap::<String, Option<(usize, usize)>>::new(), 0);
+        // KOReader counts only what is declared as XHTML, or everything where nothing is; there or not.
+        let xhtml = |kind: &str| kind == "application/xhtml+xml";
+        let (strict, mut fragment) = (package.spine.iter().filter_map(|id| package.items.get(id)).any(|item| xhtml(&item.1)), 0);
         for id in &package.spine {
             let Some((file, kind, _)) = package.items.get(id) else { continue };
+            let counted = !strict || xhtml(kind);
+            fragment += counted as usize;
             if !kind.contains("html") && !file.ends_with("html") && !file.ends_with(".htm") {
                 continue;
             }
@@ -524,7 +605,7 @@ impl Book {
             // A picture's size stands in its first bytes; only if not, all of it is unpacked.
             let mut size = |name: &str| *sizes.entry(name.to_string()).or_insert_with(|| picture::size(&book.part(name, 256 << 10)?).or_else(|| picture::size(&book.file(name)?)));
             let chapter = chapter(&text, file, package.lang, &mut size);
-            book.chapters.push(chapter);
+            book.chapters.push(Chapter { fragment: if counted { fragment } else { 0 }, ..chapter });
         }
         if book.chapters.iter().all(|chapter| chapter.blocks.is_empty()) {
             return Err("no chapter with anything in it".into());

@@ -33,6 +33,7 @@ mod epub;
 mod layout;
 mod pdf;
 mod picture;
+mod pointer;
 mod store;
 mod style;
 

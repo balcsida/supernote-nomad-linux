@@ -737,6 +737,96 @@ fn the_look_is_set_on_its_panel_and_kept() {
 }
 
 #[test]
+fn places_are_written_as_koreader_writes_them() {
+    let text = "<?xml version='1.0'?><html><head><title>T</title></head>\n<body>\n <h1>One</h1>\n\
+        <div>\n  <p>Two  three<!-- cut --> four <b>five</b>, six&#8211;seven</p>\n <p>\u{a0}</p> <p><i> </i>eight</p><hr/>\n\
+        <img src='a.png'/><img src='none.png'/>nine<br/>ten</div></body></html>";
+    let sizes = |name: &str| (name == "a.png").then_some((50, 50));
+    let chapter = epub::chapter(text, "x", None, &mut { sizes });
+    let trail = epub::trail(text, "x", &mut { sizes });
+    let count = chapter.blocks.iter().map(Block::count).sum::<usize>();
+    let ways: Vec<String> = (0..count).map(|item| trail.way(item).unwrap()).collect();
+    let div = "body[1]/div[1]";
+    assert_eq!(ways, [
+        "body[1]/h1[1]/text()[1].0".to_string(),
+        format!("{div}/p[1]/text()[1].0"),
+        format!("{div}/p[1]/text()[1].4"), // two spaces are one
+        format!("{div}/p[1]/text()[2].1"), // a comment parts a text
+        format!("{div}/p[1]/b[1]/text()[1].0"),
+        format!("{div}/p[1]/text()[3].0"), // the comma: another face
+        format!("{div}/p[1]/text()[3].2"),
+        format!("{div}/p[2]/text()[1].0"), // white between scenes
+        format!("{div}/p[3]/text()[1].0"),
+        format!("{div}/hr[1].0"),
+        format!("{div}/img[1].0"),
+        format!("{div}/text()[4].0"), // the blanks after each `p`, but not those before the first
+        format!("{div}/text()[5].0"),
+    ]);
+    // And back; also from the middle of a word, from before the first, and in the short form.
+    for (item, way) in ways.iter().enumerate() {
+        assert_eq!(trail.item(way), Some(item), "{way}");
+    }
+    for (way, item) in [("/body/div/p/text().6", 2), ("body/div/p[1]/text()[3].9", 6), ("/body/div/p[3]", 8), ("/body/div/p[3]/i/text().0", 8), ("/body/div/p[77]/text()[2].5", 1), ("/body", 0), ("/body/div.0", 1)] {
+        assert_eq!(trail.item(way), Some(item), "{way}");
+    }
+    assert_eq!((pointer::split("/body/DocFragment[12]/body/p.0"), pointer::split("/body/DocFragment/body"), pointer::split("12"), pointer::split("/body/DocFragment[x]/a")), (Some((12, "/body/p.0")), Some((1, "/body")), None, None));
+    // Everything in a whole book, there and back.
+    for old in [false, true] {
+        let mut book = book(old);
+        for chapter in 0..book.chapters.len() {
+            for item in (0..book.chapters[chapter].blocks.iter().map(Block::count).sum()).step_by(13) {
+                let pointer = book.pointer((chapter, item)).unwrap();
+                assert_eq!(book.place(&pointer), Some((chapter, item)), "{pointer}");
+            }
+        }
+        assert_eq!((book.place("/body/DocFragment[99]/body"), book.place("7")), (None, None));
+    }
+}
+
+/// Compares places with KOReader's own engine, on real books. First, for each `NAME.epub` in the folder,
+/// `NAME.words` is written, which `against-koreader.lua` reads where KOReader is; it writes `NAME.pages`,
+/// which the second run compares:
+///
+///     READER_BOOKS=/some/folder cargo test against_koreader -- --ignored --nocapture
+#[test]
+#[ignore = "needs books, and KOReader"]
+fn against_koreader() {
+    for file in fs::read_dir(std::env::var("READER_BOOKS").expect("READER_BOOKS")).unwrap().map(|entry| entry.unwrap().path()).filter(|path| path.extension().is_some_and(|kind| kind == "epub")) {
+        let mut book = Book::read(fs::read(&file).unwrap(), "").unwrap();
+        let things: Vec<Vec<Option<Piece>>> = book.chapters.iter().map(|chapter| chapter.blocks.iter().flat_map(|block| match block { Block::Text { pieces, .. } => pieces.iter().cloned().map(Some).collect(), _ => vec![None] }).collect()).collect();
+        let mut words = String::new();
+        for (chapter, things) in things.iter().enumerate() {
+            let Some(trail) = book.trail(chapter) else { continue };
+            for (item, piece) in things.iter().enumerate() {
+                let Some(piece) = piece.as_ref().filter(|piece| !piece.text.contains(['\u{ad}', '\u{a0}'])) else { continue };
+                let way = format!("/body/DocFragment[{}]/{}", book.chapters[chapter].fragment, trail.way(item).unwrap());
+                let (node, letters) = way.rsplit_once('.').unwrap();
+                words += &format!("{way}\t{node}.{}\t{}\n", letters.parse::<usize>().unwrap() + piece.text.chars().count(), piece.text);
+            }
+        }
+        fs::write(file.with_extension("words"), words).unwrap();
+        let Ok(pages) = fs::read(file.with_extension("pages")) else { continue };
+        // (A page's words were cut off somewhere, maybe in the middle of a letter.)
+        let pages = String::from_utf8_lossy(&pages);
+        let (mut wrong, mut all) = (0, 0);
+        for (pointer, text) in pages.lines().filter_map(|line| line.split_once('\t')).filter(|line| !line.1.trim().is_empty()) {
+            // What the engine has first on the page is what we have at that place: letter for letter,
+            // whatever is between the words, but for the beginning of a word that the page before has.
+            let place = book.place(pointer);
+            let ours: String = place.map(|(chapter, item)| things[chapter][item..].iter().flatten().take(20).map(|piece| piece.text.as_str()).collect()).unwrap_or_default();
+            let bare = |text: &str| text.chars().filter(|letter| letter.is_alphanumeric()).collect::<String>();
+            let theirs: String = bare(text).chars().take(20).collect();
+            all += 1;
+            if !bare(&ours).find(&theirs).is_some_and(|at| at < 24) {
+                wrong += 1;
+                println!("{pointer} {place:?}: ours {ours:?}, KOReader {theirs:?}");
+            }
+        }
+        println!("{}: {wrong} of {all} pages begin elsewhere", file.display());
+    }
+}
+
+#[test]
 fn a_books_next_page_is_drawn_before_it_is_asked_for() {
     let mut tablet = Tablet::new("könyv.epub", &epub_file(true, true), UPRIGHT);
     let ahead = |tablet: &Tablet| tablet.reader.ahead.as_ref().map(|(key, _)| key.0);
