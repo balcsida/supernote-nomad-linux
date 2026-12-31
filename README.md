@@ -80,7 +80,7 @@ photos of the panel.
 | `nomad/sleepd` | Puts the tablet to sleep | Apache-2.0 |
 | `nomad/initramfs`, `nomad/build.sh`, `nomad/nomad.config` | Start-up scripts, the build, the kernel config fragment | Apache-2.0 |
 | `tools`, `dev` | Small test tools; scripts for the PC and for Android's side | Apache-2.0 |
-| `barebox/env` | Start-up scripts that are built into barebox | GPL-2.0 |
+| `barebox/env`, `barebox/*.patch` | Start-up scripts that are built into barebox, and our changes to barebox | GPL-2.0 |
 | `barebox/build.sh`, `barebox/barebox.config`, `barebox/try`, `barebox/back` | The barebox experiment: its build, config fragment and the scripts for the tablet | Apache-2.0 |
 
 A file's own `SPDX-License-Identifier` line wins over this table. One file, `nomad/ebc-rs/ink.rs`, is

@@ -9,7 +9,8 @@ and Android stay as they are.
 It answers two questions without any risk to the boot chain: does barebox come up on the Nomad with our
 device tree, and can it start our kernel.
 
-State: the scripts start a Linux kernel with an initramfs under QEMU. I have not tried them on the tablet yet.
+State: it works. On 2026-12-31 barebox v2026.12.0 started the 7.4 image on my Nomad this way, on the fourth
+try. [What went wrong before](#what-went-wrong-before) is at the end.
 
 ## How it works
 
@@ -25,9 +26,10 @@ The vendor's boot loader loads barebox like a kernel and hands it the device tre
 and the command line filled in. barebox passes that same device tree on, so the kernel gets what it always
 got, plus `/chosen/barebox-version`. Kernel and initramfs are read straight from the kept image.
 
-Nobody can see barebox's console on this tablet (the serial port is inside), which is why it leaves that line
-in the partition. If barebox cannot start the kernel, it restarts the tablet. A plain restart is answered
-with Android.
+Nobody can see barebox's console on this tablet (the serial port is inside). So it leaves word in two places:
+that line in the partition, and its whole console in the RAM area that the kernel keeps for crash logs
+(ramoops), which survives a restart. If barebox cannot start the kernel, it restarts the tablet. A plain
+restart is answered with Android.
 
 ## Building
 
@@ -38,6 +40,9 @@ sh barebox/build.sh     # makes out-7.4/nomad-barebox.img
 
 It needs a cross gcc (`aarch64-linux-gnu-gcc`), `bison`, `flex`, `lz4` and `mkbootimg` on top of what the
 image needs. barebox's source does not fit a file system that ignores case (macOS).
+
+The build applies the patches in `barebox/` to barebox's source: `crumb.patch` is the console in RAM,
+`emmc-max-clock.patch` is a fix the eMMC needs.
 
 The barebox image fits exactly one Linux image: the places of that image's kernel and initramfs are built
 into it. `barebox/try` refuses it for any other image.
@@ -70,7 +75,31 @@ What can happen:
 | The tablet restarts by itself and Android comes up | barebox ran, but could not start the kernel |
 | The screen does not change for more than a minute | barebox or the kernel hangs. Hold the power button until the tablet restarts. Android comes up |
 
-In the last two cases the line barebox left says how far it got. As root under Android:
+In the last two cases barebox's console says what happened. As root under Android:
+
+```sh
+cat /sys/fs/pstore/console-ramoops-0
+```
+
+The first line is a row of letters, one for each stage barebox reached and a dot for each it did not. Below
+it is everything barebox printed.
+
+| Place | Letter | Stage |
+|---|---|---|
+| 1 to 8 | `a` to `h` | barebox's first code: entered, moved, memory found, started, MMU on, unpacked, linked, device tree handed on |
+| 9 to 11 | `i` `j` `k` | barebox itself: entered, drivers starting, drivers done |
+| 12 | `l` | the start-up script runs |
+| 13 | `M` or `m` | the eMMC is there, or not |
+| 14 | `R` or `r` | the `recovery` partition is there, or not |
+| 15, 16 | `K` `W` | the place for the status line was found (`k` if not), the line was written (`w` if not) |
+| 17 | `n` | the script that starts the kernel runs |
+| 18 | `S` or `s` | kernel and initramfs were found in the kept image, or not |
+| 19, 20 | `g` `x` | barebox gave up, and is about to restart the tablet |
+
+`abcdefghijklMRKWnS......` and Android means barebox started the kernel and the kernel did not come up. Our
+own kernel does not show this file, so after a good start there is nothing to read.
+
+The line in the partition says the same in short, and is still there when the RAM is not:
 
 ```sh
 dd if=/dev/block/by-name/recovery bs=512 skip=260096 count=1 2>/dev/null | head -c 63
@@ -94,3 +123,19 @@ switches the boot menu back on if `try` switched it off.
 
 From Android, flash the image as usual: `sh dev/cycle.sh` ([updating.md](updating.md)). Then move
 `/cache/mainline/boot-menu-on.trial` back to `boot-menu-on` by hand, and remove `/cache/mainline/barebox-trial`.
+
+## What went wrong before
+
+The first three tries ended in Android after about 15 seconds, with an empty status line.
+
+barebox itself ran every time, up to its scripts. It just had no eMMC. Its driver for the eMMC controller
+takes the highest clock rate from `max-frequency` in the device tree and from nowhere else. Our device tree
+has no such line, because Linux takes the limit from the controller's clock. barebox then ran the eMMC at
+0 Hz, so every command timed out. `barebox/emmc-max-clock.patch` makes the driver do what Linux does. I think
+this should go to barebox upstream.
+
+I only found this after barebox could tell me. That is what `barebox/crumb.patch` is for.
+
+Two smaller things came up under QEMU already. barebox refuses a second slice inside a partition if it
+lies before the first one, so `barebox/build.sh` names the slices from the highest offset down. And a boot
+script whose last command fails is not started, so the status line is written first.
