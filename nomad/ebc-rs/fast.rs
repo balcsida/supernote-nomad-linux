@@ -2,16 +2,16 @@
 //! Bookkeeping for the fast path: changes to black or white that start within a few frames of
 //! being drawn, whatever the rest of the panel is doing. This is what makes ink follow the pen.
 //! A grey is first drawn as a draft in black or white this way, and gets its real level later
-//! in a pass over the whole picture.
+//! in a pass over the whole picture. One that goes away leaves this way too.
 //!
 //! The controller's lookup-table mode runs one waveform over the whole picture, so a pixel that
 //! changes during a refresh would have to wait for the next one. Here the black/white waveform
 //! is cut into chunks of a few frames instead, and every pixel carries its own countdown of
 //! chunks. The countdown picture goes into the controller's "previous picture" input and the
-//! picture of levels the pixels are heading for into its "next picture" input, with a lookup
-//! table that turns (countdown, level) into the right slice of the waveform. Between chunks the
-//! countdowns are stepped and new pixels join. A pixel that is drawn while a chunk runs gets one
-//! chunk more on its countdown, because the step after that chunk counts it too.
+//! picture of levels the pixels are heading for, and from where (`way`), into its "next picture"
+//! input, with a lookup table that turns both into the right slice of the waveform. Between
+//! chunks the countdowns are stepped and new pixels join. A pixel that is drawn while a chunk
+//! runs gets one chunk more on its countdown, because the step after that chunk counts it too.
 //!
 //! Also here: what happens when the panel has come to rest. `fringe` finds the white pixels
 //! around what was erased, and `kick_lut` is the table that takes the grey off them.
@@ -249,6 +249,35 @@ pub(crate) fn kick_lut(black: usize, white: usize, dark: usize, lut: &mut [u32])
     frames
 }
 
+/// What stands in the picture of levels for a pixel on its way `from` one level to black or white:
+/// every level has a drive of its own in the waveform. From black or white it is simply where the
+/// pixel goes; the greys have the numbers between, 1 to 7 to white and 8 to 14 to black.
+// shortcut: 14 numbers for 28 ways, so two greys next to each other share the drive of the one
+// further from where they go. In the Nomad's file that is never too short, and at most 8 frames
+// too long (19 below 3 degrees). Pair them by temperature if that ever leaves something to see.
+fn way(from: u8, to: u8) -> u8 {
+    match (from, to) {
+        (BLACK | WHITE, _) => to,
+        (_, WHITE) => from.div_ceil(2),
+        _ => 7 + from.div_ceil(2),
+    }
+}
+
+/// The level whose drive a pixel on its `way` gets, and the black or white it is heading for.
+fn ends(way: u8) -> (u8, u8) {
+    match way {
+        BLACK => (WHITE, BLACK),
+        1..=7 => (2 * way - 1, WHITE),
+        8..=14 => (2 * (way - 7), BLACK),
+        _ => (BLACK, WHITE),
+    }
+}
+
+/// The level that a pixel is heading for, from its countdown and what the picture of levels says.
+pub(crate) fn heading(countdown: u8, level: u8) -> u8 {
+    if countdown == 0 { level } else { ends(level).1 }
+}
+
 /// Frames per chunk and chunks per change for a waveform of `phases` frames; the countdown has
 /// four bits, and its highest value is kept for pixels that join while a chunk runs.
 pub(crate) fn chunking(phases: usize) -> (usize, u8) {
@@ -258,7 +287,7 @@ pub(crate) fn chunking(phases: usize) -> (usize, u8) {
 
 /// Fills `lut` with one chunk of the black/white waveform `du`, both in the controller's format:
 /// per phase one word per "next" level, with the code for "previous" level `p` in bits
-/// `2p+1:2p`. In `lut` the "previous" level is the countdown.
+/// `2p+1:2p`. In `lut` the "previous" level is the countdown and the "next" one the `way`.
 ///
 /// The countdown above `chunks` is that of a pixel which set off while a chunk was running. If
 /// the controller is given such a pixel during that chunk (the driver does that for the pen's
@@ -268,16 +297,14 @@ pub(crate) fn chunking(phases: usize) -> (usize, u8) {
 pub(crate) fn chunk_lut(du: &[u32], frames: usize, chunks: u8, lut: &mut [u32]) {
     lut.fill(0);
     for (frame, words) in lut.chunks_exact_mut(WORDS_PER_PHASE).take(frames).enumerate() {
-        if let Some(first) = du.get(..WORDS_PER_PHASE) {
-            words[BLACK as usize] |= (first[BLACK as usize] >> (2 * WHITE) & 3) << (2 * (chunks as usize + 1));
-            words[WHITE as usize] |= (first[WHITE as usize] >> (2 * BLACK) & 3) << (2 * (chunks as usize + 1));
-        }
-        for countdown in 1..=chunks as usize {
-            let phase = (chunks as usize - countdown) * frames + frame;
+        for countdown in 1..=chunks as usize + 1 {
+            let phase = if countdown > chunks as usize { 0 } else { (chunks as usize - countdown) * frames + frame };
             // The last chunk may reach past the end of the waveform: no drive there.
             let Some(du) = du.get(phase * WORDS_PER_PHASE..(phase + 1) * WORDS_PER_PHASE) else { continue };
-            words[BLACK as usize] |= (du[BLACK as usize] >> (2 * WHITE) & 3) << (2 * countdown);
-            words[WHITE as usize] |= (du[WHITE as usize] >> (2 * BLACK) & 3) << (2 * countdown);
+            for (way, word) in words.iter_mut().enumerate() {
+                let (from, to) = ends(way as u8);
+                *word |= (du[to as usize] >> (2 * from) & 3) << (2 * countdown);
+            }
         }
     }
 }
@@ -286,10 +313,10 @@ pub(crate) fn chunk_lut(du: &[u32], frames: usize, chunks: u8, lut: &mut [u32]) 
 pub(crate) enum Start {
     /// The pixel shows what is wanted.
     Rests,
-    /// Countdown set; `shown` now holds the black or white the pixel is heading for.
+    /// Countdown set; `shown` now holds the pixel's `way` to black or white.
     Fast,
-    /// The pixel needs a pass with the 16-grey waveform: it shows a grey, or shows the draft of
-    /// the grey that is wanted.
+    /// The pixel needs a pass with the 16-grey waveform: it shows the draft of the grey that is
+    /// wanted, or may not show one.
     Slow,
 }
 
@@ -304,13 +331,10 @@ pub(crate) fn start(countdown: &mut [u8], shown: &mut [u8], wanted: &[u8], pixel
         return Start::Slow;
     }
     let draft = if to < INK { BLACK } else { WHITE };
-    // shortcut: a pixel that shows a grey waits for a pass even when black or white is wanted
-    // (erasing grey ink is slow). The waveform file has fast grey-to-black/white changes too;
-    // their lengths differ per grey, which the countdown cannot express yet.
-    if !matches!((from, draft), (BLACK, WHITE) | (WHITE, BLACK)) {
+    if from == draft {
         return Start::Slow;
     }
-    set(shown, pixel, draft);
+    set(shown, pixel, way(from, draft));
     set(countdown, pixel, chunks);
     Start::Fast
 }
@@ -360,6 +384,8 @@ pub(crate) fn advance(
         while arrived != 0 {
             let pixel = first + arrived.trailing_zeros() as usize / 4;
             arrived &= arrived - 1;
+            let level = ends(get(shown, pixel)).1;
+            set(shown, pixel, level);
             let draft = draft(pixel);
             match start(countdown, shown, wanted, pixel, chunks, draft) {
                 Start::Fast => running += 1,
@@ -543,6 +569,51 @@ mod tests {
         }
         // Driven from the frame it joined in, then the whole waveform: one frame more than that has.
         assert_eq!(codes, [0, 1, 1, 1, 1, 1, 0, 0]);
+    }
+
+    /// A picture that goes away: its greys have to go with its black, not at the next pass.
+    #[test]
+    fn a_grey_sets_off_at_once_with_the_drive_of_its_own_level() {
+        // A waveform of 8 phases: on the way to white, the lighter a pixel is the longer it goes
+        // towards black first; on the way to black, the darker it is the later it sets off.
+        const PHASES: usize = 8;
+        let drive = |from: u8, to: u8, phase: usize| match (phase, to) {
+            (7.., _) => 0,
+            (_, WHITE) => if phase < from as usize / 3 { TO_BLACK } else { TO_WHITE },
+            _ => if phase < (WHITE - from) as usize / 3 { 0 } else { TO_BLACK },
+        };
+        let mut du = [0u32; PHASES * WORDS_PER_PHASE];
+        for (phase, words) in du.chunks_exact_mut(WORDS_PER_PHASE).enumerate() {
+            for from in 0..16 {
+                words[WHITE as usize] |= drive(from, WHITE, phase) << (2 * from);
+                words[BLACK as usize] |= drive(from, BLACK, phase) << (2 * from);
+            }
+        }
+        let (frames, chunks) = chunking(PHASES);
+        let mut lut = [0u32; 2 * WORDS_PER_PHASE];
+        chunk_lut(&du, frames, chunks, &mut lut);
+        // Two greys share a drive: that of the one further from where they go.
+        for (from, to, like) in (1..15).flat_map(|grey| [(grey, WHITE, (grey - 1) | 1), (grey, BLACK, (grey + 1) & !1)]) {
+            let (mut countdown, mut shown, wanted) = ([0u8; 1], [0xf0 | from], [0xf0 | to]);
+            assert_eq!(start(&mut countdown, &mut shown, &wanted, 0, chunks, true), Start::Fast, "{from} to {to}");
+            assert_eq!(heading(get(&countdown, 0), get(&shown, 0)), to, "{from} to {to}");
+            let mut codes = vec![];
+            loop {
+                codes.extend((0..frames).map(|frame| lut[frame * WORDS_PER_PHASE + get(&shown, 0) as usize] >> (2 * get(&countdown, 0)) & 3));
+                let (running, slow, _) = advance(&mut countdown, &mut shown, &wanted, 1, (0, 2), (0, 1), chunks, |_| true);
+                assert!(!slow, "{from} to {to}: nothing is left for a pass");
+                if running == 0 {
+                    break;
+                }
+            }
+            assert_eq!(codes, (0..PHASES).map(|phase| drive(like, to, phase)).collect::<Vec<_>>(), "{from} to {to}");
+            assert_eq!(shown, wanted, "{from} to {to}");
+        }
+        // To another grey: its draft at once, and the grey itself at the next pass.
+        let (mut countdown, mut shown, wanted) = ([0u8; 1], [0xf8u8; 1], [0xfcu8; 1]);
+        assert_eq!(start(&mut countdown, &mut shown, &wanted, 0, 1, true), Start::Fast);
+        assert_eq!(advance(&mut countdown, &mut shown, &wanted, 1, (0, 2), (0, 1), 1, |_| true), (0, true, false));
+        assert_eq!(shown, [0xff]);
     }
 
     #[test]
@@ -915,6 +986,8 @@ fn a_label_is_laid_on_the_page_and_the_rest_of_the_page_stays() {
                         running += 1;
                         continue;
                     }
+                    let level = ends(get(shown, pixel)).1;
+                    set(shown, pixel, level);
                     let draft = draft(pixel);
                     match start(countdown, shown, wanted, pixel, chunks, draft) {
                         Start::Fast => running += 1,
@@ -938,7 +1011,7 @@ fn a_label_is_laid_on_the_page_and_the_rest_of_the_page_stays() {
             // Two rounds of three start where a number may lie, the third wherever.
             let off = [0, 0, dice.below(8)][round % 3];
             let (mut countdown, part) = dice.picture(pitch * lines, off, counts);
-            let (mut shown, _) = dice.picture(pitch * lines, 0, &[0, 15, 15, 0, 8]);
+            let (mut shown, _) = dice.picture(pitch * lines, 0, &[0, 15, 15, 0, 3, 8]);
             let (mut wanted, _) = dice.picture(pitch * lines, 0, &[0, 15, 15, 0, 3, 12]);
             let (countdown, shown, wanted) = (&mut bytes(&mut countdown)[part], &mut bytes(&mut shown)[..pitch * lines], &bytes(&mut wanted)[..pitch * lines]);
             // Any rectangle, also an empty one and a single pixel.

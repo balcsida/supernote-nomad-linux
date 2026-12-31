@@ -276,7 +276,7 @@ struct Panel<'a> {
     chunk_lut: KVec<u32>,
     /// Chunks a pixel on the fast path takes.
     chunks: u8,
-    /// What the panel shows, or will show when the countdowns have run out.
+    /// What the panel shows; for a pixel with a countdown, which way it goes (`fast::heading`).
     shown: KVVec<u8>,
     /// What it should show: `frame`, except where the pen has left ink that the desktop has
     /// not drawn yet.
@@ -1962,7 +1962,7 @@ unsafe extern "C" fn extract_fbs(drm: *mut bindings::drm_device, data: *mut c_vo
         copy(0, 3 * PIXELS, &|panel, out| {
             for (pixel, out) in out.chunks_exact_mut(3).enumerate() {
                 out[0] = fast::get(&panel.countdown, pixel);
-                out[2] = fast::get(&panel.wanted, pixel) << 4 | fast::get(&panel.shown, pixel);
+                out[2] = fast::get(&panel.wanted, pixel) << 4 | fast::heading(out[0], fast::get(&panel.shown, pixel));
             }
         })?;
         copy(1, PIXELS, &|panel, out| (0..PIXELS).for_each(|pixel| out[pixel] = panel.hints[pixel] | fast::get(&panel.frame, pixel)))?;
