@@ -5,7 +5,7 @@
 #   ANDROID_SERIAL=<adb serial> sh dev/cycle.sh  one of several (adb devices lists them)
 [ -n "$ANDROID_SERIAL" ] && export ANDROID_SERIAL; IMG=out-7.4/nomad-recovery.img; ONCE=out-7.4/reboot-recovery; [ -s $IMG ] && [ -s $ONCE ] || { echo "no $IMG or $ONCE: build them first (sh nomad/build.sh)"; exit 1; }
 SIZE=$(stat -c %s $IMG); SUM=$(sha256sum $IMG | cut -d' ' -f1)
-echo 'sync; umount /android 2>/dev/null || mount -o remount,ro /android 2>/dev/null; reboot -f' | timeout 10 nc -w 3 172.16.42.1 2323
+echo 'restart android' | timeout 10 nc -w 3 172.16.42.1 2323
 timeout 180 adb wait-for-device || { adb kill-server; adb start-server; timeout 120 adb wait-for-device; }
 for i in $(seq 60); do [ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ] && break; sleep 3; done; sleep 8
 adb get-state >/dev/null 2>&1 || { adb kill-server >/dev/null 2>&1; adb start-server >/dev/null 2>&1; sleep 3; timeout 120 adb wait-for-device; }

@@ -33,7 +33,7 @@ mkdir -p dl
   die "could not fetch Alpine's minirootfs for aarch64: put it at dl/alpine-minirootfs.tar.gz by hand"
 tar xzf dl/alpine-minirootfs.tar.gz -C $O/rootfs 2>/dev/null   # device nodes can't be made without root; devtmpfs provides them
 cp nomad/initramfs/init $O/rootfs/init
-mkdir -p $O/rootfs/usr/local/bin && cp nomad/initramfs/desktop nomad/initramfs/screen-driver nomad/initramfs/wifi nomad/initramfs/bluetooth nomad/initramfs/restart nomad/initramfs/sleep-test $O/rootfs/usr/local/bin/
+mkdir -p $O/rootfs/usr/local/bin && cp nomad/initramfs/desktop nomad/initramfs/screen-driver nomad/initramfs/wifi nomad/initramfs/bluetooth nomad/initramfs/restart nomad/initramfs/ask-next-start nomad/initramfs/sleep-test $O/rootfs/usr/local/bin/
 cp nomad/initramfs/resolvconf $O/rootfs/sbin/
 # Wi-Fi has to work before the tablet can fetch packages by itself, so what it needs comes with the image:
 # iwd and what it depends on, and the table of each country's radio rules, unpacked from Alpine's package files.

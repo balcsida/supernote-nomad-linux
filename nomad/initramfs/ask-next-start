@@ -1,0 +1,17 @@
+#!/bin/sh
+# Makes the next start ask "Linux or Android", if the boot menu is switched on (the file /cache/mainline/boot-menu-on);
+# without it Android starts. The bootloader starts the recovery partition, where this system lives, for as long as
+# the first block of the misc partition says "boot-recovery"; init wipes that the moment it runs. So it is written
+# only when the recovery partition still holds the image that asked the question at this start: an image that never
+# got that far must not be started again and again. An order that is there already, ours or not, is left alone.
+# init runs this once the desktop is up, so that a forced restart asks too, and `restart` in case it has not yet.
+L=/cache/mainline
+for u in /sys/class/block/*/uevent; do
+  grep -q '^PARTNAME=misc$' "$u" && M=/dev/$(basename "$(dirname "$u")")
+  grep -q '^PARTNAME=recovery$' "$u" && R=/dev/$(basename "$(dirname "$u")")
+done
+if [ -e $L/boot-menu-on ] && [ -n "$M" ] && [ -n "$R" ] && [ -s $L/boot-menu-image ] &&
+   [ "$(sha256sum < $R | cut -c1-64)" = "$(cut -c1-64 $L/boot-menu-image)" ] &&
+   [ "$(dd if=$M bs=2048 count=1 2>/dev/null | tr -d '\000' | wc -c)" = 0 ]; then
+  { printf 'boot-recovery'; dd if=/dev/zero bs=1 count=51 2>/dev/null; printf 'recovery\n'; } | dd of=$M conv=notrunc,fsync 2>/dev/null
+fi

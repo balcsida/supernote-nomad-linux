@@ -192,7 +192,10 @@ if [ -e /dev/fb0 ] && command -v bootmenu > /dev/null; then
    until command -v sway > /dev/null; do
      sleep 3; NOMAD_STATE=$L/settings settings first again; desktop >> /tmp/desktop.log 2>&1
    done
-   echo "nomad: desktop started" > /dev/kmsg; sleep 3; ebc-refresh) &
+   echo "nomad: desktop started" > /dev/kmsg; sleep 3; ebc-refresh
+   # A good start: from now on every next one asks again, after a forced restart or an empty battery too. Before
+   # this point the bootloader is left with Android, the way out of an image that does not get here.
+   sleep 30; pgrep -x sway > /dev/null && ask-next-start) &
   # Sleep: after a short press of the power key, when the cover closes, and after the minutes chosen in Settings
   # (nomad/sleepd). The deep kind; the light one if the file asks for it or the firmware did not take its settings.
   if ! [ -e "$L/by-hand" ]; then
