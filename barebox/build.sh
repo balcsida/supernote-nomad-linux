@@ -18,6 +18,8 @@ for t in git make "${CROSS_COMPILE}gcc" bison flex lz4 cpio gzip od mkbootimg; d
 mkdir -p dl "$O"
 [ -d $S/.git ] || git -c advice.detachedHead=false clone -q --depth 1 --branch $V https://github.com/barebox/barebox.git $S
 [ "$(git -C $S rev-parse HEAD)" = $COMMIT ] || die "$S is not barebox $V"
+# Our changes to barebox itself. Each patch says what it is for; docs/barebox.md has the story.
+git -C $S reset -q --hard && git -C $S clean -qfd && git -C $S apply "$PWD"/barebox/*.patch
 
 # The image this barebox is to start: its header says where the pieces lie, and its device tree is the one
 # Ratta's boot loader will hand to barebox.
@@ -38,12 +40,13 @@ tail -c +$((DOFF + 1)) "$IMAGE" | head -c "$DSIZE" > $B/pack/dtb
 cat > $B/env/boot/nomad <<END
 #!/bin/sh
 # Made by barebox/build.sh for one image: its kernel and initramfs, as they lie in the recovery partition.
+crumb 16 n
 memcpy -s /env/data/mark-kernel -d /dev/mmc0.recovery.mark 0 0 64
-addpart /dev/mmc0.recovery "$RSIZE@$((COPY + ROFF))(initrd),$KSIZE@$((COPY + KOFF))(kernel)"
+if addpart /dev/mmc0.recovery "$RSIZE@$((COPY + ROFF))(initrd),$KSIZE@$((COPY + KOFF))(kernel)"; then crumb 17 S; else crumb 17 s; fi
 global.bootm.image=/dev/mmc0.recovery.kernel
 global.bootm.initrd=/dev/mmc0.recovery.initrd
 END
-# Nobody can see barebox's console on this tablet, so it leaves word in the partition: one line of 64 bytes.
+# Nobody can see barebox's console on this tablet, so it leaves word in the partition too: one line of 64 bytes.
 mkdir -p $B/env/data
 printf '%-63s\n' "barebox $V: started"                                  > $B/env/data/mark-started
 printf '%-63s\n' "barebox $V: starting the kernel"                      > $B/env/data/mark-kernel

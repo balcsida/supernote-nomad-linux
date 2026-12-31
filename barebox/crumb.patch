@@ -1,0 +1,261 @@
+Nobody can see barebox's console on the Supernote Nomad. With this, barebox writes a letter for each stage it
+reaches, and then everything it prints, into the console zone of the tablet's ramoops area, which survives a
+restart. include/crumb.h says more.
+
+diff --git a/arch/arm/cpu/board-dt-2nd.c b/arch/arm/cpu/board-dt-2nd.c
+index 6f69a6dd..4826783f 100644
+--- a/arch/arm/cpu/board-dt-2nd.c
++++ b/arch/arm/cpu/board-dt-2nd.c
+@@ -9,6 +9,7 @@
+ #include <asm/cache.h>
+ #include <asm/sections.h>
+ #include <pbl.h>
++#include <crumb.h>
+ 
+ #ifdef CONFIG_CPU_V8
+ 
+@@ -19,6 +20,8 @@ void dt_2nd_aarch64(void *fdt)
+ {
+ 	unsigned long membase, memsize;
+ 
++	crumb_start();
++	crumb(0, 'a');
+ 	putc_ll('>');
+ 
+ 	/* entry point already set up stack */
+@@ -27,11 +30,13 @@ void dt_2nd_aarch64(void *fdt)
+ 
+ 	relocate_to_current_adr();
+ 	setup_c();
++	crumb(1, 'b');
+ 
+ 	if (!fdt)
+ 		hang();
+ 
+ 	fdt_find_mem(fdt, &membase, &memsize);
++	crumb(2, 'c');
+ 
+ 	barebox_arm_entry(membase, memsize, fdt);
+ }
+diff --git a/arch/arm/cpu/start.c b/arch/arm/cpu/start.c
+index 12fccdaf..abb0ef0c 100644
+--- a/arch/arm/cpu/start.c
++++ b/arch/arm/cpu/start.c
+@@ -23,6 +23,7 @@
+ #include <pbl/barebox-proper.h>
+ #include <pbl/handoff-data.h>
+ #include <asm/armv7r-mpu.h>
++#include <crumb.h>
+ 
+ #include <debug_ll.h>
+ 
+@@ -59,6 +60,8 @@ __noreturn void arm_barebox_non_pbl_start(unsigned long membase,
+ 							   barebox_image_size,
+ 							   hd);
+ 
++	crumb(8, 'i');
++
+ 	if (IS_ENABLED(CONFIG_CPU_V7VE))
+ 		armv7_hyp_install();
+ 
+diff --git a/arch/arm/cpu/uncompress.c b/arch/arm/cpu/uncompress.c
+index 210f0c7c..1058e2bb 100644
+--- a/arch/arm/cpu/uncompress.c
++++ b/arch/arm/cpu/uncompress.c
+@@ -24,6 +24,7 @@
+ #include <elf.h>
+ #include <pbl/mmu.h>
+ #include <pbl/layout.h>
++#include <crumb.h>
+ 
+ #include <debug_ll.h>
+ 
+@@ -69,6 +70,8 @@ void __noreturn barebox_pbl_start(unsigned long membase, unsigned long memsize,
+ 	struct elf_image elf;
+ 	int ret;
+ 
++	crumb(3, 'd');
++
+ 	/* piggy data is not relocated, so determine the bounds now */
+ 	pg_start = runtime_address(input_data);
+ 	pg_end = runtime_address(input_data_end);
+@@ -115,6 +118,7 @@ void __noreturn barebox_pbl_start(unsigned long membase, unsigned long memsize,
+ 	/* Enable Caches to speed up the decompression below. */
+ 	if (IS_ENABLED(CONFIG_MMU)) {
+ 		mmu_early_enable(membase, memsize);
++		crumb(4, 'e');
+ 	} else if (IS_ENABLED(CONFIG_ARMV7R_MPU)) {
+ 		armv7r_cache_enable();
+ 	} else {
+@@ -128,6 +132,7 @@ void __noreturn barebox_pbl_start(unsigned long membase, unsigned long memsize,
+ 			pg_start, pg_len, barebox_base, uncompressed_len, barebox_size);
+ 
+ 	pbl_barebox_uncompress((void*)barebox_base, pg_start, pg_len);
++	crumb(5, 'f');
+ 
+ 	pr_debug("relocating ELF in place\n");
+ 
+@@ -156,8 +161,10 @@ void __noreturn barebox_pbl_start(unsigned long membase, unsigned long memsize,
+ 		panic("Failed to setup MMU from ELF: %d\n", ret);
+ 
+ 	barebox = (void *)(unsigned long)elf.entry;
++	crumb(6, 'g');
+ 
+ 	handoff_data_move(handoff_data);
++	crumb(7, 'h');
+ 
+ 	sync_caches_for_execution();
+ 
+diff --git a/commands/Makefile b/commands/Makefile
+index 68c87477..393fd475 100644
+--- a/commands/Makefile
++++ b/commands/Makefile
+@@ -178,4 +178,5 @@ obj-$(CONFIG_CMD_VERITYSETUP)	+= veritysetup.o
+ obj-$(CONFIG_CMD_LVM)		+= lvm.o
+ obj-$(CONFIG_CMD_SCONFIG)	+= sconfig.o
+ obj-$(CONFIG_CMD_RKSECURE)	+= rksecure.o
++obj-y				+= crumb.o
+ UBSAN_SANITIZE_ubsan.o := y
+diff --git a/commands/crumb.c b/commands/crumb.c
+new file mode 100644
+index 00000000..5c16de34
+--- /dev/null
++++ b/commands/crumb.c
+@@ -0,0 +1,53 @@
++// SPDX-License-Identifier: GPL-2.0-only
++/*
++ * A console that writes into the ramoops console zone, behind the stage letters, and the command that sets a
++ * letter from a script: crumb N C. See crumb.h.
++ */
++
++#include <common.h>
++#include <command.h>
++#include <console.h>
++#include <crumb.h>
++#include <init.h>
++
++static u32 crumb_n = CRUMB_STAGES + 1;
++
++static void crumb_putc(struct console_device *cdev, char c)
++{
++	if (crumb_n >= CRUMB_SIZE - sizeof(*crumb_z))
++		return;
++	crumb_z->data[crumb_n++] = c;
++	crumb_z->start = crumb_n;
++	crumb_z->size = crumb_n;
++}
++
++static struct console_device crumb_console = {
++	.devname = "crumb",
++	.devid = DEVICE_ID_SINGLE,
++	.putc = crumb_putc,
++};
++
++static int crumb_console_init(void)
++{
++	int ret = console_register(&crumb_console);
++
++	return ret ?: console_set_active(&crumb_console, CONSOLE_STDOUT | CONSOLE_STDERR);
++}
++console_initcall(crumb_console_init);
++
++static int do_crumb(int argc, char *argv[])
++{
++	if (argc != 3)
++		return COMMAND_ERROR_USAGE;
++
++	crumb(simple_strtoul(argv[1], NULL, 0), argv[2][0]);
++
++	return 0;
++}
++
++BAREBOX_CMD_START(crumb)
++	.cmd = do_crumb,
++	BAREBOX_CMD_DESC("leave a letter for the next system in the ramoops console zone")
++	BAREBOX_CMD_OPTS("N C")
++	BAREBOX_CMD_GROUP(CMD_GRP_MISC)
++BAREBOX_CMD_END
+diff --git a/common/startup.c b/common/startup.c
+index 996672da..2ba5bbf5 100644
+--- a/common/startup.c
++++ b/common/startup.c
+@@ -47,6 +47,7 @@
+ #include <libfile.h>
+ #include <fuzz.h>
+ #include <of.h>
++#include <crumb.h>
+ 
+ extern initcall_t __barebox_initcalls_start[], __barebox_early_initcalls_end[],
+ 		  __barebox_initcalls_end[];
+@@ -443,6 +444,8 @@ void __noreturn start_barebox(void)
+ 	initcall_t *initcall;
+ 	int result;
+ 
++	crumb(9, 'j');
++
+ 	for (initcall = __barebox_initcalls_start;
+ 			initcall < __barebox_initcalls_end; initcall++) {
+ 		pr_debug("initcall-> %pS\n", *initcall);
+@@ -454,6 +457,7 @@ void __noreturn start_barebox(void)
+ 
+ 	barebox_system_state = BAREBOX_RUNNING;
+ 	pr_debug("initcalls done\n");
++	crumb(10, 'k');
+ 
+ 
+ 	if (IS_ENABLED(CONFIG_SELFTEST_AUTORUN))
+diff --git a/include/crumb.h b/include/crumb.h
+new file mode 100644
+index 00000000..a16fb84d
+--- /dev/null
++++ b/include/crumb.h
+@@ -0,0 +1,49 @@
++/* SPDX-License-Identifier: GPL-2.0-only */
++/*
++ * Nobody can see barebox's console on the Supernote Nomad, so barebox leaves word in the console zone of the
++ * tablet's ramoops area, which survives a restart: a letter for each stage it reached, then everything it printed
++ * (commands/crumb.c is a console). The next Linux or Android shows that as /sys/fs/pstore/console-ramoops-0.
++ */
++#ifndef __CRUMB_H
++#define __CRUMB_H
++
++#include <linux/types.h>
++
++#ifndef CRUMB_BASE
++#define CRUMB_BASE	0x130000UL	/* ramoops@110000: behind its one dump record of 0x20000 */
++#endif
++#define CRUMB_SIZE	0x80000UL	/* its console-size */
++#define CRUMB_STAGES	24
++
++struct crumb_zone {			/* Linux: struct persistent_ram_buffer */
++	u32 sig, start, size;
++	char data[];
++};
++
++/*
++ * The zone is no memory barebox knows of: it is written a byte at a time, and before barebox has moved itself
++ * with nothing but numbers, as these two do.
++ */
++#define crumb_z	((volatile struct crumb_zone *)CRUMB_BASE)
++
++/* The letter c at place n. */
++static inline void crumb(unsigned int n, char c)
++{
++	if (n < CRUMB_STAGES)
++		crumb_z->data[n] = c;
++}
++
++/* An empty record. The first thing barebox does. */
++static inline void crumb_start(void)
++{
++	int i;
++
++	for (i = 0; i < CRUMB_STAGES; i++)
++		crumb_z->data[i] = '.';
++	crumb_z->data[i] = '\n';
++	crumb_z->start = CRUMB_STAGES + 1;
++	crumb_z->size = CRUMB_STAGES + 1;
++	crumb_z->sig = 0x43474244;	/* "DBGC" */
++}
++
++#endif
