@@ -62,13 +62,14 @@ the power key. `rockchip_pm_rs` sets the list (registers 0xb5 and 0xb6) to what 
 and for "ultra". This took
 me three hangs to find.
 
-Other than that Linux does not switch or set any of the RK817's rails. They stay as the boot loader left them, and the device
+Other than that Linux switches one rail of the RK817 on, the touch controllers' (below), and leaves the rest alone. They stay as the boot loader left them, and the device
 tree describes the three it needs as fixed regulators. Two consequences:
 
 - The Wi-Fi chip's 32 kHz clock comes from the RK817. Nothing here turns it on. It runs because Android leaves it
   on and a restart does not reset the chip. A start into Linux that did not pass through Android might not have
   it. This is one of the open points for running without Android.
-- The touch controllers' 3.0 V supply is left on by the boot loader in the same way.
+- The 3.0 V supply of touch, side strips and pen (LDO 8) stays on over a restart in the same way, but not when the chip
+  itself was off, for example after an empty battery. So init sets its voltage and switches it on before it loads the drivers.
 
 While developing the gauge driver I once cleared bit 7 of the RK817's register 0xe4 by hand. The tablet
 dropped off USB within a second and it took the power button to get it back (I can't rule out that a bad cable
