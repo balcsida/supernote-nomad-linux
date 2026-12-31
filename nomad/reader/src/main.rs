@@ -150,11 +150,14 @@ pub struct Reader {
     step: usize,
     screen: Screen,
     /// PDF pages drawn for this screen, and the one that is being drawn.
-    drawn: HashMap<usize, Grey>,
+    pages: HashMap<usize, Grey>,
     asked: Option<usize>,
     /// The page as it was last drawn without bar and foot, and which one it is: it stays up
     /// while the next one is not ready.
     bare: Option<((usize, usize, Style), Vec<u32>)>,
+    /// A book's next page that way (`onward`, else back), drawn before it is asked for.
+    ahead: Option<((usize, usize, Style), Vec<u32>)>,
+    onward: bool,
     field: Field,
     keyboard: Keyboard,
     /// What answers a touch on the screen as drawn last; the later ones lie on top.
@@ -197,7 +200,7 @@ impl Reader {
         let kept = store::load(folder, &file);
         let mut field = Field::new();
         field.limit = 6;
-        Self { file, folder: folder.to_path_buf(), kept, doc, title, contents, sheets: Vec::new(), size: (0, 0), at: 0, step: 0, screen: Screen::Bar, drawn: HashMap::new(), asked: None, bare: None, field, keyboard: Keyboard::new(), spots: Vec::new(), pen: None, open: true, locked, visit: None, words: Vec::new(), lines: Vec::new(), keep: Excerpt::keep, said: "" }
+        Self { file, folder: folder.to_path_buf(), kept, doc, title, contents, sheets: Vec::new(), size: (0, 0), at: 0, step: 0, screen: Screen::Bar, pages: HashMap::new(), asked: None, bare: None, ahead: None, onward: true, field, keyboard: Keyboard::new(), spots: Vec::new(), pen: None, open: true, locked, visit: None, words: Vec::new(), lines: Vec::new(), keep: Excerpt::keep, said: "" }
     }
 
     fn pages(&self) -> usize {
@@ -248,7 +251,7 @@ impl Reader {
         if let Doc::Epub(book) = &self.doc {
             self.sheets = layout::book(&book.chapters, size.0, size.1, &self.kept.style);
         }
-        (self.drawn, self.asked, self.bare, self.step) = (HashMap::new(), None, None, 0);
+        (self.pages, self.asked, self.bare, self.ahead, self.step) = (HashMap::new(), None, None, None, 0);
         self.at = self.page_of(self.visit.unwrap_or(self.kept.place));
         if let (Some((_, down)), Doc::Pdf(pdf)) = (self.visit, &self.doc) {
             // The step of a tall page that shows what is that far down it, in thousandths.
@@ -343,6 +346,7 @@ impl Reader {
 
     /// One screen on or back.
     fn turn(&mut self, on: bool) {
+        self.onward = on;
         match on {
             true if self.step + 1 < self.steps(self.at) => self.step += 1,
             true if self.at + 1 < self.pages() => self.go(self.at + 1),
@@ -499,7 +503,7 @@ impl Reader {
             return;
         }
         let wanted = [Some(self.at), Some(self.at + 1).filter(|&next| next < pdf.sizes.len()), self.at.checked_sub(1)];
-        if let Some(page) = wanted.into_iter().flatten().find(|page| !self.drawn.contains_key(page)) {
+        if let Some(page) = wanted.into_iter().flatten().find(|page| !self.pages.contains_key(page)) {
             pdf.ask(page, self.drawn_for());
             self.asked = Some(page);
         }
@@ -513,43 +517,60 @@ impl Reader {
             self.asked = None;
             if look == self.drawn_for() {
                 came |= page == self.at;
-                self.drawn.insert(page, grey);
+                self.pages.insert(page, grey);
             }
         }
         let at = self.at;
-        self.drawn.retain(|&page, _| page + 1 >= at && page <= at + 1);
+        self.pages.retain(|&page, _| page + 1 >= at && page <= at + 1);
         self.ask();
         came
     }
 
     /// The page alone, into `pixels` (white, the screen's size).
     fn page(&mut self, pixels: &mut [u32]) {
-        let (key, (w, h)) = ((self.at, self.step, self.kept.style), (self.size.0 as usize, self.size.1 as usize));
+        let key = (self.at, self.step, self.kept.style);
+        if self.ahead.as_ref().is_some_and(|(is, _)| *is == key) {
+            self.bare = self.ahead.take();
+        }
         if let Some((_, bare)) = self.bare.as_ref().filter(|(was, _)| *was == key) {
             return pixels.copy_from_slice(bare);
         }
+        if self.drawn(self.at, pixels) {
+            self.bare = Some((key, pixels.to_vec()));
+        } else if let Some((_, bare)) = &self.bare {
+            // Not drawn yet: the page before stays up; nothing was up when the document opens.
+            pixels.copy_from_slice(bare);
+        } else {
+            let (w, h) = self.size;
+            Canvas::new(pixels, w, h).label(Rect::new(0, h * 2 / 5, w, 60), "Opening…", BODY, BLACK, Align::Centre);
+        }
+    }
+
+    /// Draws page `at` into `pixels`; `false` if it is a PDF's that is not there yet.
+    fn drawn(&mut self, at: usize, pixels: &mut [u32]) -> bool {
+        let (w, h) = (self.size.0 as usize, self.size.1 as usize);
         match &mut self.doc {
             Doc::Pdf(pdf) => {
-                let (Some(grey), Some(&page)) = (self.drawn.get(&self.at), pdf.sizes.get(self.at)) else {
-                    // Not drawn yet: the page before stays up; nothing was up when the document opens.
-                    match &self.bare {
-                        Some((_, bare)) => pixels.copy_from_slice(bare),
-                        None => Canvas::new(pixels, w as i32, h as i32).label(Rect::new(0, h as i32 * 2 / 5, w as i32, 60), "Opening…", BODY, BLACK, Align::Centre),
-                    }
-                    return;
-                };
-                let steps = pdf::fit(page, self.size).1;
-                let from = from_top(grey.h as f32, h as f32, self.step, steps) as usize;
+                let (Some(grey), Some(&page)) = (self.pages.get(&at), pdf.sizes.get(at)) else { return false };
+                let from = from_top(grey.h as f32, h as f32, self.step, pdf::fit(page, self.size).1) as usize;
                 grey.onto(pixels, w, w.saturating_sub(grey.w) / 2, h.saturating_sub(grey.h) / 2, from);
             }
             Doc::Epub(book) => {
-                if let Some(sheet) = self.sheets.get(self.at) {
+                if let Some(sheet) = self.sheets.get(at) {
                     layout::draw(pixels, w as i32, sheet, self.kept.style.on(Set::Smooth), &mut |name| book.file(name));
                 }
             }
             Doc::None => {}
         }
-        self.bare = Some((key, pixels.to_vec()));
+        true
+    }
+
+    /// A book's page that is probably wanted next, if it is not drawn yet. (A PDF's are asked for by `ask`.)
+    fn next(&self) -> Option<(usize, usize, Style)> {
+        let at = if self.onward { self.at + 1 } else { self.at.checked_sub(1)? };
+        let key = (at, 0, self.kept.style);
+        let shown = matches!(self.screen, Screen::Page | Screen::Bar) && matches!(self.doc, Doc::Epub(_)) && at < self.sheets.len();
+        (shown && self.ahead.as_ref().is_none_or(|(is, _)| *is != key)).then_some(key)
     }
 
     /// Draws the screen as it should be now into `pixels` and notes what answers a touch.
@@ -751,14 +772,20 @@ impl App for Reader {
         }
     }
 
-    /// While a PDF page is being drawn, look for it often; otherwise sleep.
+    /// While a PDF page is being drawn, look for it often; draw a book's next page once this one is
+    /// on its way to the screen; otherwise sleep.
     fn wait(&self) -> Option<Duration> {
-        self.asked.map(|_| Duration::from_millis(40))
+        self.asked.map(|_| Duration::from_millis(40)).or_else(|| self.next().map(|_| Duration::from_millis(20)))
     }
 
     fn tick(&mut self, canvas: &mut Canvas) {
         if self.take() {
             self.show(canvas);
+        }
+        if let Some(key) = self.next() {
+            let mut pixels = vec![WHITE; (self.size.0 * self.size.1) as usize];
+            self.drawn(key.0, &mut pixels);
+            self.ahead = Some((key, pixels));
         }
     }
 

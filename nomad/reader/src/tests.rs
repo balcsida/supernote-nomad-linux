@@ -211,7 +211,7 @@ impl Tablet {
         self.settle();
     }
 
-    /// Waits until the PDF pages that were asked for are drawn.
+    /// Waits until the PDF pages that were asked for, and a book's next page, are drawn.
     fn settle(&mut self) {
         let since = Instant::now();
         while self.reader.wait().is_some() {
@@ -737,6 +737,37 @@ fn the_look_is_set_on_its_panel_and_kept() {
 }
 
 #[test]
+fn a_books_next_page_is_drawn_before_it_is_asked_for() {
+    let mut tablet = Tablet::new("könyv.epub", &epub_file(true, true), UPRIGHT);
+    let ahead = |tablet: &Tablet| tablet.reader.ahead.as_ref().map(|(key, _)| key.0);
+    // What comes from the page drawn ahead is what drawing it then would have shown.
+    let fresh = |tablet: &mut Tablet| {
+        let shown = tablet.screen.pixels().to_vec();
+        (tablet.reader.bare, tablet.reader.ahead) = (None, None);
+        tablet.draw();
+        shown == tablet.screen.pixels()
+    };
+    assert!(tablet.reader.screen == Screen::Page && ahead(&tablet) == Some(1));
+    for (x, at, next) in [(1300, 1, Some(2)), (1300, 2, Some(3)), (100, 1, Some(0)), (100, 0, Some(0)), (1300, 1, Some(2))] {
+        tablet.tap(x, 900);
+        assert_eq!(tablet.reader.at, at);
+        if next != Some(at) {
+            assert_eq!(ahead(&tablet), next);
+        }
+        assert!(fresh(&mut tablet), "page {at}");
+    }
+    // Nothing is drawn while a list or the panel is open, and never past the last page.
+    tablet.reader.act(Act::Open(Screen::Look));
+    assert!(tablet.reader.wait().is_none());
+    tablet.look(sized(28));
+    assert!(ahead(&tablet) == Some(tablet.reader.at + 1) && fresh(&mut tablet));
+    let last = tablet.reader.sheets.len() - 1;
+    tablet.reader.go(last);
+    tablet.draw();
+    assert!(tablet.reader.wait().is_none() && fresh(&mut tablet));
+}
+
+#[test]
 fn a_pdfs_letters_get_hard_edges_when_asked() {
     let greys = |tablet: &Tablet| tablet.screen.pixels().iter().filter(|pixel| ![BLACK, WHITE].contains(pixel)).count();
     let mut tablet = Tablet::new("trial.pdf", &pdf_file(3, (595, 842)), UPRIGHT);
@@ -764,16 +795,16 @@ fn a_pdf_opens_with_its_pages_and_outline() {
     assert_eq!(contents, [("Első rész", 0, 0), ("The picture", 1, 1), ("Last words", 0, 4)]);
     // The page is drawn whole, in the middle, at the screen's own resolution, in four greys;
     // the next one is ready before it is asked for.
-    let page = &tablet.reader.drawn[&0];
+    let page = &tablet.reader.pages[&0];
     assert!((1321..=1323).contains(&page.w) && (1871..=1872).contains(&page.h), "{} x {}", page.w, page.h);
     assert!(page.data.iter().all(|grey| grey % 85 == 0) && page.data.contains(&0) && page.data.contains(&0x55));
-    assert!(tablet.reader.drawn.contains_key(&1) && tablet.ink() > 20_000);
+    assert!(tablet.reader.pages.contains_key(&1) && tablet.ink() > 20_000);
     tablet.shot("pdf");
     // The picture on the second page keeps its tones as a pattern: every grey is there.
     tablet.tap(1300, 900);
     let picture: Vec<u32> = (0..300).map(|n| tablet.screen.pixels()[(1872 - 60 * 1872 / 842 - 200) * 1404 + 300 + n]).collect();
     assert!([0x0055_5555, 0x00aa_aaaa].iter().all(|grey| picture.contains(grey)) && picture.windows(2).filter(|pair| pair[0] != pair[1]).count() > 40, "{picture:x?}");
-    assert!(tablet.reader.drawn.len() == 3 && tablet.reader.drawn.contains_key(&2) && tablet.reader.drawn.contains_key(&0));
+    assert!(tablet.reader.pages.len() == 3 && tablet.reader.pages.contains_key(&2) && tablet.reader.pages.contains_key(&0));
     tablet.shot("pdf-picture");
 }
 
@@ -793,7 +824,7 @@ fn a_pdf_page_fits_the_screen_as_reads_best() {
 
     // Lying, a turn goes down the page before it goes to the next one, and back the same way.
     let mut tablet = Tablet::new("trial.pdf", &pdf_file(3, (595, 842)), LYING);
-    let page = &tablet.reader.drawn[&0];
+    let page = &tablet.reader.pages[&0];
     assert!(page.w >= 1871 && page.h > 2600);
     let top = tablet.screen.pixels().to_vec();
     tablet.shot("pdf-lying-top");
