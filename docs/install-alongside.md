@@ -200,7 +200,8 @@ The script writes only when all three of these hold:
   started again and again, and neither is the stock recovery;
 - the start of `misc` is empty. Somebody else's command there is left alone.
 
-Under Linux, Settings, Power, "Restart" and the `restart` command follow the same three rules.
+Under Linux the same three rules hold. The order is written about half a minute after the desktop is up, so the menu
+also comes after a forced restart or an empty battery. Before that point a forced restart lands in Android.
 
 To have Android start directly again, delete the switch file. The next start may still ask once.
 

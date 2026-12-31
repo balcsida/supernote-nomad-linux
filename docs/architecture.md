@@ -29,7 +29,8 @@
 
 The other half of the boot menu runs on Android: `dev/android-boot-menu.sh`, started by Magisk, writes
 `boot-recovery` again at every start of Android, under the conditions listed in
-[install-alongside.md](install-alongside.md). `restart` does the same from the Linux side.
+[install-alongside.md](install-alongside.md). On the Linux side `ask-next-start` does the same: init runs it 30 seconds
+after a desktop that is still there, and `restart` in case it has not run yet.
 
 ## The kernel side
 
