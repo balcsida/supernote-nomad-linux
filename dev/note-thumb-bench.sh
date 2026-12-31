@@ -4,8 +4,11 @@
 #   sh dev/note-thumb-bench.sh           builds the programs for the tablet into out/note-thumb/bin
 #   sh dev/note-thumb-bench.sh tablet    the same, then copies them to the tablet's /tmp over the
 #                                        USB network (see docs/shell.md) and runs them there
-# Three programs: `rust` is built as the tablet's programs are; `rust-matched` has what Blood
-# always has (overflow checks, and a CPU as new as the tablet's); `blood`.
+# Three programs: `rust` has the settings of the tablet's programs but the C library's own
+# allocator, where theirs is mimalloc (nomad/ui/src/lib.rs): for a program this short, with one
+# thread, mimalloc measured 9% slower, not faster. `rust-matched` has what Blood always has
+# (overflow checks, and a CPU as new as the tablet's); `blood`. All are static and linked
+# against musl, as everything on the tablet is; against glibc they compare the same way.
 # Needs blood (https://blood-lang.org; written with 0.0.28), clang, and cargo with the target
 # aarch64-unknown-linux-musl. Downloads 50 MB once: gcc's start files, see below.
 
