@@ -856,6 +856,7 @@ fn server() -> (String, Arc<Mutex<String>>, Arc<Mutex<Vec<String>>>) {
             let known = head.contains("x-auth-user: ann\r\n") && head.contains("x-auth-key: 5ebe2294ecd0e0f08eab7690d2a6ee69\r\n") && head.contains("accept: application/vnd.koreader.v1+json\r\n");
             let first = head.lines().next().unwrap_or_default().to_string();
             let answer = match known {
+                false if head.contains("x-auth-user: down\r\n") => ("522 Timed out", String::new()),
                 false => ("401 Unauthorized", r#"{"code":2001,"message":"Unauthorized"}"#.to_string()),
                 true if first.starts_with("get /users/auth ") => ("200 OK", r#"{"authorized":"OK"}"#.to_string()),
                 true if first.starts_with("get /syncs/progress/") => ("200 OK", kept.lock().unwrap().clone()),
@@ -889,6 +890,7 @@ fn logging_in_keeps_a_key_and_not_the_password() {
     use std::os::unix::fs::PermissionsExt;
     let (folder, (address, ..)) = (folder(), server());
     assert_eq!(Account::login(&folder, &address, "ann", "wrong"), Err("The name or the password is wrong.".into()));
+    assert_eq!(Account::login(&folder, &address, "down", "secret"), Err("The server is out of order. Try again later.".into()));
     assert_eq!(Account::login(&folder, &address, " ", "secret"), Err("Type the name and the password.".into()));
     assert!(Account::login(&folder, "http://127.0.0.1:1", "ann", "secret").unwrap_err().starts_with("No connection."));
     assert!(Account::load(&folder).is_none() && fs::read_dir(&folder).unwrap().count() == 0);

@@ -99,6 +99,7 @@ impl Account {
         match account.call("GET", "/users/auth", None)? {
             (200, _) => {}
             (401 | 403, _) => return Err("The name or the password is wrong.".into()),
+            (500.., _) => return Err("The server is out of order. Try again later.".into()),
             (code, _) => return Err(format!("This server does not sync KOReader's progress (answer {code}).")),
         }
         account.save(state).map_err(|e| format!("The account could not be kept: {e}"))
