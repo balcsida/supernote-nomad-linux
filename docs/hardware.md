@@ -54,16 +54,16 @@ tree from the image. Three things about it shaped this project:
 - It may load only as many bytes of the recovery image as the stock one had. `build.sh` refuses to make an image
   of 65,000,000 bytes or more.
 
-## Rails are not touched, except for what stays on asleep
+## Rails are left alone, with two exceptions
 
 In deep sleep the firmware puts the RK817 to sleep as well, and the chip then switches off every rail that is
 not on its list. As the chip starts, that list leaves out the core logic, and the tablet never wakes, not even with
 the power key. `rockchip_pm_rs` sets the list (registers 0xb5 and 0xb6) to what Android uses, for the ordinary deep sleep
-and for "ultra". This took
-me three hangs to find.
+and for "ultra". This took me three hangs to find.
 
-Other than that Linux switches one rail of the RK817 on, the touch controllers' (below), and leaves the rest alone. They stay as the boot loader left them, and the device
-tree describes the three it needs as fixed regulators. Two consequences:
+Other than that Linux switches one rail of the RK817 on, the touch controllers' (below), and leaves
+the rest alone. They stay as the boot loader left them, and the device tree describes the three it needs as fixed
+regulators. Two consequences:
 
 - The Wi-Fi chip's 32 kHz clock comes from the RK817. Nothing here turns it on. It runs because Android leaves it
   on and a restart does not reset the chip. A start into Linux that did not pass through Android might not have
