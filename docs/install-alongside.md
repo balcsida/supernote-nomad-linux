@@ -159,7 +159,7 @@ A good start looks like this: a few seconds after Android disappears from USB, t
 (`lsusb` shows `1d6b:0104`), and the screen shows two boxes, "Linux" and "Android". After 10 seconds without
 a touch the last choice starts. `cycle.sh` sets that to Linux for this start.
 
-`testnet.sh` wants NetworkManager's `nmcli` and `sudo` without a password. If your PC has neither, set the
+`testnet.sh` wants NetworkManager's `nmcli`. If your PC does not have it, set the
 address by hand: [shell.md](shell.md). You need it for a shell and for a download
 through the PC, not for a first start over Wi-Fi.
 
