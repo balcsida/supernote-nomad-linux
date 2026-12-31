@@ -27,3 +27,6 @@ png = "0.18"
 [profile.release]
 strip = true
 panic = "abort"
+# `recognise` asks for these too, but Cargo takes only the profile of the program that is built.
+lto = true
+codegen-units = 1

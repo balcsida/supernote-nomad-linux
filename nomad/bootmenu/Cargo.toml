@@ -11,3 +11,6 @@ ui = { path = "../ui" }
 [profile.release]
 strip = true
 panic = "abort"
+# One unit for the whole program lets the compiler work across the crates, as in `reader`.
+lto = true
+codegen-units = 1
