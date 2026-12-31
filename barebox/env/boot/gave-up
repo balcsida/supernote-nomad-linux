@@ -1,0 +1,5 @@
+#!/bin/sh
+# Comes after the image in boot.default: reached only when the kernel could not be started. A restart then is a
+# plain one, which Ratta's boot loader answers with Android.
+memcpy -s /env/data/mark-gave-up -d /dev/mmc0.recovery.mark 0 0 64
+reset

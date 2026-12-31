@@ -1,0 +1,4 @@
+#!/bin/sh
+# The last MiB of the recovery partition takes the word barebox leaves (barebox/build.sh makes the lines).
+addpart /dev/mmc0.recovery "512@127M(mark)"
+memcpy -s /env/data/mark-started -d /dev/mmc0.recovery.mark 0 0 64
