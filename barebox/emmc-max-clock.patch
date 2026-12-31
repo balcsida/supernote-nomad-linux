@@ -1,0 +1,19 @@
+barebox's driver for the RK356x eMMC controller takes the highest clock rate only from "max-frequency" in the
+device tree. A device tree written for Linux may have none, because Linux takes the limit from the controller's
+clock. barebox then runs the eMMC at 0 Hz and every command times out. This makes the driver do as Linux does.
+It should go upstream.
+
+diff --git a/drivers/mci/rockchip-dwcmshc-sdhci.c b/drivers/mci/rockchip-dwcmshc-sdhci.c
+index 8e828a1f..0470fc11 100644
+--- a/drivers/mci/rockchip-dwcmshc-sdhci.c
++++ b/drivers/mci/rockchip-dwcmshc-sdhci.c
+@@ -375,6 +375,9 @@ static int rk_sdhci_probe(struct device *dev)
+ 	host->sdhci.max_clk = clk_get_rate(host->clks[CLK_CORE].clk);
+ 
+ 	mci_of_parse(&host->mci);
++	/* Linux takes the limit from the clock, so a device tree written for it may have no "max-frequency". */
++	if (!mci->f_max)
++		mci->f_max = host->sdhci.max_clk;
+ 
+ 	sdhci_setup_host(&host->sdhci);
+ 
