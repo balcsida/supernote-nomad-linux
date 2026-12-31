@@ -20,4 +20,9 @@ mkdir -p /etc/iwd
 # No remembered WPA3 logins: the chip loses its half of them in deep sleep, and iwd then waits for it forever.
 printf '[General]\nEnableNetworkConfiguration=true\nDisablePMKSA=true\n[Network]\nNameResolvingService=resolvconf\n' > /etc/iwd/main.conf
 if mountpoint -q /cache; then mkdir -p /cache/mainline/iwd && export STATE_DIRECTORY=/cache/mainline/iwd; fi
-pgrep -x iwd > /dev/null || /usr/libexec/iwd > /tmp/iwd.log 2>&1 &
+# iwd died once, on 2026-12-31, just after it had joined again after a deep sleep; not seen in the 25 or so sleeps
+# around it. So it is started again when it dies, and the kernel log then says where (of any program that crashes).
+echo 1 > /proc/sys/kernel/print-fatal-signals
+until pgrep -x iwd > /dev/null || /usr/libexec/iwd >> /tmp/iwd.log 2>&1; do
+  echo "wifi: iwd ended by itself, starting it again" > /dev/kmsg; sleep 1
+done > /dev/null 2>&1 < /dev/null &
