@@ -69,7 +69,7 @@ The programs have their own, longer lists next to the stock software's features:
 | Handwriting: search and conversion to text | works, rough | offline. A draft to be corrected, not a transcript |
 | Planner: to-dos, calendar, digests | works | no reminders, no sync of to-dos and digests |
 | KOReader | works | packed separately, see [building.md](building.md) |
-| Reader: PDF and EPUB, contents, bookmarks, text size | works | no pen notes on documents (marked parts go to the digests), no search, no text selection; DRM books do not open |
+| Reader: PDF and EPUB, contents, bookmarks, how pages look (size, margins, spacing, columns) | works | no pen notes on documents (marked parts go to the digests), no search, no text selection; DRM books do not open |
 | Settings: Wi-Fi, display, date and time, side strips, battery, storage, cloud login, power | works | |
 | Cloud sync with Supernote Cloud | works with limits | download-only is the default and what I use. Two-way sync is written and tested against a stand-in server; look at the "What would change" page in Settings before trusting it with your account. The cloud's interface is not documented and can change |
 | Shared notebooks folder with Android | works | needs the Magisk script, see the install guide |

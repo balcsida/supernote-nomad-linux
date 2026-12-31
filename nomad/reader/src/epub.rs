@@ -12,6 +12,7 @@ use crate::{picture, Entry};
 use hypher::Lang;
 use quick_xml::{escape::resolve_html5_entity, events::{BytesStart, Event}, Reader, XmlVersion};
 use std::{collections::HashMap, io::{Cursor, Read}};
+use ui::Face;
 
 /// The most that is unpacked of one file, and of all chapters together: a damaged or hostile
 /// archive must not fill the memory.
@@ -19,13 +20,13 @@ const MOST: u64 = 64 << 20;
 const MOST_TEXT: usize = 256 << 20;
 
 /// Letters that stay together on a line. `glue`: no space before it (it goes on in the
-/// middle of a word, in another weight); `line`: it starts a new line. Soft hyphens stay in
+/// middle of a word, in another face); `line`: it starts a new line. Soft hyphens stay in
 /// `text`: a line may end there, else they are not seen. `lang`: whose rules divide it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Piece {
     pub text: String,
     pub lang: Option<Lang>,
-    pub bold: bool,
+    pub face: Face,
     pub glue: bool,
     pub line: bool,
 }
@@ -277,10 +278,11 @@ struct Maker<'a> {
     /// The paragraph being read, and how many counted things stand before it.
     pieces: Vec<Piece>,
     count: usize,
-    /// Inside so many of each: headings (its level), bold, quotes, lists (0: bullets, else
+    /// Inside so many of each: headings (its level), bold, italics, quotes, lists (0: bullets, else
     /// the next number), what is not shown, `<pre>`.
     head: u8,
     bold: u32,
+    italic: u32,
     quote: u8,
     lists: Vec<u32>,
     hidden: u32,
@@ -314,11 +316,13 @@ impl Maker<'_> {
                 _ => {
                     // A no-break space (and the like) keeps its words together: it stays in the piece.
                     let letter = if letter.is_whitespace() && !ui::text::has(letter) { '\u{a0}' } else { letter };
-                    let (bold, line) = (self.bold > 0 || self.head > 0, std::mem::take(&mut self.line) && !self.pieces.is_empty());
+                    // shortcut: bold and italic together are bold, add the fourth font file if a book needs both.
+                    let face = if self.bold > 0 || self.head > 0 { Face::Bold } else if self.italic > 0 { Face::Italic } else { Face::Regular };
+                    let line = std::mem::take(&mut self.line) && !self.pieces.is_empty();
                     let glue = !std::mem::take(&mut self.space) && !self.pieces.is_empty() && !line;
                     match self.pieces.last_mut() {
-                        Some(last) if glue && last.bold == bold && !self.fresh => last.text.push(letter),
-                        _ => self.pieces.push(Piece { text: letter.to_string(), lang: self.langs.last().and_then(|lang| lang.2), bold, glue, line }),
+                        Some(last) if glue && last.face == face && !self.fresh => last.text.push(letter),
+                        _ => self.pieces.push(Piece { text: letter.to_string(), lang: self.langs.last().and_then(|lang| lang.2), face, glue, line }),
                     }
                     self.fresh = false;
                 }
@@ -395,6 +399,7 @@ impl Maker<'_> {
             _ if empty => {}
             "head" | "script" | "style" => self.hidden += 1,
             "b" | "strong" => self.bold += 1,
+            "i" | "em" | "cite" | "dfn" | "var" => self.italic += 1,
             "h1" | "h2" | "h3" | "h4" | "h5" | "h6" => {
                 self.flush();
                 self.head = (name.as_bytes()[1] - b'0').min(3);
@@ -415,6 +420,7 @@ impl Maker<'_> {
         match name {
             "head" | "script" | "style" => self.hidden = self.hidden.saturating_sub(1),
             "b" | "strong" => self.bold = self.bold.saturating_sub(1),
+            "i" | "em" | "cite" | "dfn" | "var" => self.italic = self.italic.saturating_sub(1),
             "h1" | "h2" | "h3" | "h4" | "h5" | "h6" => {
                 self.flush();
                 self.head = 0;
@@ -449,7 +455,7 @@ impl Maker<'_> {
 /// `sizes` tells how large a picture is. What follows a mistake the reader cannot pass is left out.
 pub fn chapter(text: &str, file: &str, lang: Option<Lang>, sizes: &mut dyn FnMut(&str) -> Option<(usize, usize)>) -> Chapter {
     let chapter = Chapter { name: file.to_string(), ..Chapter::default() };
-    let mut maker = Maker { chapter, sizes, pieces: Vec::new(), count: 0, head: 0, bold: 0, quote: 0, lists: Vec::new(), hidden: 0, pre: 0, mark: String::new(), space: false, line: false, fresh: false, langs: vec![(String::new(), 0, lang)] };
+    let mut maker = Maker { chapter, sizes, pieces: Vec::new(), count: 0, head: 0, bold: 0, italic: 0, quote: 0, lists: Vec::new(), hidden: 0, pre: 0, mark: String::new(), space: false, line: false, fresh: false, langs: vec![(String::new(), 0, lang)] };
     let mut reader = reader(text.trim_start_matches('\u{feff}'));
     loop {
         match reader.read_event() {

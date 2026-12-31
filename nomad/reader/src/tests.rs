@@ -15,9 +15,15 @@ use std::{
     sync::atomic::{AtomicU32, Ordering},
     time::Instant,
 };
-use ui::{Face, Image};
+use ui::{Face, Image, Type};
 
 const LYING: (i32, i32) = (1872, 1404);
+/// Text sizes in half points, from small to large.
+const LOOKS: [i32; 4] = [18, 21, 24, 28];
+
+fn sized(half_points: i32) -> Style {
+    Style::default().with(Set::Size, half_points)
+}
 
 /// A PDF of `pages` pages of that size in points: a heading and lines of text on each, a
 /// picture on the second, an outline of three lines (the second under the first, and led to
@@ -224,6 +230,13 @@ impl Tablet {
         self.swipe((x, y), (x, y));
     }
 
+    /// Sets how pages look, back to the bare page.
+    fn look(&mut self, style: Style) {
+        self.reader.act(Act::Look(style));
+        self.reader.act(Act::Page);
+        self.draw();
+    }
+
     /// Touches the middle of what is drawn to do `act`.
     fn press(&mut self, act: Act) {
         let place = self.reader.spots.iter().rev().find(|(_, does)| *does == act).unwrap_or_else(|| panic!("nothing on the screen does {act:?}")).0;
@@ -332,13 +345,13 @@ fn letters_entities_and_what_a_chapter_is_made_of() {
     assert_eq!(texts[4], "Tűz & víz: félkövérszó.");
     // Nothing of the head, the style sheet or a script.
     assert!(texts.iter().all(|text| !text.contains("látszik") && !text.contains("color") && !text.contains("Számít")));
-    // Headings by level; bold is kept, italics are plain; a no-break space does not part its
+    // Headings by level; bold and italics are kept; a no-break space does not part its
     // words; a word that changes weight in its middle stays one word.
     let Block::Text { pieces, head: 0, .. } = &blocks[2] else { panic!() };
-    assert_eq!(pieces.iter().filter(|piece| piece.bold).map(|piece| piece.text.as_str()).collect::<Vec<_>>(), ["erős", "kávét"]);
-    assert!(matches!(&blocks[0], Block::Text { head: 1, pieces, .. } if pieces.iter().all(|piece| piece.bold)) && matches!(&blocks[1], Block::Text { head: 2, .. }));
+    assert_eq!(pieces.iter().filter(|piece| piece.face == Face::Bold).map(|piece| piece.text.as_str()).collect::<Vec<_>>(), ["erős", "kávét"]);
+    assert!(matches!(&blocks[0], Block::Text { head: 1, pieces, .. } if pieces.iter().all(|piece| piece.face == Face::Bold)) && matches!(&blocks[1], Block::Text { head: 2, .. }));
     let Block::Text { pieces, .. } = &blocks[4] else { panic!() };
-    assert_eq!(pieces.iter().map(|piece| (piece.text.replace('\u{a0}', " "), piece.bold, piece.glue)).collect::<Vec<_>>(), [("Tűz & víz:".to_string(), false, false), ("fél".into(), false, false), ("kövér".into(), true, true), ("szó.".into(), false, true)]);
+    assert_eq!(pieces.iter().map(|piece| (piece.text.replace('\u{a0}', " "), piece.face == Face::Bold, piece.glue)).collect::<Vec<_>>(), [("Tűz & víz:".to_string(), false, false), ("fél".into(), false, false), ("kövér".into(), true, true), ("szó.".into(), false, true)]);
     // Lists with their marks, a quote moved in, a line break, a gap for the rule, the picture.
     let marks: Vec<(&str, u8)> = blocks.iter().filter_map(|block| if let Block::Text { mark, indent, .. } = block { Some((mark.as_str(), *indent)) } else { None }).filter(|(mark, indent)| !mark.is_empty() || *indent > 0).collect();
     assert_eq!(marks, [("•", 1), ("•", 1), ("1.", 1), ("2.", 1), ("", 1)]);
@@ -352,11 +365,11 @@ fn letters_entities_and_what_a_chapter_is_made_of() {
 fn pages_keep_to_the_column_and_lose_nothing() {
     let book = book(true);
     for (width, height) in [UPRIGHT, LYING] {
-        for size in 0..layout::SIZES.len() {
-            let column = layout::column(width, height, layout::SIZES[size]);
+        for style in LOOKS.map(sized) {
+            let column = layout::column(width, height, &style);
             assert!(column.x >= 118 && column.x + column.w <= width - 118 && column.y >= 100 && column.y + column.h <= height - 100, "margins of a centimetre or more");
             for (number, chapter) in book.chapters.iter().enumerate() {
-                let sheets = layout::chapter(&chapter.blocks, number, width, height, size);
+                let sheets = layout::chapter(&chapter.blocks, number, width, height, &style);
                 assert!(sheets.len() > 1 || number > 0);
                 for (n, sheet) in sheets.iter().enumerate() {
                     assert!(!sheet.parts.is_empty() && sheet.chapter == number && (n == 0 || sheet.first > sheets[n - 1].first));
@@ -382,8 +395,8 @@ fn pages_keep_to_the_column_and_lose_nothing() {
 #[test]
 fn a_paragraph_is_set_like_in_a_book() {
     let book = book(true);
-    let sheets = layout::chapter(&book.chapters[0].blocks, 0, UPRIGHT.0, UPRIGHT.1, 1);
-    let column = layout::column(UPRIGHT.0, UPRIGHT.1, 44);
+    let sheets = layout::chapter(&book.chapters[0].blocks, 0, UPRIGHT.0, UPRIGHT.1, &Style::default());
+    let column = layout::column(UPRIGHT.0, UPRIGHT.1, &Style::default());
     let lines = |sheet: &Sheet| sheet.parts.iter().filter_map(|part| if let Part::Text { x, y, kind, text, .. } = part { Some((*x, *y, *kind, text.clone())) } else { None }).collect::<Vec<_>>();
     let first = lines(&sheets[0]);
     // The chapter's heading stands lower than a page's first line, larger and bold; the
@@ -414,17 +427,17 @@ fn a_paragraph_is_set_like_in_a_book() {
 }
 
 /// A line as it is drawn: where it begins and ends, and what it says.
-struct Set {
+struct Line {
     left: i32,
     right: i32,
     text: String,
 }
 
 /// The lines of an XHTML body in a language, page by page, upright, at that text size.
-fn set(body: &str, lang: Option<hypher::Lang>, size: usize) -> Vec<Vec<Set>> {
+fn set(body: &str, lang: Option<hypher::Lang>, size: i32) -> Vec<Vec<Line>> {
     let chapter = epub::chapter(&format!("<html><body>{body}</body></html>"), "a.xhtml", lang, &mut |_| None);
     let lines = |sheet: &Sheet| {
-        let mut lines: Vec<(i32, Set)> = Vec::new();
+        let mut lines: Vec<(i32, Line)> = Vec::new();
         for part in &sheet.parts {
             let Part::Text { x, y, kind, text, gap, .. } = part else { continue };
             let right = text.split(' ').map(|word| kind.width(word) as f32).sum::<f32>() + text.matches(' ').count() as f32 * gap;
@@ -434,12 +447,12 @@ fn set(body: &str, lang: Option<hypher::Lang>, size: usize) -> Vec<Vec<Set>> {
                     assert!(*x >= line.right - 1, "{text} is drawn over {}", line.text);
                     (line.right, line.text) = (right, format!("{}{text}", line.text));
                 }
-                None => lines.push((*y, Set { left: *x, right, text: text.clone() })),
+                None => lines.push((*y, Line { left: *x, right, text: text.clone() })),
             }
         }
         lines.into_iter().map(|line| line.1).collect()
     };
-    layout::chapter(&chapter.blocks, 0, UPRIGHT.0, UPRIGHT.1, size).iter().map(lines).collect()
+    layout::chapter(&chapter.blocks, 0, UPRIGHT.0, UPRIGHT.1, &sized(size)).iter().map(lines).collect()
 }
 
 const LONG: &str = "Az öreg toronyőr naplójában megmagyarázhatatlan részletességgel sorakoztak az elhanyagolt kikötőnegyed eseményei, a megszámlálhatatlan hajóérkezéstől a legjelentéktelenebb szélváltozásig, és vég.";
@@ -447,19 +460,19 @@ const LONG: &str = "Az öreg toronyőr naplójában megmagyarázhatatlan részle
 #[test]
 fn lines_are_flush_and_words_divided_by_the_rules_of_their_language() {
     use hypher::Lang::{English, Hungarian};
-    for size in 0..layout::SIZES.len() {
-        let column = layout::column(UPRIGHT.0, UPRIGHT.1, layout::SIZES[size]);
+    for size in LOOKS {
+        let column = layout::column(UPRIGHT.0, UPRIGHT.1, &sized(size));
         let edge = column.x + column.w;
-        let flush = |line: &Set| (line.right - edge).abs() <= 1;
+        let flush = |line: &Line| (line.right - edge).abs() <= 1;
         let mut shorts = Vec::new();
         for (lang, divided) in [(Some(Hungarian), true), (None, false)] {
             let body = format!("<p>{LONG} {LONG}</p><ul><li>{LONG}</li></ul><blockquote>{LONG}</blockquote>");
-            let lines: Vec<Set> = set(&body, lang, size).into_iter().flatten().collect();
+            let lines: Vec<Line> = set(&body, lang, size).into_iter().flatten().collect();
             let ends: Vec<usize> = (0..lines.len()).filter(|&n| lines[n].text.ends_with("vég.")).collect();
             let last = [ends[ends.len() - 3], ends[ends.len() - 2], ends[ends.len() - 1]];
             // Every line but a paragraph's last reaches the edge, or stays well short of it because
             // stretching would tear it apart, which is rare where words are divided.
-            let short: Vec<&Set> = lines.iter().enumerate().filter(|(n, line)| !flush(line) && !last.contains(n)).map(|(_, line)| line).collect();
+            let short: Vec<&Line> = lines.iter().enumerate().filter(|(n, line)| !flush(line) && !last.contains(n)).map(|(_, line)| line).collect();
             assert!(lines.iter().all(|line| line.right <= edge + 1) && short.iter().all(|line| line.right < edge - 60));
             shorts.push(short.len());
             assert!(last.iter().filter(|&&n| flush(&lines[n])).count() < 2);
@@ -471,19 +484,19 @@ fn lines_are_flush_and_words_divided_by_the_rules_of_their_language() {
         }
         assert!(shorts[0] <= 2 && shorts[0] < shorts[1], "short lines with and without dividing: {shorts:?}");
         // A heading is neither stretched nor divided.
-        let heading: Vec<Set> = set(&format!("<h2>{LONG}</h2>"), Some(Hungarian), size).into_iter().flatten().collect();
+        let heading: Vec<Line> = set(&format!("<h2>{LONG}</h2>"), Some(Hungarian), size).into_iter().flatten().collect();
         assert!(heading.iter().all(|line| !line.text.ends_with('-') && line.left == column.x) && heading.iter().filter(|line| flush(line)).count() < 2);
     }
     // A last line that is nearly full is not stretched either, nor one before a line break: of
     // thirty lengths at most two end at the edge by themselves.
-    let edge = UPRIGHT.0 - layout::column(UPRIGHT.0, UPRIGHT.1, 44).x;
+    let edge = UPRIGHT.0 - layout::column(UPRIGHT.0, UPRIGHT.1, &Style::default()).x;
     for (after, back) in [("", 1), ("<br/>x", 2)] {
-        let at_edge = |n: &usize| set(&format!("<p>{}{after}</p>", "szél ".repeat(*n)), None, 1)[0].iter().rev().nth(back - 1).unwrap().right >= edge - 1;
+        let at_edge = |n: &usize| set(&format!("<p>{}{after}</p>", "szél ".repeat(*n)), None, 21)[0].iter().rev().nth(back - 1).unwrap().right >= edge - 1;
         assert!((30..60).filter(at_edge).count() < 3, "last lines are stretched");
     }
     // An element's own language goes before the book's, and ends with it, whatever is inside it.
     let word = "representation ".repeat(60);
-    let hyphens = |body: &str, lang| set(body, lang, 1).iter().flatten().filter(|line| line.text.ends_with('-')).count();
+    let hyphens = |body: &str, lang| set(body, lang, 21).iter().flatten().filter(|line| line.text.ends_with('-')).count();
     assert_eq!(hyphens(&format!("<p>{word}</p>"), None), 0);
     assert!(hyphens(&format!("<p>{word}</p>"), Some(English)) > 2);
     assert!(hyphens(&format!("<div xml:lang=\"en-GB\"><div>x</div><p>{word}</p></div>"), None) > 2);
@@ -528,7 +541,7 @@ fn where_a_word_may_be_divided() {
         // Behind a filling that grows, so that the line ends at every place in the word once.
         let mut ends: Vec<String> = Vec::new();
         for n in 1..60 {
-            let lines = set(&format!("<p>W{} {word} {}</p>", "i".repeat(n * 2), "a ".repeat(40)), lang, 1).remove(0);
+            let lines = set(&format!("<p>W{} {word} {}</p>", "i".repeat(n * 2), "a ".repeat(40)), lang, 21).remove(0);
             let whole: String = lines.iter().map(|line| line.text.as_str()).collect();
             assert!(!whole.contains('\u{ad}'));
             if let Some((_, end)) = lines[0].text.split_once(' ').filter(|(_, end)| end.ends_with(['-', '—'])) {
@@ -542,7 +555,7 @@ fn where_a_word_may_be_divided() {
     // Longer than a line: by its syllables, else by its letters; nothing is lost, no line is empty.
     for (word, lang, hyphens) in [("megszentségteleníthetetlenség".repeat(9), Some(Hungarian), true), ("x".repeat(400), None, false), ("0123456789".repeat(2000), Some(English), false)] {
         for body in [format!("<p>Egy {word} meg</p>"), format!("<h1>{word}</h1>")] {
-            let lines: Vec<Set> = set(&body, lang, 3).into_iter().flatten().collect();
+            let lines: Vec<Line> = set(&body, lang, 28).into_iter().flatten().collect();
             assert!(lines.len() > 2 && lines.iter().all(|line| !line.text.trim().is_empty() && line.right <= UPRIGHT.0 - 118));
             assert_eq!(lines.iter().any(|line| line.text.ends_with('-')), hyphens);
             assert!(lines.iter().map(|line| line.text.trim_end_matches('-')).collect::<String>().contains(&word));
@@ -553,7 +566,7 @@ fn where_a_word_may_be_divided() {
 #[test]
 fn a_word_divided_at_a_pages_end_keeps_its_place() {
     let chapter = epub::chapter(&format!("<html><body><p>{}</p></body></html>", format!("{LONG} ").repeat(60)), "a.xhtml", Some(hypher::Lang::Hungarian), &mut |_| None);
-    let sets: Vec<Vec<Sheet>> = (0..4).map(|size| layout::chapter(&chapter.blocks, 0, UPRIGHT.0, UPRIGHT.1, size)).collect();
+    let sets: Vec<Vec<Sheet>> = LOOKS.iter().map(|&size| layout::chapter(&chapter.blocks, 0, UPRIGHT.0, UPRIGHT.1, &sized(size))).collect();
     let mut divided = 0;
     for sheets in &sets {
         for (n, sheet) in sheets.iter().enumerate() {
@@ -576,7 +589,7 @@ fn a_word_divided_at_a_pages_end_keeps_its_place() {
 #[test]
 fn a_place_survives_another_text_size() {
     let book = book(true);
-    let sets: Vec<Vec<Sheet>> = (0..4).map(|size| layout::book(&book.chapters, UPRIGHT.0, UPRIGHT.1, size)).chain([layout::book(&book.chapters, LYING.0, LYING.1, 1)]).collect();
+    let sets: Vec<Vec<Sheet>> = LOOKS.iter().map(|&size| layout::book(&book.chapters, UPRIGHT.0, UPRIGHT.1, &sized(size))).chain([layout::book(&book.chapters, LYING.0, LYING.1, &sized(21))]).collect();
     assert!(sets[0].len() < sets[3].len());
     // The first word of every page of every setting is on the page found for it in every other.
     for from in &sets {
@@ -594,21 +607,151 @@ fn a_place_survives_another_text_size() {
     (0..5).for_each(|_| tablet.tap(1300, 900));
     let (pages, at, words) = (tablet.reader.pages(), tablet.reader.at, tablet.words().chars().take(12).collect::<String>());
     assert_eq!(at, 5);
-    tablet.tap(700, 900);
-    tablet.press(Act::Open(Screen::Sizes));
-    tablet.press(Act::Size(3));
+    tablet.look(sized(28));
     assert!(tablet.reader.screen == Screen::Page && tablet.reader.pages() > pages && tablet.reader.at > at);
     assert!(tablet.words().contains(&words), "{} / {}", tablet.words(), words);
     tablet.again(LYING);
-    assert!(tablet.reader.kept.size == 3 && tablet.words().contains(&words));
+    assert!(tablet.reader.kept.style == sized(28) && tablet.words().contains(&words));
     // Through all the sizes and back: the same page as before, not one further back each time.
     tablet.again(UPRIGHT);
-    for size in [0, 2, 1] {
-        tablet.tap(700, 900);
-        tablet.press(Act::Open(Screen::Sizes));
-        tablet.press(Act::Size(size));
+    for size in [18, 24, 21] {
+        tablet.look(sized(size));
     }
     assert!(tablet.reader.at == at && tablet.words().starts_with(&words));
+}
+
+/// The runs of text on pages: where they begin and end, their line, their type and the text.
+fn runs(sheets: &[Sheet]) -> Vec<(i32, i32, i32, Type, String)> {
+    let run = |part: &Part| match part {
+        Part::Text { x, y, kind, text, gap, items } if !items.is_empty() => {
+            let words = text.split(' ').map(|word| kind.width(word)).sum::<i32>();
+            Some((*x, *x + words + (text.matches(' ').count() as f32 * gap) as i32, *y, *kind, text.clone()))
+        }
+        _ => None,
+    };
+    sheets.iter().flat_map(|sheet| &sheet.parts).filter_map(run).collect()
+}
+
+#[test]
+fn pages_are_set_as_the_look_says() {
+    let book = book(true);
+    let (blocks, usual) = (&book.chapters[0].blocks, Style::default());
+    let pages = |(w, h): (i32, i32), style: &Style| layout::chapter(blocks, 0, w, h, style);
+    let every: String = pages(UPRIGHT, &usual).iter().map(said).collect();
+    // The sizes are points on a panel of 300 dots an inch; the four that there once were are the same as then.
+    assert_eq!(LOOKS.map(|size| sized(size).px()), [38, 44, 50, 58]);
+    // Margins in millimetres are kept to, whatever the width of the lines that come of it.
+    for (mm, px) in [(3, 35), (21, 248), (41, 484)] {
+        let style = usual.with(Set::Sides, mm).with(Set::Ends, mm);
+        for (w, h) in [UPRIGHT, LYING] {
+            let column = layout::column(w, h, &style);
+            assert_eq!((column.x, column.y, column.w, column.h), (px, px, w - 2 * px, h - 2 * px));
+            assert!(runs(&pages((w, h), &style)).iter().all(|run| run.0 >= px && run.1 <= w - px + 1 && run.2 >= px && run.2 < h - px));
+        }
+    }
+    // Two columns: nothing in the white between them, both used, everything once and in order,
+    // about half as many pages again as nothing; also in the narrowest there can be.
+    for (screen, style) in [(LYING, usual), (UPRIGHT, usual), (UPRIGHT, sized(48).with(Set::Sides, 41))] {
+        let style = style.with(Set::Columns, 1);
+        let (left, sheets) = (layout::column(screen.0, screen.1, &style), pages(screen, &style));
+        let right = screen.0 - left.x - left.w;
+        assert!(right - left.x - left.w >= 80, "white between the columns");
+        let runs = runs(&sheets);
+        let inside = |run: &&(i32, i32, i32, Type, String)| run.0 >= left.x && run.1 <= left.x + left.w + 1 || run.0 >= right && run.1 <= right + left.w + 1;
+        assert_eq!(runs.iter().find(|run| !inside(run)), None, "{screen:?}");
+        assert!(runs.iter().filter(|run| run.0 >= right).count() * 3 > runs.len());
+        assert_eq!(sheets.iter().map(said).collect::<String>().replace('-', ""), every.replace('-', ""));
+        // (In the narrowest an address is longer than a page.)
+        assert!(sheets.windows(2).all(|pair| pair[0].first <= pair[1].first));
+    }
+    // Lines further apart, and paragraphs: a full page's lines, one below the other.
+    let steps = |style: &Style| {
+        let ys: Vec<i32> = runs(&pages(UPRIGHT, style)[1..2]).iter().map(|run| run.2).collect();
+        ys.windows(2).map(|pair| pair[1] - pair[0]).filter(|step| *step > 0).collect::<Vec<_>>()
+    };
+    assert_eq!((steps(&usual).iter().min(), steps(&usual.with(Set::Lines, 200)).iter().min()), (Some(&63), Some(&88)));
+    assert!(steps(&usual.with(Set::Apart, 100)).contains(&126) && !steps(&usual).contains(&126));
+    // Ragged lines have the same white between all words; without hyphenation no word is divided.
+    let gaps = |style: &Style| pages(UPRIGHT, style).iter().flat_map(|sheet| &sheet.parts).filter_map(|part| if let Part::Text { gap, kind, .. } = part { (kind.px == 44).then_some(*gap as i32) } else { None }).collect::<std::collections::BTreeSet<_>>().len();
+    assert!(gaps(&usual) > 3 && gaps(&usual.with(Set::Flush, 0)) == 1);
+    let long = epub::chapter(&format!("<p>{LONG} {LONG}</p>"), "a", Some(hypher::Lang::Hungarian), &mut |_| None).blocks;
+    let divided = |style: &Style| runs(&layout::chapter(&long, 0, UPRIGHT.0, UPRIGHT.1, style)).iter().filter(|run| run.4.ends_with('-')).count();
+    assert_eq!([usual, usual.with(Set::Flush, 0), usual.with(Set::Divide, 0)].map(|style| divided(&style) > 0), [true, true, false]);
+    // Bold and italics, or neither; a heading stays one.
+    let faces = |style: &Style| runs(&pages(UPRIGHT, style)).iter().filter(|run| run.3.px == 44 && run.3.face != Face::Regular).map(|run| (run.3.face, run.4.trim().to_string())).collect::<Vec<_>>();
+    assert!(faces(&usual).contains(&(Face::Italic, "hosszan".into())) && faces(&usual).iter().any(|run| run.0 == Face::Bold));
+    let plain = usual.with(Set::Faces, 0);
+    assert!(faces(&plain).is_empty() && runs(&pages(UPRIGHT, &plain))[0].3.face == Face::Bold);
+}
+
+#[test]
+fn the_look_is_set_on_its_panel_and_kept() {
+    let mut tablet = Tablet::new("könyv.epub", &epub_file(true, true), UPRIGHT);
+    tablet.tap(1300, 900);
+    let (at, usual) = (tablet.reader.at, Style::default());
+    tablet.tap(700, 900);
+    tablet.press(Act::Open(Screen::Look));
+    // The panel stays while things are set, and the page above it follows.
+    let mut style = usual;
+    for (set, up, shown) in [(Set::Size, true, "11 pt"), (Set::Size, true, "11.5 pt"), (Set::Sides, false, "9 mm"), (Set::Ends, true, "13 mm"), (Set::Lines, false, "140 %"), (Set::Apart, true, "25 %")] {
+        let (before, next) = (tablet.screen.pixels().to_vec(), style.step(set, up).unwrap());
+        assert_eq!(next.shown(set), shown);
+        tablet.press(Act::Look(next));
+        assert!(tablet.reader.kept.style == next && tablet.reader.screen == Screen::Look && tablet.screen.pixels()[..1404 * 700] != before[..1404 * 700], "{shown}");
+        style = next;
+    }
+    for set in [Set::Columns, Set::Flush, Set::Divide, Set::Faces, Set::Smooth] {
+        let next = style.with(set, !style.on(set) as i32);
+        tablet.press(Act::Look(next));
+        style = next;
+    }
+    assert_eq!(tablet.reader.kept.style, style);
+    // Without smooth letters a page of text is black and white alone; with them it is not.
+    let greys = |tablet: &Tablet| tablet.screen.pixels().iter().filter(|pixel| ![BLACK, WHITE].contains(pixel)).count();
+    tablet.tap(700, 400);
+    assert!(tablet.reader.screen == Screen::Page && greys(&tablet) == 0 && tablet.ink() > 10_000);
+    tablet.look(style.with(Set::Smooth, 1));
+    assert!(greys(&tablet) > 10_000);
+    // It is there again the next time, and in a book that is opened for the first time.
+    tablet.look(style);
+    tablet.again(UPRIGHT);
+    assert_eq!(tablet.reader.kept.style, style);
+    fs::copy(tablet.root.join("könyv.epub"), tablet.root.join("other.epub")).unwrap();
+    assert_eq!(Reader::new(&tablet.root.join("other.epub"), &tablet.root.join("state/reader")).kept, Kept { style, ..Kept::default() });
+    // The usual look, on the page where reading was.
+    tablet.tap(700, 900);
+    tablet.press(Act::Open(Screen::Look));
+    tablet.press(Act::Look(usual));
+    assert_eq!((tablet.reader.kept.style, tablet.reader.at), (usual, at));
+    // A step past either end is none; a margin that suits the screen steps from what it is.
+    assert!(sized(48).step(Set::Size, true).is_none() && sized(12).step(Set::Size, false).is_none());
+    assert!(usual.with(Set::Sides, 1).step(Set::Sides, false).is_none() && usual.step(Set::Sides, true).unwrap().get(Set::Sides) == 13);
+    // What another version or a hand wrote: the old sizes, numbers out of reach, words.
+    let folder = tablet.root.join("state/reader");
+    fs::write(folder.join("style.txt"), "half_points=9000\nsides=-4\nlines=wide\nflush=0\nunknown=1\n").unwrap();
+    assert_eq!(store::load(&folder, Path::new("/new.epub")).style, sized(48).with(Set::Flush, 0));
+    let old = fs::read_dir(&folder).unwrap().map(|entry| entry.unwrap().path()).find(|path| !path.ends_with("style.txt")).unwrap();
+    fs::write(old, "place=1 5\nsize=3\n").unwrap();
+    let kept = store::load(&folder, &fs::canonicalize(tablet.root.join("könyv.epub")).unwrap());
+    assert_eq!((kept.place, kept.style), ((1, 5), sized(28).with(Set::Flush, 0)));
+}
+
+#[test]
+fn a_pdfs_letters_get_hard_edges_when_asked() {
+    let greys = |tablet: &Tablet| tablet.screen.pixels().iter().filter(|pixel| ![BLACK, WHITE].contains(pixel)).count();
+    let mut tablet = Tablet::new("trial.pdf", &pdf_file(3, (595, 842)), UPRIGHT);
+    let (soft, ink) = (greys(&tablet), tablet.ink());
+    tablet.tap(700, 900);
+    tablet.press(Act::Open(Screen::Look));
+    tablet.shot("pdf-look");
+    // Its letters' edges are all that can be set.
+    assert_eq!(tablet.reader.spots.iter().filter(|spot| matches!(spot.1, Act::Look(_))).count(), 1);
+    tablet.press(Act::Look(Style::default().with(Set::Smooth, 0)));
+    tablet.tap(700, 400);
+    assert!(soft > 5000 && greys(&tablet) == 0 && tablet.ink() > ink / 2, "{soft} greys became {}", greys(&tablet));
+    // The picture on the second page keeps its tones.
+    tablet.tap(1300, 900);
+    assert!(greys(&tablet) > 10_000);
 }
 
 #[test]
@@ -797,13 +940,13 @@ fn the_place_and_the_bookmarks_are_remembered() {
     }
     // What is kept, as written.
     let folder = std::env::temp_dir().join(format!("reader-test-{}-store", std::process::id()));
-    let kept = Kept { place: (4, 1234), size: 3, marks: vec![(0, 7), (9, 0)] };
+    let kept = Kept { place: (4, 1234), style: sized(28), marks: vec![(0, 7), (9, 0)] };
     store::save(&folder, Path::new("/files/Document/a b.epub"), &kept).unwrap();
     assert_eq!(store::load(&folder, Path::new("/files/Document/a b.epub")), kept);
     assert_eq!(store::load(&folder, Path::new("/files/Document/other.epub")), Kept::default());
     let files: Vec<PathBuf> = fs::read_dir(&folder).unwrap().map(|entry| entry.unwrap().path()).collect();
     assert!(files.len() == 1 && files[0].extension().is_some_and(|kind| kind == "txt") && files[0].file_stem().is_some_and(|name| name.len() == 16));
-    assert_eq!(fs::read_to_string(&files[0]).unwrap(), "path=/files/Document/a b.epub\nplace=4 1234\nsize=3\nmark=0 7\nmark=9 0\n");
+    assert_eq!(fs::read_to_string(&files[0]).unwrap(), "path=/files/Document/a b.epub\nplace=4 1234\nhalf_points=28\nsides=0\nends=0\nlines=145\napart=0\ncolumns=0\nflush=1\ndivide=1\nfaces=1\nsmooth=1\nmark=0 7\nmark=9 0\n");
     fs::remove_dir_all(folder).unwrap();
 }
 
@@ -890,9 +1033,9 @@ fn damaged_files_are_refused_not_crashed_on() {
             } else {
                 match Book::read(bad, "x") {
                     Ok(mut book) => {
-                        let sheets = layout::book(&book.chapters, 600, 800, 1);
+                        let sheets = layout::book(&book.chapters, 600, 800, &sized(21));
                         let mut pixels = vec![WHITE; 600 * 800];
-                        sheets.iter().take(3).for_each(|sheet| layout::draw(&mut pixels, 600, sheet, &mut |name| book.file(name)));
+                        sheets.iter().take(3).for_each(|sheet| layout::draw(&mut pixels, 600, sheet, true, &mut |name| book.file(name)));
                     }
                     Err(_) => refused += 1,
                 }
@@ -911,7 +1054,7 @@ fn damaged_files_are_refused_not_crashed_on() {
             bad[at] = ['<', '>', '&', '"', '/', ';', '=', ' ', '\u{0}', 'ő', '!', '-', '[', ']'][noise(&mut seed) % 14];
         }
         let chapter = epub::chapter(&bad.iter().collect::<String>(), "a/b.xhtml", Some(hypher::Lang::Hungarian), &mut |_| Some((300, 200)));
-        layout::chapter(&chapter.blocks, 0, 700, 500, n % 4);
+        layout::chapter(&chapter.blocks, 0, 700, 500, &sized(LOOKS[n % 4]).with(Set::Columns, n as i32 % 2));
     }
     // Pictures: cut short or changed, they are left out.
     let whole = png_file(64, 48);
@@ -1045,15 +1188,14 @@ fn screens() {
     tablet.reader.act(Act::Go(0));
     tablet.tap(700, 900);
     tablet.shot("epub-bar");
-    tablet.press(Act::Open(Screen::Sizes));
-    tablet.shot("epub-sizes");
-    tablet.press(Act::Size(3));
+    tablet.press(Act::Open(Screen::Look));
+    tablet.shot("epub-look");
+    tablet.look(sized(28));
     tablet.shot("epub-opening-largest");
     tablet.tap(1300, 900);
     tablet.shot("epub-page-largest");
     tablet.tap(700, 900);
-    tablet.press(Act::Open(Screen::Sizes));
-    tablet.press(Act::Size(0));
+    tablet.look(sized(18));
     tablet.tap(1300, 900);
     tablet.shot("epub-page-small");
     // Contents, with a title too long for its row; no bookmarks yet; typing a page.
@@ -1079,8 +1221,8 @@ fn screens() {
     tablet.shot("lying-epub-page");
     tablet.tap(900, 700);
     tablet.press(Act::Mark);
-    tablet.press(Act::Open(Screen::Sizes));
-    tablet.shot("lying-epub-sizes");
+    tablet.press(Act::Open(Screen::Look));
+    tablet.shot("lying-epub-look");
     tablet.press(Act::Open(Screen::Bar));
     tablet.reader.contents = (0..30).map(|n| Entry { title: format!("Chapter {}", n + 1), depth: (n % 3 != 0) as usize, place: (n / 10, n % 10 * 30) }).collect();
     tablet.press(Act::Open(Screen::List { marks: false, from: 0 }));
@@ -1288,9 +1430,9 @@ fn a_word_divided_in_a_pdf_is_whole_again() {
 #[test]
 fn words_marked_in_a_book() {
     let mut tablet = Tablet::new("book.epub", &epub_file(true, false), (1404, 1872));
-    for (screen, size) in [((1404, 1872), 1), ((1872, 1404), 3), ((1404, 1872), 3)] {
+    for (screen, size) in [((1404, 1872), 21), ((1872, 1404), 28), ((1404, 1872), 28)] {
         tablet.again(screen);
-        tablet.reader.act(Act::Size(size));
+        tablet.reader.act(Act::Look(sized(size)));
         tablet.reader.act(Act::Go(1));
         tablet.draw();
         tablet.mark();
@@ -1316,10 +1458,10 @@ fn words_marked_in_a_book() {
         assert!(layout::words(&tablet.reader.sheets[tablet.reader.at]).iter().any(|&(_, item)| item == first));
     }
     // A word in two weights is one word, wherever in it one touches.
-    let piece = |text: &str, bold, glue| Piece { text: text.into(), lang: None, bold, glue, line: false };
+    let piece = |text: &str, bold, glue| Piece { text: text.into(), lang: None, face: if bold { Face::Bold } else { Face::Regular }, glue, line: false };
     let blocks = [Block::Text { pieces: vec![piece("One", false, false), piece("half", true, false), piece("hearted", false, true), piece("try.", false, false)], head: 0, indent: 0, mark: "•".into() }, Block::Gap, Block::Text { pieces: vec![piece("Next", false, false)], head: 0, indent: 0, mark: String::new() }];
     assert_eq!((layout::said(&blocks, 2, 2), layout::said(&blocks, 1, 1), layout::said(&blocks, 3, 5)), ("halfhearted".into(), "halfhearted".into(), "try.\nNext".into()));
-    let sheet = layout::chapter(&blocks, 0, 1404, 1872, 1).remove(0);
+    let sheet = layout::chapter(&blocks, 0, 1404, 1872, &sized(21)).remove(0);
     assert_eq!(layout::words(&sheet).iter().map(|word| word.1).collect::<Vec<_>>(), [0, 1, 2, 3, 5]);
 }
 

@@ -21,18 +21,20 @@ use std::{collections::HashMap, sync::mpsc, thread, time::Duration};
 
 /// A screen's width and height.
 type Screen = (i32, i32);
+/// What a page is drawn for: a screen, and whether letters get soft (grey) edges.
+type Look = (Screen, bool);
 
 pub struct Pdf {
     pub title: String,
     /// Every page's width and height, in points.
     pub sizes: Vec<(f32, f32)>,
     pub contents: Vec<Entry>,
-    /// What the drawing thread is asked for: a page drawn for a screen, or its words.
-    ask: mpsc::Sender<(usize, Option<Screen>)>,
+    /// What the drawing thread is asked for: a page drawn, or its words.
+    ask: mpsc::Sender<(usize, Option<Look>)>,
     words: mpsc::Receiver<Vec<Word>>,
-    /// The pages that were asked for, as they get done: the page, the screen it was drawn for,
+    /// The pages that were asked for, as they get done: the page, what it was drawn for,
     /// its picture in four greys.
-    pub done: mpsc::Receiver<(usize, Screen, Grey)>,
+    pub done: mpsc::Receiver<(usize, Look, Grey)>,
 }
 
 /// How a page of that size is shown on that screen: how many pixels a point becomes, and in
@@ -58,12 +60,15 @@ fn read(file: Vec<u8>) -> Result<File, String> {
 }
 
 /// Draws a page, `scale` pixels to the point, and reduces it to the four greys: letters keep
-/// their edge, photographs their tones.
-fn draw<'a>(page: &'a Page<'a>, cache: &RenderCache<'a>, scale: f32) -> Grey {
+/// their edge (without `smooth` a hard one), photographs their tones.
+fn draw<'a>(page: &'a Page<'a>, cache: &RenderCache<'a>, scale: f32, smooth: bool) -> Grey {
     let settings = PixmapSettings { x_scale: scale, y_scale: scale, bg_color: WHITE };
     let picture = hayro::render(page, cache, &InterpreterSettings::default(), &RenderSettings::default(), &settings);
     let light = |pixel: &[u8]| ((pixel[0] as u32 * 77 + pixel[1] as u32 * 150 + pixel[2] as u32 * 29) >> 8) as u8;
     let mut grey = Grey { w: picture.width() as usize, h: picture.height() as usize, data: picture.data_as_u8_slice().chunks_exact(4).map(light).collect() };
+    if !smooth {
+        grey.sharp();
+    }
     grey.four(true);
     grey
 }
@@ -236,13 +241,13 @@ pub fn open(file: Vec<u8>, named: &str) -> Result<Pdf, String> {
     let title = file.metadata().title.as_deref().map(text).filter(|title| !title.is_empty()).unwrap_or(named.to_string());
     let sizes: Vec<(f32, f32)> = file.pages().iter().map(Page::render_dimensions).collect();
     let contents = outline(&file);
-    let (ask, asked) = mpsc::channel::<(usize, Option<Screen>)>();
+    let (ask, asked) = mpsc::channel::<(usize, Option<Look>)>();
     let (done, results) = mpsc::channel();
     let (say, said) = mpsc::channel();
     thread::spawn(move || {
         let mut cache = RenderCache::new();
-        for (count, (number, screen)) in asked.iter().enumerate() {
-            let Some(screen) = screen else {
+        for (count, (number, look)) in asked.iter().enumerate() {
+            let Some(look) = look else {
                 let _ = say.send(file.pages().get(number).map(words).unwrap_or_default());
                 continue;
             };
@@ -250,8 +255,8 @@ pub fn open(file: Vec<u8>, named: &str) -> Result<Pdf, String> {
             if count % 16 == 15 {
                 cache = RenderCache::new();
             }
-            let grey = file.pages().get(number).map(|page| draw(page, &cache, fit(page.render_dimensions(), screen).0)).unwrap_or_default();
-            if done.send((number, screen, grey)).is_err() {
+            let grey = file.pages().get(number).map(|page| draw(page, &cache, fit(page.render_dimensions(), look.0).0, look.1)).unwrap_or_default();
+            if done.send((number, look, grey)).is_err() {
                 break;
             }
         }
@@ -260,9 +265,9 @@ pub fn open(file: Vec<u8>, named: &str) -> Result<Pdf, String> {
 }
 
 impl Pdf {
-    /// Asks for page `number` (from 0) drawn for `screen`; it arrives in `done`.
-    pub fn ask(&self, number: usize, screen: Screen) {
-        let _ = self.ask.send((number, Some(screen)));
+    /// Asks for page `number` (from 0) drawn for `look`; it arrives in `done`.
+    pub fn ask(&self, number: usize, look: Look) {
+        let _ = self.ask.send((number, Some(look)));
     }
 
     /// The words of page `number`: waits for the page that is being drawn, if there is one.
@@ -280,5 +285,5 @@ pub fn first(file: Vec<u8>, width: usize, height: usize) -> Result<Grey, String>
     let file = read(file)?;
     let page = &file.pages()[0];
     let (w, h) = page.render_dimensions();
-    Ok(draw(page, &RenderCache::new(), (width as f32 / w).min(height as f32 / h)))
+    Ok(draw(page, &RenderCache::new(), (width as f32 / w).min(height as f32 / h), true))
 }

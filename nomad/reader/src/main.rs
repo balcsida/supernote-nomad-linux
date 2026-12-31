@@ -2,7 +2,7 @@
 //! The Nomad's document reader: a PDF or an EPUB, a page to a screen. The page fills the
 //! screen and nothing else is on it. A touch at the right third (or a swipe to the left)
 //! turns on, at the left third (or a swipe to the right) turns back, in the middle brings
-//! the bar (close, the title, contents, bookmark, text size) and the foot (the page's number,
+//! the bar (close, the title, contents, bookmark, how pages look) and the foot (the page's number,
 //! which can be touched to type another); a touch on the page takes them away again.
 //!
 //!     reader PATH                         opens that `.pdf` or `.epub`
@@ -13,8 +13,9 @@
 //!                                         one) to OUT as a PPM picture no larger than that
 //!
 //! PDF pages are drawn by the `hayro` crates (`pdf`); an EPUB is taken apart (`epub`) and set
-//! in the tablet's typeface by `layout`, whatever its own style sheets say. Where reading
-//! stopped, the bookmarks and the text size are kept for each document (`store`) in
+//! in the tablet's typeface by `layout`, whatever its own style sheets say, in the size and with
+//! the margins chosen (`style`). Where reading stopped, the bookmarks and that look are kept for
+//! each document (`store`) in
 //! `$NOMAD_STATE/reader/`, or `/cache/mainline/settings/reader/` if that is not set. Which
 //! document was opened is kept beside that folder (`ui::last`): the tablet's next start opens
 //! it again.
@@ -33,11 +34,13 @@ mod layout;
 mod pdf;
 mod picture;
 mod store;
+mod style;
 
 use picture::Grey;
 use std::{collections::HashMap, fs, path::{Path, PathBuf}, time::Duration};
 use store::{Kept, Place};
-use ui::{kit, plan::{Excerpt, What}, strips::Does, Align, App, Canvas, Field, Key, Keyboard, Pen, Rect, Swipe, BLACK, BODY, SMALL, WHITE};
+use style::{Kind, Set, Style, KINDS};
+use ui::{kit, plan::{Excerpt, What}, strips::Does, Align, App, Canvas, Field, Key, Keyboard, Pen, Rect, Swipe, BLACK, BODY, SMALL, TITLE, WHITE};
 
 /// The keyboard's height, and the foot line's.
 const KEYS: i32 = 620;
@@ -62,10 +65,11 @@ enum Doc {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Screen {
-    /// The page alone; with `Bar`, the bar and the foot over it; with `Sizes`, also the text sizes.
+    /// The page alone; with `Bar`, the bar and the foot over it; with `Look`, the bar and what can
+    /// be set of how pages look.
     Page,
     Bar,
-    Sizes,
+    Look,
     /// The contents (or, with `marks`, the bookmarks), from row `from` on.
     List { marks: bool, from: usize },
     /// Typing a page's number.
@@ -90,7 +94,8 @@ enum Act {
     Page,
     Open(Screen),
     Mark,
-    Size(usize),
+    /// The pages are to look like this.
+    Look(Style),
     Turn(bool),
     /// To this page (from 0).
     Go(usize),
@@ -137,7 +142,7 @@ pub struct Reader {
     doc: Doc,
     title: String,
     contents: Vec<Entry>,
-    /// An EPUB's pages as set for this screen and text size.
+    /// An EPUB's pages as set for this screen and `kept.style`.
     sheets: Vec<layout::Sheet>,
     size: (i32, i32),
     /// The page shown (from 0), and for a PDF page taller than the screen which part of it.
@@ -149,7 +154,7 @@ pub struct Reader {
     asked: Option<usize>,
     /// The page as it was last drawn without bar and foot, and which one it is: it stays up
     /// while the next one is not ready.
-    bare: Option<((usize, usize, usize), Vec<u32>)>,
+    bare: Option<((usize, usize, Style), Vec<u32>)>,
     field: Field,
     keyboard: Keyboard,
     /// What answers a touch on the screen as drawn last; the later ones lie on top.
@@ -241,7 +246,7 @@ impl Reader {
     fn fit(&mut self, size: (i32, i32)) {
         self.size = size;
         if let Doc::Epub(book) = &self.doc {
-            self.sheets = layout::book(&book.chapters, size.0, size.1, self.kept.size);
+            self.sheets = layout::book(&book.chapters, size.0, size.1, &self.kept.style);
         }
         (self.drawn, self.asked, self.bare, self.step) = (HashMap::new(), None, None, 0);
         self.at = self.page_of(self.visit.unwrap_or(self.kept.place));
@@ -403,13 +408,18 @@ impl Reader {
                 }
                 self.save();
             }
-            Act::Size(size) => {
+            Act::Look(style) => {
                 // The place stays what it was: the page's first word is on the page shown
                 // after, and going through the sizes and back ends on the same page.
-                self.kept.size = size;
+                self.kept.style = style;
+                // A PDF's page stays up while it is drawn anew.
+                let bare = self.bare.take();
                 self.fit(self.size);
+                self.bare = bare;
                 self.save();
-                self.screen = Screen::Page;
+                if let Err(problem) = store::keep(&self.folder, &style) {
+                    eprintln!("reader: cannot keep how pages look: {problem}");
+                }
             }
             Act::Turn(on) => self.turn(on),
             Act::Go(at) => {
@@ -470,11 +480,16 @@ impl Reader {
                 match (hit, screen) {
                     (Some(act), _) => self.act(act),
                     (None, Screen::Page) => self.act(zone(self.size.0, from.0)),
-                    (None, Screen::Bar | Screen::Sizes) => self.act(Act::Page),
+                    (None, Screen::Bar | Screen::Look) => self.act(Act::Page),
                     _ => {}
                 }
             }
         }
+    }
+
+    /// What PDF pages are drawn for now.
+    fn drawn_for(&self) -> ((i32, i32), bool) {
+        (self.size, self.kept.style.on(Set::Smooth))
     }
 
     /// Asks for the PDF pages that will be wanted next: this one, the next, the one before.
@@ -485,7 +500,7 @@ impl Reader {
         }
         let wanted = [Some(self.at), Some(self.at + 1).filter(|&next| next < pdf.sizes.len()), self.at.checked_sub(1)];
         if let Some(page) = wanted.into_iter().flatten().find(|page| !self.drawn.contains_key(page)) {
-            pdf.ask(page, self.size);
+            pdf.ask(page, self.drawn_for());
             self.asked = Some(page);
         }
     }
@@ -494,9 +509,9 @@ impl Reader {
     fn take(&mut self) -> bool {
         let Doc::Pdf(pdf) = &self.doc else { return false };
         let mut came = false;
-        while let Ok((page, screen, grey)) = pdf.done.try_recv() {
+        while let Ok((page, look, grey)) = pdf.done.try_recv() {
             self.asked = None;
-            if screen == self.size {
+            if look == self.drawn_for() {
                 came |= page == self.at;
                 self.drawn.insert(page, grey);
             }
@@ -509,7 +524,7 @@ impl Reader {
 
     /// The page alone, into `pixels` (white, the screen's size).
     fn page(&mut self, pixels: &mut [u32]) {
-        let (key, (w, h)) = ((self.at, self.step, self.kept.size), (self.size.0 as usize, self.size.1 as usize));
+        let (key, (w, h)) = ((self.at, self.step, self.kept.style), (self.size.0 as usize, self.size.1 as usize));
         if let Some((_, bare)) = self.bare.as_ref().filter(|(was, _)| *was == key) {
             return pixels.copy_from_slice(bare);
         }
@@ -529,7 +544,7 @@ impl Reader {
             }
             Doc::Epub(book) => {
                 if let Some(sheet) = self.sheets.get(self.at) {
-                    layout::draw(pixels, w as i32, sheet, &mut |name| book.file(name));
+                    layout::draw(pixels, w as i32, sheet, self.kept.style.on(Set::Smooth), &mut |name| book.file(name));
                 }
             }
             Doc::None => {}
@@ -548,7 +563,7 @@ impl Reader {
             kit::empty(&mut canvas, Rect::new(0, kit::BAR, w, h - kit::BAR), icon, words);
             return self.spots.push((bar.left, Act::Close));
         }
-        if matches!(self.screen, Screen::Page | Screen::Bar | Screen::Sizes | Screen::Digest(_)) {
+        if matches!(self.screen, Screen::Page | Screen::Bar | Screen::Look | Screen::Digest(_)) {
             self.page(pixels);
         }
         let pages = self.pages();
@@ -580,10 +595,15 @@ impl Reader {
                 kit::button(&mut canvas, add, "Add to digests", if chosen.is_some() { kit::Look::Main } else { kit::Look::Off });
                 self.spots.extend([(foot, Act::None), (cancel, Act::Page), (add, if chosen.is_some() { Act::Keep } else { Act::None })]);
             }
-            Screen::Bar | Screen::Sizes => {
-                let (book, sizes) = (matches!(self.doc, Doc::Epub(_)), self.screen == Screen::Sizes);
-                let icons = ["list", if self.marked() { "!bookmark-simple" } else { "bookmark-simple" }, "quotes", if sizes { "!text-aa" } else { "text-aa" }];
-                let bar = kit::bar(&mut canvas, &self.title, "caret-left", &icons[..3 + book as usize]);
+            Screen::Bar | Screen::Look => {
+                let look = self.screen == Screen::Look;
+                let bar = kit::bar(&mut canvas, &self.title, "caret-left", &["list", if self.marked() { "!bookmark-simple" } else { "bookmark-simple" }, "quotes", if look { "!text-aa" } else { "text-aa" }]);
+                self.spots.extend([(Rect::new(0, 0, w, kit::BAR), Act::None), (bar.left, Act::Close)]);
+                let acts = [Act::Open(Screen::List { marks: false, from: 0 }), Act::Mark, Act::Open(Screen::Digest(None)), Act::Open(if look { Screen::Bar } else { Screen::Look })];
+                self.spots.extend(bar.right.into_iter().zip(acts));
+                if look {
+                    return self.look(&mut canvas);
+                }
                 let foot = Rect::new(0, h - FOOT, w, FOOT);
                 canvas.fill(foot, WHITE);
                 canvas.fill(Rect::new(0, foot.y, w, kit::RULE), BLACK);
@@ -591,16 +611,7 @@ impl Reader {
                 // The number is framed like a field: it can be touched to type another.
                 let number = Rect::new((w - 300) / 2, back.y + 10, 300, 80);
                 canvas.ring(number, kit::RADIUS, kit::RULE, BLACK);
-                self.spots.extend([(Rect::new(0, 0, w, kit::BAR), Act::None), (foot, Act::None), (bar.left, Act::Close), (back, Act::Turn(false)), (on, Act::Turn(true)), (number, Act::Open(Screen::Goto))]);
-                let acts = [Act::Open(Screen::List { marks: false, from: 0 }), Act::Mark, Act::Open(Screen::Digest(None)), Act::Open(if sizes { Screen::Bar } else { Screen::Sizes })];
-                self.spots.extend(bar.right.iter().copied().zip(acts));
-                if sizes {
-                    let panel = Rect::new(w - kit::MARGIN / 2 - 860, kit::BAR + 20, 860, 184);
-                    kit::panel(&mut canvas, panel);
-                    let parts = kit::choice(&mut canvas, panel.inset(40), &layout::NAMES, self.kept.size, SMALL);
-                    self.spots.push((panel, Act::None));
-                    self.spots.extend(parts.into_iter().enumerate().map(|(size, part)| (part, Act::Size(size))));
-                }
+                self.spots.extend([(foot, Act::None), (back, Act::Turn(false)), (on, Act::Turn(true)), (number, Act::Open(Screen::Goto))]);
             }
             Screen::List { marks, from } => {
                 let bar = kit::bar(&mut canvas, &self.title, "caret-left", &[]);
@@ -635,6 +646,42 @@ impl Reader {
         }
     }
 
+    /// What can be set of how pages look, over the lower part of the page, which shows at once
+    /// what came of it. Of a PDF only its letters' edges can be set.
+    fn look(&mut self, canvas: &mut Canvas) {
+        let ((w, h), style, book) = (self.size, self.kept.style, matches!(self.doc, Doc::Epub(_)));
+        let (switches, steps): (Vec<&Kind>, Vec<&Kind>) = KINDS.iter().filter(|kind| book || kind.set == Set::Smooth).partition(|kind| kind.is_switch());
+        // Lying there is room for two in a row of those with steps too.
+        let across = 1 + (w > h) as usize;
+        let below = steps.len().div_ceil(across);
+        let top = h - (below + (switches.len() + book as usize).div_ceil(2)) as i32 * kit::ROW;
+        let cell = |row: usize, n: usize, of: usize| Rect::new(w * n as i32 / of as i32, top + row as i32 * kit::ROW, w / of as i32, kit::ROW);
+        canvas.fill(Rect::new(0, top, w, h - top), WHITE);
+        self.spots.push((Rect::new(0, top, w, h - top), Act::None));
+        for (n, kind) in steps.iter().enumerate() {
+            let place = cell(n / across, n % across, across);
+            kit::row(canvas, place, &kit::Row { label: kind.label, ..kit::Row::default() });
+            let right = place.x + place.w - kit::MARGIN;
+            canvas.label(Rect::new(right - kit::ROW - 190, place.y, 190, kit::ROW), &style.shown(kind.set), SMALL, BLACK, Align::Centre);
+            for (sign, up, x) in [("−", false, right - 2 * kit::ROW - 190), ("+", true, right - kit::ROW)] {
+                let (button, to) = (Rect::new(x, place.y, kit::ROW, kit::ROW), style.step(kind.set, up));
+                canvas.label(button, sign, TITLE, if to.is_some() { BLACK } else { kit::PALE }, Align::Centre);
+                self.spots.push((button, to.map_or(Act::None, Act::Look)));
+            }
+        }
+        for (n, kind) in switches.iter().enumerate() {
+            let (place, on) = (cell(below + n / 2, n % 2, 2), style.on(kind.set));
+            kit::row(canvas, place, &kit::Row { label: kind.label, tail: kit::Tail::Switch(on), ..kit::Row::default() });
+            self.spots.push((place, Act::Look(style.with(kind.set, !on as i32))));
+        }
+        if book {
+            let (place, usual) = (cell(below + switches.len() / 2, switches.len() % 2, 2), Style::default());
+            kit::row(canvas, place, &kit::Row { label: "Usual look", off: style == usual, ..kit::Row::default() });
+            self.spots.push((place, if style == usual { Act::None } else { Act::Look(usual) }));
+        }
+        canvas.fill(Rect::new(0, top, w, kit::EDGE), BLACK);
+    }
+
     /// Draws the screen and hands the panel only what changed.
     fn show(&mut self, canvas: &mut Canvas) {
         let size = (canvas.width(), canvas.height());
@@ -658,7 +705,7 @@ impl App for Reader {
         match (self.screen, does) {
             (Screen::Page | Screen::Bar, Does::Next | Does::Previous) => self.turn(does == Does::Next),
             (Screen::Page, Does::Menu) => self.screen = Screen::Bar,
-            (Screen::Bar | Screen::Sizes, Does::Menu) => self.screen = Screen::Page,
+            (Screen::Bar | Screen::Look, Does::Menu) => self.screen = Screen::Page,
             _ => return,
         }
         self.show(canvas);
@@ -676,7 +723,7 @@ impl App for Reader {
         self.said = "";
         match (self.screen, key) {
             (Screen::Page, Key::Escape) => self.act(Act::Close),
-            (Screen::Goto | Screen::Sizes, Key::Escape) => self.act(Act::Open(Screen::Bar)),
+            (Screen::Goto | Screen::Look, Key::Escape) => self.act(Act::Open(Screen::Bar)),
             (_, Key::Escape) => self.act(Act::Page),
             (Screen::Goto, key) => self.number(key),
             (_, Key::PageDown | Key::Right | Key::Down | Key::Char(' ')) => self.leaf(true),
@@ -738,9 +785,9 @@ fn thumb(file: &Path, width: usize, height: usize) -> Result<Grey, String> {
     let (page, crisp) = match cover {
         Some(cover) => (cover, false),
         None => {
-            let sheet = book.chapters.iter().find_map(|chapter| layout::chapter(&chapter.blocks, 0, UPRIGHT.0, UPRIGHT.1, 1).into_iter().next()).ok_or("no page")?;
+            let sheet = book.chapters.iter().find_map(|chapter| layout::chapter(&chapter.blocks, 0, UPRIGHT.0, UPRIGHT.1, &Style::default()).into_iter().next()).ok_or("no page")?;
             let mut pixels = vec![WHITE; (UPRIGHT.0 * UPRIGHT.1) as usize];
-            layout::draw(&mut pixels, UPRIGHT.0, &sheet, &mut |name| book.file(name));
+            layout::draw(&mut pixels, UPRIGHT.0, &sheet, true, &mut |name| book.file(name));
             (Grey::of(&pixels, UPRIGHT.0 as usize), true)
         }
     };

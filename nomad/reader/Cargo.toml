@@ -5,7 +5,7 @@ edition = "2021"
 license = "Apache-2.0"
 
 [dependencies]
-ui = { path = "../ui" }
+ui = { path = "../ui", features = ["italic"] }
 # PDF pages to pixels, in Rust alone.
 hayro = "0.10"
 # EPUB: the archive, its XML and XHTML, its pictures.
