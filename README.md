@@ -64,6 +64,7 @@ photos of the panel.
 | [docs/architecture.md](docs/architecture.md) | How the pieces fit |
 | [docs/hardware.md](docs/hardware.md) | What is inside the tablet, as far as I know it |
 | [docs/replace-android.md](docs/replace-android.md) | Notes on running without Android (untested) |
+| [docs/barebox.md](docs/barebox.md) | An experiment: barebox started from `recovery` |
 | [fw/README.md](fw/README.md) | The files you have to copy from your own tablet |
 
 ## Layout
@@ -79,6 +80,8 @@ photos of the panel.
 | `nomad/sleepd` | Puts the tablet to sleep | Apache-2.0 |
 | `nomad/initramfs`, `nomad/build.sh`, `nomad/nomad.config` | Start-up scripts, the build, the kernel config fragment | Apache-2.0 |
 | `tools`, `dev` | Small test tools; scripts for the PC and for Android's side | Apache-2.0 |
+| `barebox/env` | Start-up scripts that are built into barebox | GPL-2.0 |
+| `barebox/build.sh`, `barebox/barebox.config`, `barebox/try`, `barebox/back` | The barebox experiment: its build, config fragment and the scripts for the tablet | Apache-2.0 |
 
 A file's own `SPDX-License-Identifier` line wins over this table. One file, `nomad/ebc-rs/ink.rs`, is
 "GPL-2.0 OR Apache-2.0" because the screen driver and the notes app both build it in. The license texts are in
