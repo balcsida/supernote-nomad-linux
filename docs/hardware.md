@@ -58,7 +58,8 @@ tree from the image. Three things about it shaped this project:
 
 In deep sleep the firmware puts the RK817 to sleep as well, and the chip then switches off every rail that is
 not on its list. As the chip starts, that list leaves out the core logic, and the tablet never wakes, not even with
-the power key. `rockchip_pm_rs` sets the list (registers 0xb5 and 0xb6) to what Android uses. This took
+the power key. `rockchip_pm_rs` sets the list (registers 0xb5 and 0xb6) to what Android uses, for the ordinary deep sleep
+and for "ultra". This took
 me three hangs to find.
 
 Other than that Linux does not switch or set any of the RK817's rails. They stay as the boot loader left them, and the device

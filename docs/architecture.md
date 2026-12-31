@@ -85,6 +85,6 @@ They find each other through a few fixed things:
 | `recovery` partition | The image: kernel, device tree, initramfs |
 | `misc` partition, first 2048 bytes | The boot loader's "start recovery" switch |
 | `waveform` partition | The panel's waveform, read at every start, never written |
-| `/cache/mainline/` | `settings/`, `iwd/` (Wi-Fi networks with passwords), `apk/` and `desktop.sqfs` (the desktop's packages), `dmesg.txt` and `state.txt` (logs), `boot-choice`, `boot-menu-on`, `boot-menu-image` |
+| `/cache/mainline/` | `settings/`, `iwd/` (Wi-Fi networks with passwords), `apk/` and `desktop.sqfs` (the desktop's packages), `dmesg.txt` and `state.txt` (logs), `boot-choice`, `boot-menu-on`, `boot-menu-image`, `light-sleep` and `ultra-sleep` (which sleep to use) |
 | `/android/media/0/` | Notebooks and documents, shared with Android (`/data/media/0` there) |
 | memory | Everything else |

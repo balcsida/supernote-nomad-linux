@@ -59,9 +59,12 @@ through Settings, Power, "Restart into Android", or with `restart android` in a 
 
 ### Sleep is new
 
-Deep sleep works on my tablet since 26 December 2026, and I have no measurements of the battery use yet. If yours does not
+Deep sleep works on my tablet since 26 December 2026. If yours does not
 wake up, hold the power button until it restarts, and create the file `/cache/mainline/light-sleep`: Linux then
 uses the light sleep, which needs nothing from the firmware.
+
+The file `/cache/mainline/ultra-sleep` asks for the firmware's deepest sleep instead, which took a third of the current when
+I measured it. It is newer still, so try the ordinary one first.
 
 ### Anyone with a USB cable is root
 

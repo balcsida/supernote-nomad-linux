@@ -14,7 +14,8 @@ The programs have their own, longer lists next to the stock software's features:
 | Start from the `recovery` partition, Android untouched | works | |
 | Boot menu, Linux or Android | works | touch or pen; the last choice after 10 s |
 | Restart into either system from Linux | works | Settings, Power |
-| Deep sleep | works | since 26 December 2026. Longest so far about 99 minutes. Battery use asleep is not measured yet. Light sleep is the fallback: create `/cache/mainline/light-sleep` |
+| Deep sleep | works | since 26 December 2026. Longest so far about 99 minutes. Measured once, over 5 minutes: about 39 mA. Light sleep is the fallback: create `/cache/mainline/light-sleep` |
+| Deepest sleep ("ultra") | works, off by default | create `/cache/mainline/ultra-sleep` and restart. Measured once, over 5 minutes: about 13 mA |
 | Power off from Linux | not working | restart into Android and power off there |
 | Power key, cover sensor | works | both put it to sleep and wake it. Pressing the key again within about a second only calls the sleep off |
 | Clock | works | the power chip's clock, shared with Android; corrected from the network |
@@ -52,9 +53,9 @@ The programs have their own, longer lists next to the stock software's features:
 | Battery level and charging state | works | |
 | Stop charging at 80 % | works | not watched over a whole discharge and recharge yet |
 | Wi-Fi, WPA2 | works | |
-| Wi-Fi, WPA3 | works | with a change to the driver; tested against one access point, not after deep sleep or while roaming |
+| Wi-Fi, WPA3 | works | with a change to the driver; tested against one access point, not while roaming; after a deep sleep it logs in from scratch |
 | Wi-Fi, company logins (802.1X) | not working | there is no page for it |
-| Bluetooth keyboards | on the tablet, not with a keyboard | the chip starts and finds devices; I have not paired a real keyboard yet, and not tried it after deep sleep |
+| Bluetooth keyboards | on the tablet, not with a keyboard | the chip starts and finds devices; I have not paired a real keyboard yet. After a deep sleep Bluetooth is started again |
 | USB | device mode only | shell and network to the PC; no host mode, no file transfer mode |
 
 ## Programs
@@ -84,3 +85,5 @@ The programs have their own, longer lists next to the stock software's features:
 - There is a root shell without a password on USB.
 - After deep sleep the PC does not get an answer from the tablet over USB until the connection is taken off and on
   again. `sleepd` does that by itself.
+- In the night to 31 December 2026 Linux restarted by itself while asleep. I do not know why. `dev/night.sh` records the
+  kernel log and the battery over a night, in case it happens again.
