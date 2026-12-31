@@ -1202,7 +1202,7 @@ impl Settings {
                     items.push(Item::Heading(heading));
                     items.extend(Strip::ALL.map(|swipe| go(swipe_words(swipe).0, swipe_words(swipe).1, does_words(program, strip_does(&self.store, program, swipe)), Page::Strip(program, swipe))));
                 }
-                items.push(Item::Buttons(vec![("Back to the usual", Act::UsualStrips, false)]));
+                items.push(Item::Buttons(vec![("Set all to default", Act::UsualStrips, false)]));
                 items
             }
             Page::Strip(program, swipe) => {
@@ -1454,7 +1454,7 @@ impl Settings {
             Act::Restart(false) => ("Restart the tablet?", "It switches off and starts again.".into(), "Restart"),
             Act::Reading(false) => ("Log out?", "Your place in books stays on this tablet. Other devices no longer learn of it.".into(), "Log out"),
             Act::Restart(true) => ("Restart into Android?", "The tablet leaves this system and starts the Supernote software.".into(), "Restart"),
-            Act::UsualStrips => ("Back to the usual?", "Every swipe does again what it did at first.".into(), "Put back"),
+            Act::UsualStrips => ("Set all swipes to default?", "What you chose for them is lost.".into(), "Set to default"),
             _ => return None,
         };
         Some((title.into(), text, yes))

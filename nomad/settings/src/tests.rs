@@ -1807,7 +1807,7 @@ fn side_strips_are_chosen_and_put_back() {
     // The page asks nobody: it is whole as it opens. Two groups of four swipes, each saying what it does now.
     assert!(tablet.app.page == Page::Strips && tablet.app.waiting == 0 && tablet.app.wait().is_none());
     let swipes = ["Left, up", "Left, down", "Right, up", "Right, down"];
-    assert_eq!(tablet.labels(), [&swipes[..], &swipes[..], &["Back to the usual"]].concat());
+    assert_eq!(tablet.labels(), [&swipes[..], &swipes[..], &["Set all to default"]].concat());
     assert_eq!(values(&tablet), ["Redo", "Undo", "Refresh", "Menu", "Previous page", "Next page", "Refresh", "Show bar"]);
     assert!(tablet.app.items.iter().filter(|item| matches!(item, Item::Heading("In a notebook" | "In a document"))).count() == 2 && kept(&tablet).is_empty());
     tablet.shot("strips");
@@ -1840,13 +1840,13 @@ fn side_strips_are_chosen_and_put_back() {
     assert!(kept(&tablet).contains("strip_reader_right_down=menu\n"));
     tablet.shot("strips-chosen");
 
-    // Back to the usual asks first; then the lines are gone from the file, which is the usual.
-    tablet.tap("Back to the usual");
+    // It asks first; then the lines are gone from the file, which is the default.
+    tablet.tap("Set all to default");
     assert!(tablet.app.ask.is_some() && kept(&tablet).contains("strip_"));
     tablet.shot("strips-ask");
     tablet.answer(false);
     assert!(kept(&tablet).contains("strip_notes_left_down=next\n"));
-    tablet.tap("Back to the usual");
+    tablet.tap("Set all to default");
     tablet.answer(true);
     assert!(!kept(&tablet).contains("strip_") && tablet.app.said.is_empty());
     assert_eq!(values(&tablet), ["Redo", "Undo", "Refresh", "Menu", "Previous page", "Next page", "Refresh", "Show bar"]);

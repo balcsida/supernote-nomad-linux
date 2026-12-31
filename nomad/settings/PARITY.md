@@ -102,7 +102,7 @@ State: **done**, **partly**, **not done** with the reason.
 | Writing without touching | sliders against ink that starts before the tip lands | **not done**: the pen driver reports "down" from the pen's own switch; no complaint yet |
 | Side button | what the button on some pens does while held | **not done** here: the notes app's business (it gets the button) |
 | Pen and eraser kind | modes for Ratta's eraser pen and for other makers' pens | **not done**: the notes app treats a pen's other end as an eraser |
-| Hand, writing posture | which side bar does what; eight ways of holding the pen | **partly**: the "Side strips" page chooses what each of the four swipes (left or right strip, up or down) does in a notebook and in a document, from what each program can do (`ui::strips`; kept as `strip_PROGRAM_SWIPE=WORD`, read by the programs at every swipe), and puts all back to the usual; nothing about how the pen is held |
+| Hand, writing posture | which side bar does what; eight ways of holding the pen | **partly**: the "Side strips" page chooses what each of the four swipes (left or right strip, up or down) does in a notebook and in a document, from what each program can do (`ui::strips`; kept as `strip_PROGRAM_SWIPE=WORD`, read by the programs at every swipe), and sets them all to default; nothing about how the pen is held |
 | Eraser and lasso gestures | what two fingers held on a bar or the screen do | **not done**: the notes app's business |
 | Finger touch on or off | none found in what was read | not offered |
 
