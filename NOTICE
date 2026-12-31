@@ -56,7 +56,9 @@ nomad/recognise/model
   nomad/recognise/NOTICE.
 
 nomad/reader
-  The program contains hyphenation patterns under licenses of their own, see nomad/reader/NOTICE.
+  The program contains hyphenation patterns under licenses of their own, see nomad/reader/NOTICE. How it writes
+  places in books and talks to KOReader's sync server comes from reading KOReader and its engine crengine
+  (https://github.com/koreader, AGPL-3.0 and GPL-2.0); no code is copied.
 
 nomad/snformat
   Our own code. The decoder of notebook bitmaps is a port of RattaRleDecoder and RattaRleX2Decoder from

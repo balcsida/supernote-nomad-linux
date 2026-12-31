@@ -11,14 +11,16 @@
 //!                                         a page is turned
 //!     reader thumb FILE OUT WIDTH HEIGHT  writes FILE's first page (an EPUB's cover, if it has
 //!                                         one) to OUT as a PPM picture no larger than that
+//!     reader sync login --stdin | logout  the account of KOReader's progress sync (`sync`): three
+//!                                         lines, the server (or none), the name and the password
 //!
 //! PDF pages are drawn by the `hayro` crates (`pdf`); an EPUB is taken apart (`epub`) and set
 //! in the tablet's typeface by `layout`, whatever its own style sheets say, in the size and with
 //! the margins chosen (`style`). Where reading stopped, the bookmarks and that look are kept for
-//! each document (`store`) in
-//! `$NOMAD_STATE/reader/`, or `/cache/mainline/settings/reader/` if that is not set. Which
-//! document was opened is kept beside that folder (`ui::last`): the tablet's next start opens
-//! it again.
+//! each document (`store`) in `$NOMAD_STATE/reader/`, or `/cache/mainline/settings/reader/` if
+//! that is not set; and with an account the place is kept in step with KOReader on other devices
+//! (`sync`, `pointer`). Which document was opened is kept beside that folder (`ui::last`): the
+//! tablet's next start opens it again.
 //!
 //! shortcut: no writing on pages with the pen, add it when `notes` can lend its strokes.
 //! shortcut: no search for text, it needs the words of PDF pages and a results list.
@@ -26,7 +28,6 @@
 //! words, or a part of the page as a picture where there are none.
 //!
 //! shortcut: what is marked is on one screen; no copying, no looking up of words.
-//! shortcut: the lying tablet shows one page, not two side by side.
 //! shortcut: English only; no links inside a document; no zooming into a PDF page.
 
 mod epub;

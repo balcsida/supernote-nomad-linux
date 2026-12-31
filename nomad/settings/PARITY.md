@@ -90,6 +90,7 @@ State: **done**, **partly**, **not done** with the reason.
 | Auto sync | syncs by itself when the file list is opened | **done**: off, every 15 minutes or every hour (`sync_every=`); `settings apply` and a change of the setting start `sncloud sync --every MINUTES` in the background and stop the one before (its number is in `/run/nomad-sync.pid`) |
 | Which folders | ticks the folders that sync | **done**: a tick list of Note, Document, EXPORT, SCREENSHOT, INBOX and MyStyle (`sync_folders=`); they land in the tablet's files folder (`$NOMAD_FILES`), or where an older `sync_folder=` line says |
 | What syncs (to-dos, digests) | switches per kind of data | **not done**: only notebooks exist here |
+| KOReader's progress sync | nothing like it | **ours**: name, password and server for the reader's sync with KOReader on other devices, handed to `reader sync login --stdin` through a pipe; the reader keeps the key in `kosync.txt`, the password is kept nowhere |
 | Other clouds | Dropbox, Google Drive, OneDrive; a private Supernote cloud | **not done** |
 | Server region | picks the cloud's region | **not done**: `sncloud` talks to the one server it knows |
 
