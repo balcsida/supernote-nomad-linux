@@ -5,7 +5,8 @@
 /// A port to Blood of the reading half of `nomad/snformat` (`Notebook::read`, `Page::read`,
 /// `Notebook::picture`, `rle::runs`, `rle::grey`) and of `App::thumb` of `nomad/notes`, kept
 /// step for step so that the two can be timed against each other: the Rust side is
-/// `nomad/snformat/examples/note-thumb.rs`, and both write the same bytes.
+/// `nomad/snformat/examples/note-thumb.rs`, and both write the same bytes, but for the two
+/// places marked `shortcut:` below. `dev/note-thumb-bench.sh` builds and times them.
 namespace note_thumb
 
 /// Why there is no picture.
