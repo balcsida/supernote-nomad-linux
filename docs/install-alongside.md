@@ -156,7 +156,7 @@ adb shell rm /data/local/tmp/nomad-recovery.img
 ```
 
 A good start looks like this: a few seconds after Android disappears from USB, the PC sees a new USB device
-(`lsusb` shows `1d6b:0104`), and the screen shows two boxes, "Linux" and "Android". After 10 seconds without
+(`lsusb` shows `1d6b:0104`), and the screen shows two boxes, "Linux" and "Android". After 5 seconds without
 a touch the last choice starts. `cycle.sh` sets that to Linux for this start.
 
 `testnet.sh` wants NetworkManager's `nmcli`. If your PC does not have it, set the

@@ -10,7 +10,7 @@ starts Linux directly and the stock system is gone or never started.
 ## What you get today without doing this
 
 The tested setup already behaves like "Linux first" if you want it to. The boot menu starts the last choice by
-itself after 10 seconds, so a tablet that was last in Linux comes up in Linux. Android stays in `boot` as the
+itself after 5 seconds, so a tablet that was last in Linux comes up in Linux. Android stays in `boot` as the
 way back, and that way back is what has saved my tablet every time a test image did not start. I would keep it.
 
 ## What Linux still gets from Android

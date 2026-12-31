@@ -155,9 +155,9 @@ save "after loading the screen modules" & SAVED=$!
 [ "$(NOMAD_STATE=$L/settings settings get bluetooth)" != on ] || [ -e "$L/by-hand" ] || [ -e "$L/bluetooth/starting" ] || bluetooth > /tmp/bluetooth.log 2>&1 &
 
 # The question at power-on: Linux or Android (nomad/bootmenu). What was chosen last time starts by itself
-# after 10 s. Without a screen nobody can answer, and the test behaviour below stands.
+# after 5 s. Without a screen nobody can answer, and the test behaviour below stands.
 if [ -e /dev/fb0 ] && command -v bootmenu > /dev/null; then
-  OS=$(bootmenu "$(cat $L/boot-choice 2>/dev/null)" 10)
+  OS=$(bootmenu "$(cat $L/boot-choice 2>/dev/null)" 5)
   [ -n "$L" ] && echo "$OS" > $L/boot-choice
   if [ "$OS" != linux ]; then   # a plain restart: the boot control block was cleared above, so the bootloader starts Android
     wait $SAVED; save "before Android"; umount /cache; reboot -f
