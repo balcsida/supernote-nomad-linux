@@ -12,10 +12,14 @@ nothing of its layouts, pictures or wording is taken. The same holds for Ratta's
 It shows black and white at once, greys in a second pass, and keeps a shadow of what was there.
 So:
 
-- **Black and white only**, plus `kit::PALE` for what cannot be used now. No grey areas, no
-  shadows, no gradients, no dimmed background behind a panel. Letters and icons bring their own
-  grey edges (two greys, the panel's quick ones); do not add others. Pictures of pages
-  (thumbnails) are reduced to the four greys 0x00, 0x55, 0xaa, 0xff before they are drawn.
+- **Greys are for pictures only**: covers, thumbnails, photographs, a pen that writes grey.
+  The second pass drives only the pixels that are to be grey, so everything around a picture
+  is left alone, and a screen without one has no second pass. Pictures of pages (thumbnails)
+  are reduced to the four greys 0x00, 0x55, 0xaa, 0xff before they are drawn.
+- **All else is black and white**: letters and icons have hard edges, and what cannot be used
+  now is drawn in `kit::PALE`, which is every second pixel black. No grey areas, no shadows, no
+  gradients, no dimmed background behind a panel. The one exception is a book's text when the
+  reader's "Font smoothing" is switched on.
 - **Nothing moves.** No animation, no blinking cursor, no spinner, no progress bar that creeps.
   Work that takes time says so in words ("Syncing…") and is replaced by the result.
 - **Change as little as possible.** Draw the whole screen into an `Image` and hand it over with

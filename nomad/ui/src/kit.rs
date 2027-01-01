@@ -24,8 +24,10 @@ pub const EDGE: i32 = 5;
 pub const RADIUS: i32 = 14;
 /// The size of icons in bars and rows.
 pub const ICON: i32 = 56;
-/// What cannot be used now is drawn in this grey (one of the panel's four quick ones).
-pub const PALE: u32 = 0x00aa_aaaa;
+/// What cannot be used now is drawn in this: every second pixel black, which looks grey and needs
+/// no grey from the panel. No colour of a pixel's (those are 0x00RRGGBB), so that the greys of
+/// pictures are not taken for it.
+pub const PALE: u32 = 0x0100_0000;
 
 /// Where a finger works the bar.
 pub struct Bar {
@@ -305,8 +307,8 @@ mod tests {
         keyboard.draw(&mut canvas, Rect::new(0, 1872 - 620, 1404, 620));
         field.draw(&mut canvas, Rect::new(MARGIN, 1872 - 620 - 150, 800, 112), true);
         notice(&mut canvas, "Saved to Export.");
-        // Only the four quick greys anywhere.
-        assert!(canvas.pixels().iter().all(|pixel| [0, 0x0055_5555, 0x00aa_aaaa, WHITE].contains(pixel)));
+        // No grey anywhere, also not in what is off.
+        assert!(canvas.pixels().iter().all(|pixel| [BLACK, WHITE].contains(pixel)));
         shot(&canvas, "kit");
 
         let mut image = Image::new(1404, 1872);
