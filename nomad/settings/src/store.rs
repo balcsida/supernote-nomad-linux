@@ -30,6 +30,8 @@
 //!                                  reads this line)
 //!     open_last=on|off             whether the tablet's start opens the notebook or document that
 //!                                  was opened last, in place of the home screen (`home` reads this line)
+//!     boot_wait=SECONDS            how long the boot menu waits before it starts what was chosen last;
+//!                                  0 is no menu (the image's init reads this line)
 //!     documents=reader|koreader    what a touch opens PDF and EPUB with (`home` reads this line)
 //!     strip_PROGRAM_SWIPE=WORD     what a swipe along a side strip does in a program, as
 //!                                  `ui::strips` names and reads it; the program's usual without it
@@ -62,6 +64,7 @@ pub fn default(name: &str) -> &'static str {
         "charge_limit" => "100",
         "auto_rotate" => "off",
         "open_last" => "on",
+        "boot_wait" => "5",
         "documents" => "reader",
         // What a swipe along a side strip does until it is chosen: the programs' own usual.
         _ => {

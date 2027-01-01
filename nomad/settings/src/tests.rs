@@ -1091,6 +1091,25 @@ fn dates_typed_by_hand() {
 }
 
 #[test]
+fn the_boot_menus_wait_is_offered_where_there_is_one() {
+    let mut tablet = Tablet::new();
+    tablet.open(Page::Power);
+    assert!(!tablet.app.items.iter().any(|item| matches!(item, Item::Choice("Wait time", ..))));
+    fs::create_dir_all(tablet.root.join("cache/mainline")).unwrap();
+    fs::write(tablet.root.join("cache/mainline/boot-menu-on"), "").unwrap();
+    tablet.open(Page::Power);
+    assert_eq!(tablet.chosen("Wait time"), "5 s");
+    tablet.tap("30 s");
+    // The very line that the image's init looks for.
+    assert!(tablet.chosen("Wait time") == "30 s" && tablet.file("cache/mainline/settings/settings.txt").contains("boot_wait=30\n"));
+    tablet.shot("power-boot-menu");
+    tablet.tap("Off");
+    assert!(tablet.chosen("Wait time") == "Off" && tablet.file("cache/mainline/settings/settings.txt").contains("boot_wait=0\n"));
+    assert!(tablet.app.words().contains("Linux starts without asking."));
+    tablet.shot("power-boot-menu-off");
+}
+
+#[test]
 fn power_asks_first_and_restarts_either_way() {
     let mut tablet = Tablet::new();
     tablet.tap("Power");

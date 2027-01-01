@@ -86,6 +86,8 @@ const BATTERY: &str = "/sys/class/power_supply/rk817-battery";
 const TILT: &str = "/tmp/autorotate";
 /// Left by `sleepd` while it runs: only then does anything read `auto_sleep`.
 const SLEEPD: &str = "/tmp/sleepd";
+/// The boot menu's switch: without this file Android starts, and nothing is asked.
+const BOOT_MENU: &str = "/cache/mainline/boot-menu-on";
 const CHARGER: &str = "/sys/class/power_supply/rk817-charger";
 /// The names of what keeps the tablet awake: `upgrade` is among them while it runs, whoever started it.
 const AWAKE: &str = "/sys/power/wake_lock";
@@ -247,6 +249,8 @@ enum Act {
     AutoSleep(&'static str),
     /// No sleep for lack of use while a charger is plugged in: read by `sleepd`.
     AwakePlugged(bool),
+    /// How many seconds the boot menu waits for an answer, "0" for no menu: read by the image's init.
+    BootWait(&'static str),
     /// Documents are opened with KOReader, or with our reader: read by `home`.
     Koreader(bool),
     /// The first start: on to the download of the desktop.
@@ -1419,12 +1423,22 @@ impl Settings {
             Page::Power => {
                 // As the home screen reads it: on until it says off.
                 let last = self.store.get("open_last") != "off";
-                vec![
+                let mut items = vec![
                     tap("", "Restart", "", Tail::Go, Act::Restart(false)),
                     tap("", "Restart into Android", "", Tail::Go, Act::Restart(true)),
                     Item::Heading("At start"),
                     tap("", "Continue where I left off", "", Tail::Switch(last), Act::OpenLast(!last)),
-                ]
+                ];
+                if self.sys.exists(BOOT_MENU) {
+                    let waits = [("Off", "0"), ("3 s", "3"), ("5 s", "5"), ("10 s", "10"), ("30 s", "30")];
+                    let now = waits.iter().position(|(_, seconds)| *seconds == self.store.get("boot_wait")).unwrap_or(2);
+                    items.extend([
+                        Item::Heading("Boot menu"),
+                        Item::Choice("Wait time", waits.map(|(label, seconds)| (label, Act::BootWait(seconds))).to_vec(), now),
+                        Item::Note(if now == 0 { "Linux starts without asking. “Restart into Android” starts Android once." } else { "Then the system that was chosen last starts by itself." }),
+                    ]);
+                }
+                items
             }
             Page::System => {
                 let read = |file: &str, before: &str| self.sys.read(file).map_or(String::new(), |text| format!("{before}{}", text.trim_end_matches('\0')));
@@ -1771,6 +1785,7 @@ impl Settings {
             Act::AutoRotate(on) => self.keep("auto_rotate", if on { "on" } else { "off" }),
             Act::AutoSleep(minutes) => self.keep("auto_sleep", minutes),
             Act::AwakePlugged(on) => self.keep("awake_plugged", if on { "on" } else { "off" }),
+            Act::BootWait(seconds) => self.keep("boot_wait", seconds),
             Act::Koreader(on) => self.keep("documents", if on { "koreader" } else { "reader" }),
             Act::Week(day) => self.keep("week_start", day),
             Act::OpenLast(on) => self.keep("open_last", if on { "on" } else { "off" }),

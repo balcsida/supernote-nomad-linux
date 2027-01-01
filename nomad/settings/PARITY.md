@@ -67,6 +67,7 @@ State: **done**, **partly**, **not done** with the reason.
 | No-load shutdown | a power-saving switch (meaning not readable) | **not done**: unknown what it does |
 | Power menu | not looked up | **done**, ours: the power key held for a second and a half (`sleepd`) shows "Restart" and "Shut down" (`settings power`) |
 | Restart | restart with a question first | **done**: "Restart" (`restart`) and "Restart into Android" (`restart android`), each after a question |
+| Boot menu | not there | **done**, ours: "Wait time" under "Boot menu" on "Power": off, 3, 5, 10 or 30 seconds (`boot_wait=`), where the menu is switched on |
 | What a start opens | not looked up | **done**, ours: "Continue where I left off" under "At start", on unless switched off (`open_last=`); the home screen reads it when the tablet starts and opens the notebook or document that `notes` or `reader` opened last, in place of the recent files |
 
 ## Storage, system
