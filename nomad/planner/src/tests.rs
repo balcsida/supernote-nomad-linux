@@ -909,6 +909,37 @@ fn writing_under_the_list_begins_a_to_do() {
     }
 }
 
+#[test]
+fn an_event_is_written_by_hand_under_its_day() {
+    let day = NaiveDate::from_ymd_opt(2027, 3, 9).unwrap();
+    let mut tablet = Tablet::new(UPRIGHT, Page::Day(day));
+    tablet.app.reads = |ink| Some(format!("{} ways", ink.split('/').count()));
+    let (paper, _) = tablet.app.ink().unwrap();
+    let y = paper.y + paper.h - 100;
+    tablet.pen(&[(300, y), (500, y)], false);
+    assert_eq!(tablet.app.page(), &Page::Ink(app::Text::Event(day)));
+    tablet.pen(&[(300, y - 130), (500, y - 130)], false);
+    tablet.pen_press("Save");
+    // The event is there at once, and gets its title when the writing is read.
+    let Page::Form(file) = tablet.app.page().clone() else { panic!("{:?}", tablet.app.page()) };
+    for _ in 0..300 {
+        tablet.app.tick(&mut tablet.screen.canvas());
+        if tablet.app.store.event(&file).unwrap().title == "2 ways" {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    let form = tablet.app.store.event(&file).unwrap();
+    assert_eq!((form.title.as_str(), form.start.date()), ("2 ways", day));
+    // An empty sheet makes no event.
+    tablet.pen_press("Back");
+    let events = std::fs::read_dir(file.parent().unwrap()).unwrap().count();
+    tablet.pen(&[(300, y), (500, y)], false);
+    tablet.pen_press("Undo");
+    tablet.pen_press("Save");
+    assert_eq!((tablet.app.page(), std::fs::read_dir(file.parent().unwrap()).unwrap().count()), (&Page::Day(day), events));
+}
+
 /// With the real reader: PLANNER_NOTES names the folder of a `notes` built for this computer and
 /// NOMAD_READER the model's; without them nothing is tested here.
 #[test]
