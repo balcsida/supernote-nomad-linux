@@ -11,6 +11,7 @@ for f in brcmfmac43456-sdio.bin brcmfmac43456-sdio.clm_blob brcmfmac43456-sdio.t
   [ -s "$FW/$f" ] || { echo "add-firmware.sh: fw/brcm/$f is missing: copy it from your own tablet, see fw/README.md" >&2; exit 1; }
   cp "$FW/$f" "$T/root/lib/firmware/brcm/"
 done
+if [ -s "$FW/../custom_wf.bin" ]; then mkdir "$T/root/lib/firmware/rockchip"; cp "$FW/../custom_wf.bin" "$T/root/lib/firmware/rockchip/"; fi   # as in build.sh
 chmod -R u=rwX,go=rX "$T/root"
 unpack_bootimg --boot_img "$1" --out "$T/parts" --format mkbootimg > "$T/args"
 # The kernel unpacks one archive after the other, so the firmware is an archive of its own behind the first.
