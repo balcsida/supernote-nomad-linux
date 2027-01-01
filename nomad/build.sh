@@ -124,7 +124,7 @@ fi
 # image fits every unit.
 mkdir -p $O/rootfs/lib/firmware/rockchip
 if [ -s fw/custom_wf.bin ]; then cp fw/custom_wf.bin $O/rootfs/lib/firmware/rockchip/; else echo "build.sh: no fw/custom_wf.bin: the C screen driver will not work in this image (the Rust one does not need it)"; fi
-for m in gpio-rockchip fan53555 cpufreq-dt simple-mfd-i2c sy7636a-regulator sy7636a-hwmon panel-simple rockchip_ebc brcmfmac hci_uart uhid hidp $INPUT; do   # the ones init loads
+for m in gpio-rockchip fan53555 cpufreq-dt simple-mfd-i2c sy7636a-regulator sy7636a-hwmon panel-simple rockchip_ebc brcmfmac hci_uart uhid hidp rfcomm $INPUT; do   # the ones init loads
   grep -q "/$m\.ko" $O/rootfs/lib/modules/*/modules.dep || { echo "module missing: $m"; exit 1; }
 done
 # lz4: the kernel unpacks this on one core at the bootloader's CPU speed, and everything else waits for it. Measured

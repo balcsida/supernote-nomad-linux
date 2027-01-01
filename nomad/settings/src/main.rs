@@ -6,6 +6,7 @@
 //!     settings             the pages
 //!     settings power       the power menu (`power`)
 //!     settings get NAME    prints a kept setting (see `store`); `tz` is the time zone's rule
+//!     settings send FILE...    opens it where these files are sent over Bluetooth
 //!     settings sway        prints the lines for sway's configuration (how the screen is turned,
 //!                          a keyboard's layout)
 //!     settings apply       hands the kept screen settings to the screen driver and starts the
@@ -112,6 +113,8 @@ enum Page {
     Paired(String, String),
     /// A device that wants a code typed, or (`true`) compared with the one it shows: its name and the code.
     Pairing(String, String, bool),
+    /// The devices that the files which this program was started with can be sent to.
+    Send,
     Display,
     /// What the swipes along the strips beside the screen do, and the choice for one of them
     /// in one program (`ui::strips`).
@@ -145,6 +148,7 @@ impl Page {
             Page::Hidden => "Hidden network".into(),
             Page::Bluetooth => "Bluetooth".into(),
             Page::Paired(_, name) | Page::Pairing(name, ..) => name.clone(),
+            Page::Send => "Send".into(),
             Page::Display => "Display".into(),
             Page::Strips => "Side strips".into(),
             Page::Strip(_, swipe) => swipe_words(*swipe).2.into(),
@@ -211,6 +215,11 @@ enum Act {
     StopPairing,
     /// The other device shows the same code.
     Same,
+    /// Takes files from other devices; and the one that is asked about, by the question's number and its name.
+    Receive,
+    Take(String, String),
+    /// Sends the files to a device, by its ID and name.
+    Send(String, String),
     /// The layout of a keyboard's keys.
     Layout(&'static str),
     /// The day a week starts with in the planner.
@@ -411,6 +420,9 @@ enum Doing {
     /// With the device's name, and whether its code was compared already.
     Pair(String, bool),
     Reach(String),
+    /// How many lines of what it says were heard, and the name of the file that is on its way.
+    Receive(usize, Option<String>),
+    Send(String),
     Clock,
     /// With the account that was typed.
     Login(String),
@@ -521,6 +533,8 @@ pub struct Settings {
     /// How often a login has asked for the e-mailed code, and how many codes it was sent.
     asked: usize,
     sent: usize,
+    /// The files that `settings send` was given.
+    sending: Vec<String>,
     /// What a sync said it would do, for the page that lists it.
     changes: Vec<(String, String)>,
     /// The sync that runs by itself, if this program started it.
@@ -944,7 +958,7 @@ fn gather(sys: &System, store: &Store, page: &Page) -> Facts {
         let station = matches!(page, Page::Wifi | Page::Network(_)).then(|| scope.spawn(|| station(sys).unwrap_or_default()));
         let air = (*page == Page::Wifi && radio).then(|| scope.spawn(|| wifi::networks(&sys.run("iwctl", &["station", "wlan0", "get-networks", "rssi-dbms"]).text)));
         let known = (*page == Page::Wifi && radio).then(|| scope.spawn(|| wifi::known(&sys.run("iwctl", &["known-networks", "list"]).text)));
-        let devices = matches!(page, Page::Bluetooth | Page::Paired(..)).then(|| scope.spawn(|| if sys.exists(RADIO) { bluetooth::devices(&sys.run("settings", &["bluetooth", "list"]).text) } else { Vec::new() }));
+        let devices = matches!(page, Page::Bluetooth | Page::Paired(..) | Page::Send).then(|| scope.spawn(|| if sys.exists(RADIO) { bluetooth::devices(&sys.run("settings", &["bluetooth", "list"]).text) } else { Vec::new() }));
         // The cloud's own page says when the last sync was: one more question, after the first.
         let cloud = || {
             let status = status(sys, store);
@@ -1051,6 +1065,7 @@ impl Settings {
             looks: 0,
             asked: 0,
             sent: 0,
+            sending: Vec::new(),
             changes: Vec::new(),
             auto: None,
             turns: 1,
@@ -1079,6 +1094,14 @@ impl Settings {
         settings
     }
 
+    /// `settings send FILE...`: opens where these are sent over Bluetooth.
+    fn send(sys: System, store: Store, files: &[&str]) -> Self {
+        let mut settings = Self::new(sys, store);
+        settings.sending = files.iter().map(|file| file.to_string()).collect();
+        settings.open(Page::Send);
+        settings
+    }
+
     /// Whether Wi-Fi has joined a network and has its address, as last heard.
     fn joined(&self) -> bool {
         self.facts.station.as_deref().and_then(|show| wifi::property(show, "State")).as_deref() == Some("connected")
@@ -1086,7 +1109,7 @@ impl Settings {
 
     /// Asks the system what the page shows, on a thread of its own; `hear` takes the answer.
     fn ask_system(&mut self) {
-        if !matches!(self.page, Page::Wifi | Page::Network(_) | Page::Bluetooth | Page::Paired(..) | Page::Time | Page::Cloud | Page::Storage | Page::Battery | Page::Updates) {
+        if !matches!(self.page, Page::Wifi | Page::Network(_) | Page::Bluetooth | Page::Paired(..) | Page::Send | Page::Time | Page::Cloud | Page::Storage | Page::Battery | Page::Updates) {
             return;
         }
         (self.question, self.waiting) = (self.question + 1, self.waiting + 1);
@@ -1239,6 +1262,7 @@ impl Settings {
                 Item::Buttons(vec![("Join", Act::JoinHidden, true)]),
             ],
             Page::Bluetooth => self.bluetooth_items(),
+            Page::Send => self.send_items(),
             Page::Paired(id, name) => {
                 let device = self.devices().iter().find(|device| device.id == id);
                 let mut buttons = vec![("Forget", Act::Unpair(id.clone(), name.clone()), false)];
@@ -1570,8 +1594,27 @@ impl Settings {
         items.extend(devices.iter().filter(|device| !device.paired).map(|device| tap(device.icon, &device.name, "", Tail::None, Act::Pair(device.id.clone(), device.name.clone()))));
         items.extend([
             Item::Note("To add a device, switch on its pairing mode and search. On a phone or computer, open its Bluetooth settings."),
-            Item::Buttons(vec![("Search", Act::Search, true)]),
+            Item::Buttons(vec![("Search", Act::Search, true), ("Receive files", Act::Receive, false)]),
         ]);
+        items
+    }
+
+    fn send_items(&self) -> Vec<Item> {
+        let mut items = match &self.sending[..] {
+            [file] => vec![info("File", file.rsplit('/').next().unwrap_or(file))],
+            files => vec![info("Files", files.len().to_string())],
+        };
+        if !self.sys.exists(RADIO) {
+            items.extend([tap("", "Bluetooth", "", Tail::Switch(false), Act::BluetoothPower), Item::Empty("bluetooth-slash", "Bluetooth is off")]);
+            return items;
+        }
+        let Some(devices) = &self.facts.devices else { return items };
+        items.push(Item::Heading("Send to"));
+        let takers = items.len();
+        items.extend(devices.iter().filter(|device| device.paired && device.files).map(|device| tap(device.icon, &device.name, "", Tail::None, Act::Send(device.id.clone(), device.name.clone()))));
+        if items.len() == takers {
+            items.extend([Item::Empty("device-mobile", "No device to send to"), Item::Note("Pair a phone or computer under Bluetooth first. An iPhone takes no files over Bluetooth.")]);
+        }
         items
     }
 
@@ -1604,6 +1647,10 @@ impl Settings {
             Some((Doing::Bluetooth(true), _)) => "Turning Bluetooth on…".into(),
             Some((Doing::Bluetooth(false), _)) => "Turning Bluetooth off…".into(),
             Some((Doing::Search, _)) => "Looking for devices…".into(),
+            Some((Doing::Receive(_, None), _)) if self.ask.is_some() => String::new(),
+            Some((Doing::Receive(_, None), _)) => "Waiting for files. Send them from the other device now.".into(),
+            Some((Doing::Receive(_, Some(file)), _)) => format!("Receiving “{file}”…"),
+            Some((Doing::Send(name), _)) => format!("Sending to {name}…"),
             // The page with the code says what to do.
             Some((Doing::Pair(..), _)) if matches!(self.page, Page::Pairing(..)) => String::new(),
             Some((Doing::Pair(name, _), _)) => format!("Pairing with {name}…"),
@@ -1677,11 +1724,11 @@ impl Settings {
 
     /// Does what a touch asked for, after the question if `sure` has one for it.
     fn act(&mut self, act: Act) {
-        // A search is over when something else is asked for.
-        if matches!(act, Act::BluetoothPower | Act::Pair(..) | Act::Reach(..)) && matches!(self.job, Some((Doing::Search, _))) {
+        // A search, or the wait for files, is over when something else is asked for.
+        if matches!(act, Act::BluetoothPower | Act::Search | Act::Receive | Act::Pair(..) | Act::Reach(..)) && matches!(self.job, Some((Doing::Search | Doing::Receive(_, None), _))) {
             self.leave();
         }
-        let starts = matches!(act, Act::BluetoothPower | Act::Search | Act::Pair(..) | Act::Reach(..) | Act::WifiPower | Act::Connect(_) | Act::JoinTyped | Act::JoinHidden | Act::NetworkTime | Act::Login | Act::Logout | Act::Reading(_) | Act::Cloud(_) | Act::CheckUpdates | Act::Upgrade);
+        let starts = matches!(act, Act::BluetoothPower | Act::Search | Act::Pair(..) | Act::Reach(..) | Act::Receive | Act::Send(..) | Act::WifiPower | Act::Connect(_) | Act::JoinTyped | Act::JoinHidden | Act::NetworkTime | Act::Login | Act::Logout | Act::Reading(_) | Act::Cloud(_) | Act::CheckUpdates | Act::Upgrade);
         if starts && self.job.is_some() {
             self.said = "Still busy. Try again in a moment.".into();
             return;
@@ -1782,6 +1829,19 @@ impl Settings {
                     job.send("yes");
                 }
                 return self.open(Page::Bluetooth);
+            }
+            // As long as the page is open; the time is only there so that it ends at all.
+            Act::Receive => self.bluetooth(&["receive"], 3600, Doing::Receive(0, None)),
+            Act::Take(number, name) => {
+                if let Some((Doing::Receive(_, file), job)) = &mut self.job {
+                    *file = Some(name);
+                    job.send(&format!("yes {number}"));
+                }
+            }
+            Act::Send(id, name) => {
+                let files = std::mem::take(&mut self.sending);
+                self.bluetooth(&[&["send", &id][..], &files.iter().map(String::as_str).collect::<Vec<_>>()].concat(), 3600, Doing::Send(name));
+                self.sending = files;
             }
             Act::Layout(name) => {
                 self.keep("keyboard_layout", name);
@@ -1989,6 +2049,9 @@ impl Settings {
         if !output.ok {
             log("a program failed", &output);
         }
+        if matches!(doing, Doing::Receive(..)) {
+            self.ask.take_if(|(_, act)| matches!(act, Act::Take(..)));
+        }
         // After a sync the cloud's state is looked at for what to say; after anything else,
         // the page that is shown at the end.
         let synced = matches!(doing, Doing::Cloud(false));
@@ -2024,6 +2087,12 @@ impl Settings {
             }
             (Doing::Reach(_), true) => String::new(),
             (Doing::Reach(name), false) => format!("Could not connect to {name}. Check that it is on and nearby, then try again."),
+            // It was waiting, and its hour is over.
+            (Doing::Receive(1.., None), _) => String::new(),
+            (Doing::Receive(_, Some(file)), _) => format!("“{file}” did not arrive. Send it again."),
+            (Doing::Receive(0, None), _) => "Files cannot be received. Turn Bluetooth off and on, then try again.".into(),
+            (Doing::Send(name), true) => format!("Sent to {name}."),
+            (Doing::Send(name), false) => format!("Could not send to {name}. Check that it is nearby, accept the file there and try again."),
             (Doing::Clock, true) => "The clock is set.".into(),
             (Doing::Clock, false) => NO_CONNECTION.into(),
             (Doing::Login(account), true) => {
@@ -2146,10 +2215,35 @@ impl Settings {
         Layout { places, starts, sheet, beside, side, keys, pager }
     }
 
-    /// What does not go on without its page: a login that waits for its code, a search, a pairing.
+    /// What does not go on without its page: a login that waits for its code, a search, a pairing, a wait for files
+    /// (but one that is on its way still comes).
     fn leave(&mut self) {
-        if matches!(self.job, Some((Doing::Login(_) | Doing::Search | Doing::Pair(..), _))) {
+        if matches!(self.job, Some((Doing::Login(_) | Doing::Search | Doing::Pair(..) | Doing::Receive(_, None) | Doing::Send(_), _))) {
             self.job.take().into_iter().for_each(|(_, job)| job.stop());
+        }
+    }
+
+    /// A question was answered with no. Only one of them waits to hear that.
+    fn let_be(&mut self, act: Act) {
+        if let (Act::Take(number, _), Some((_, job))) = (act, &mut self.job) {
+            job.send(&format!("no {number}"));
+        }
+    }
+
+    /// One more line of what `settings bluetooth receive` says.
+    fn hear_of_file(&mut self, line: &str, file: &mut Option<String>) {
+        match line.splitn(5, '\t').collect::<Vec<_>>()[..] {
+            ["ask", number, size, who, name] => {
+                let size = size.parse().ok().filter(|size| *size > 0).map_or(String::new(), |size: u64| format!(", {}", self::size(size.div_ceil(1024))));
+                self.said.clear();
+                self.ask = Some((("Receive this file?".into(), format!("“{name}” from {who}{size}."), "Receive"), Act::Take(number.into(), name.into())));
+            }
+            ["got", folder, name] => (*file, self.said) = (None, format!("Received “{name}”. It is in {folder}.")),
+            ["lost", name] => {
+                self.ask.take_if(|(_, act)| matches!(act, Act::Take(..)));
+                (*file, self.said) = (None, format!("“{name}” did not arrive. Send it again."));
+            }
+            _ => {}
         }
     }
 
@@ -2157,9 +2251,7 @@ impl Settings {
     fn tapped(&mut self, width: i32, height: i32, at: (i32, i32)) {
         // A question takes every touch: its last button goes ahead, anything else lets it be.
         if let Some((_, act)) = self.ask.take() {
-            if self.hot.ask.last().is_some_and(|yes| yes.contains(at)) {
-                self.act(act);
-            }
+            if self.hot.ask.last().is_some_and(|yes| yes.contains(at)) { self.act(act) } else { self.let_be(act) }
             return;
         }
         self.said.clear();
@@ -2363,7 +2455,7 @@ impl App for Settings {
         let (layout, last) = (self.layout(canvas.width(), canvas.height()), self.fields.len().checked_sub(1));
         match (key, last) {
             // A question: Esc lets it be, Enter goes ahead.
-            (Key::Escape, _) if self.ask.is_some() => self.ask = None,
+            (Key::Escape, _) if self.ask.is_some() => self.ask.take().into_iter().for_each(|(_, act)| self.let_be(act)),
             (Key::Enter, _) if self.ask.is_some() => self.ask.take().into_iter().for_each(|(_, act)| self.act(act)),
             _ if self.ask.is_some() => return,
             (Key::Escape, _) => self.go_back(),
@@ -2433,7 +2525,7 @@ impl App for Settings {
             Page::Wifi if self.looks > 0 => Some(Duration::from_secs(4)),
             Page::Wifi if self.radio => Some(Duration::from_secs(15)),
             // A device comes and goes by itself.
-            Page::Bluetooth | Page::Paired(..) if self.sys.exists(RADIO) => Some(Duration::from_secs(15)),
+            Page::Bluetooth | Page::Paired(..) | Page::Send if self.sys.exists(RADIO) => Some(Duration::from_secs(15)),
             Page::Time | Page::Battery => Some(Duration::from_secs(20)),
             // Installed by a script that an earlier run of this program has started.
             Page::Updates if self.facts.upgrading == Some(true) => Some(Duration::from_secs(5)),
@@ -2448,14 +2540,22 @@ impl App for Settings {
         let out = self.waiting > 0;
         let mut new = self.hear();
         match self.job.take() {
-            Some((doing, mut job)) => match job.done() {
+            Some((mut doing, mut job)) => match job.done() {
                 Some(output) => {
                     self.finished(doing, output);
                     new = true;
                 }
                 None => {
-                    // A login that waits for the e-mailed code says "code", again after a wrong one.
                     let so_far = job.so_far();
+                    // Only whole lines. Each asks, or says how it ended, once.
+                    if let Doing::Receive(heard, file) = &mut doing {
+                        for line in so_far.split_inclusive('\n').skip(*heard).filter(|line| line.ends_with('\n')) {
+                            self.hear_of_file(line.trim_end_matches('\n'), file);
+                            *heard += 1;
+                            new = true;
+                        }
+                    }
+                    // A login that waits for the e-mailed code says "code", again after a wrong one.
                     let asked = so_far.lines().filter(|line| line.trim() == "code").count();
                     let login = matches!(doing, Doing::Login(_));
                     // A pairing may say a code to type, and another one when it begins anew; a search says
@@ -2486,6 +2586,10 @@ impl App for Settings {
                     }
                     // Only now: the page of an upgrade depends on the job.
                     self.job = Some((doing, job));
+                    // A file that came after its page was left was the last.
+                    if self.page != Page::Bluetooth && self.ask.is_none() && matches!(self.job, Some((Doing::Receive(_, None), _))) {
+                        self.leave();
+                    }
                     if new {
                         self.load();
                     }
@@ -2555,6 +2659,14 @@ fn main() {
                 std::process::exit(1);
             }
         }
+        // What Home runs for the files that are ticked there.
+        ["send", ref files @ ..] if !files.is_empty() => {
+            ui::text::warm();
+            if let Err(e) = ui::window::run(Settings::send(sys, store, files), "Settings", "settings") {
+                eprintln!("settings: {e}");
+                std::process::exit(1);
+            }
+        }
         ["power"] => {
             ui::text::warm();
             if let Err(e) = ui::window::run(power::Menu::new(sys), "Power", "power") {
@@ -2586,7 +2698,7 @@ fn main() {
         ["status"] => print!("{}", for_shutter(&sys, &store)),
         ["wifi", turn @ ("on" | "off")] => std::process::exit(!wifi_power(&sys, &mut store, turn == "on") as i32),
         ["bluetooth", turn @ ("on" | "off")] => std::process::exit(!bluetooth_power(&sys, &mut store, turn == "on") as i32),
-        ["bluetooth", ref rest @ ..] => std::process::exit(bluetooth::command(rest)),
+        ["bluetooth", ref rest @ ..] => std::process::exit(bluetooth::command(rest, &sys.files)),
         // A name as the file has them: nothing that could begin a line of its own.
         ["set", name, value] if !name.is_empty() && name.chars().all(|letter| letter.is_ascii_alphanumeric() || letter == '_') => {
             if let Err(e) = store.set(name, value) {
@@ -2595,7 +2707,7 @@ fn main() {
             }
         }
         _ => {
-            eprintln!("usage: settings | settings power | settings first [again] | settings get NAME | settings set NAME VALUE | settings sway | settings apply | settings sync | settings status | settings wifi on|off | settings bluetooth on|off|list|search|pair ID|connect ID|disconnect ID|forget ID");
+            eprintln!("usage: settings | settings send FILE... | settings power | settings first [again] | settings get NAME | settings set NAME VALUE | settings sway | settings apply | settings sync | settings status | settings wifi on|off | settings bluetooth on|off|list|search|pair ID|connect ID|disconnect ID|forget ID|send ID FILE...|receive");
             std::process::exit(2);
         }
     }
