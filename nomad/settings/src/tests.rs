@@ -151,7 +151,7 @@ R=${0%/*}/..; B=$R/bt
 shift
 echo "$*" >> "$B/log"
 [ -e "$R/sys/class/bluetooth/hci0" ] || { echo "settings: bluetooth: Bluetooth is off" >&2; exit 1; }
-to() { while IFS='	' read -r state id icon name; do [ "$id" = "$1" ] && state=$2; [ "$state" = gone ] || printf '%s\t%s\t%s\t%s\n' "$state" "$id" "$icon" "$name"; done < "$B/list" > "$B/new"; /bin/mv "$B/new" "$B/list"; }
+to() { while IFS='	' read -r state id icon files name; do [ "$id" = "$1" ] && state=$2; [ "$state" = gone ] || printf '%s\t%s\t%s\t%s\t%s\n' "$state" "$id" "$icon" "$files" "$name"; done < "$B/list" > "$B/new"; /bin/mv "$B/new" "$B/list"; }
 case "$1" in
 list) /bin/cat "$B/list" ;;
 search) echo $$ > "$B/running"; /bin/cat "$B/list"; echo end; /bin/sleep 0.05
@@ -163,6 +163,9 @@ pair) echo $$ > "$B/running"
 connect) [ -e "$B/away" ] && { echo "settings: bluetooth: org.bluez.Error.Failed: br-connection-page-timeout" >&2; exit 1; }; to "$2" connected ;;
 disconnect) to "$2" paired ;;
 forget) to "$2" gone ;;
+send) [ -e "$B/away" ] && exit 1; exit 0 ;;
+receive) echo $$ > "$B/running"; echo ready; n=0; while read -r name; do n=$((n + 1)); printf 'ask\t%s\t2300000\tPhone\t%s\n' $n "$name"; read -r said <&3; echo "$said" >> "$B/said"; [ "$said" = "yes $n" ] || continue
+    while [ ! -e "$B/whole" ]; do /bin/sleep 0.01; done; /bin/rm "$B/whole"; printf 'got\tDocument\t%s\n' "$name"; done 3<&0 < "$B/files"; exec /bin/sleep 5 ;;
 *) exit 2 ;;
 esac
 "#;
@@ -296,7 +299,7 @@ impl Tablet {
             ("iwd/pass/Cafe Corner 2", "\n"),
             ("iwd/pass/Cellar", "deep down 9\n"),
             ("bt/list", ""),
-            ("bt/air", "found\tdev_01\tkeyboard\tDesk keyboard\nfound\tdev_02\tkeyboard\tWireless Mechanical Keyboard with Numbers, No. 2\nfound\tdev_03\tdevice-mobile\tPhone\n"),
+            ("bt/air", "found\tdev_01\tkeyboard\t-\tDesk keyboard\nfound\tdev_02\tkeyboard\t-\tWireless Mechanical Keyboard with Numbers, No. 2\nfound\tdev_03\tdevice-mobile\tfiles\tPhone\n"),
             ("bt/codes", ""),
             ("sys/devices/platform/fdec0000.ebc/redraw_delay", "234\n"),
             ("sys/devices/platform/fdec0000.ebc/dithering_method", "2\n"),
@@ -738,7 +741,7 @@ fn bluetooth_is_off_until_it_is_switched_on_and_has_started() {
     tablet.tap("Bluetooth");
     tablet.wait();
     assert_eq!((tablet.app.said.as_str(), tablet.app.store.get("bluetooth"), tablet.row("Bluetooth").2, tablet.icon("Bluetooth")), ("", "on", Tail::Switch(true), "bluetooth"));
-    assert_eq!(tablet.labels(), ["Bluetooth", "Search"]);
+    assert_eq!(tablet.labels(), ["Bluetooth", "Search", "Receive files"]);
     tablet.shot("bluetooth-none");
     // Off again, by the switch and by the command.
     tablet.tap("Bluetooth");
@@ -768,7 +771,7 @@ fn a_keyboard_is_found_paired_left_and_forgotten() {
         panic!("it never came: {what}, but {:?}", tablet.app.words());
     };
     until(&mut tablet, "the devices", &|tablet| tablet.labels().contains(&"Desk keyboard"));
-    assert_eq!(tablet.labels(), ["Bluetooth", "Desk keyboard", LONG, "Phone", "Search"]);
+    assert_eq!(tablet.labels(), ["Bluetooth", "Desk keyboard", LONG, "Phone", "Search", "Receive files"]);
     tablet.shot("bluetooth-found");
     // The same list again draws nothing.
     let mut canvas = tablet.screen.canvas();
@@ -838,7 +841,7 @@ fn a_keyboard_is_found_paired_left_and_forgotten() {
     assert!(!tablet.file("bt/log").contains("forget"));
     tablet.tap("Forget");
     tablet.answer(true);
-    assert_eq!((&tablet.app.page, tablet.labels()), (&Page::Bluetooth, vec!["Bluetooth", "Search"]));
+    assert_eq!((&tablet.app.page, tablet.labels()), (&Page::Bluetooth, vec!["Bluetooth", "Search", "Receive files"]));
     assert_eq!(tablet.file("bt/log").lines().last(), Some("list"));
     assert!(tablet.file("bt/log").contains("forget dev_01\n"));
 }
@@ -847,7 +850,7 @@ fn a_keyboard_is_found_paired_left_and_forgotten() {
 fn a_phone_is_paired_once_its_code_is_compared() {
     let mut tablet = Tablet::new();
     fs::create_dir_all(tablet.root.join("sys/class/bluetooth/hci0")).unwrap();
-    fs::write(tablet.root.join("bt/list"), "found\tdev_03\tdevice-mobile\tPhone\n").unwrap();
+    fs::write(tablet.root.join("bt/list"), "found\tdev_03\tdevice-mobile\tfiles\tPhone\n").unwrap();
     fs::write(tablet.root.join("bt/same"), "012345\n").unwrap();
     tablet.tap("Bluetooth");
     let compared = |tablet: &mut Tablet| {
@@ -869,6 +872,66 @@ fn a_phone_is_paired_once_its_code_is_compared() {
     // Nothing to connect to: it can only be forgotten.
     tablet.tap("Phone");
     assert_eq!((tablet.value("State"), tablet.labels()), ("Paired", vec!["State", "Forget"]));
+}
+
+#[test]
+fn files_come_only_after_a_yes() {
+    let mut tablet = Tablet::new();
+    fs::create_dir_all(tablet.root.join("sys/class/bluetooth/hci0")).unwrap();
+    fs::write(tablet.root.join("bt/files"), "Spam.pdf\nPlan.pdf\nMap.pdf\n").unwrap();
+    tablet.tap("Bluetooth");
+    let ask = |tablet: &mut Tablet, name: &str| {
+        let line = format!("Phone\t{name}\n");
+        soon(name, || tablet.app.job.as_ref().is_some_and(|(_, job)| job.so_far().contains(&line)));
+        tablet.tick();
+        let text = &tablet.app.ask.as_ref().expect("a question").0.1;
+        assert_eq!(*text, format!("“{name}” from Phone, 2 MB."));
+    };
+    tablet.tap("Receive files");
+    ask(&mut tablet, "Spam.pdf");
+    tablet.shot("bluetooth-receive");
+    // Put away with Escape, as with "Cancel": the other side hears no, and the next may ask.
+    tablet.app.typed(&mut tablet.screen.canvas(), Key::Escape);
+    ask(&mut tablet, "Plan.pdf");
+    tablet.answer(true);
+    assert_eq!((tablet.app.message().as_str(), tablet.file("bt/said").lines().next()), ("Receiving “Plan.pdf”…", Some("no 1")));
+    // It still comes when its page is left.
+    tablet.tap("Display");
+    assert!(tablet.app.job.is_some());
+    tablet.tap("Bluetooth");
+    fs::write(tablet.root.join("bt/whole"), "").unwrap();
+    ask(&mut tablet, "Map.pdf");
+    assert_eq!(tablet.app.said, "");
+    tablet.answer(false);
+    soon("the answers", || tablet.file("bt/said") == "no 1\nyes 2\nno 3\n");
+    // With no file on its way the wait ends with the page.
+    tablet.tap("Display");
+    assert!(tablet.app.job.is_none());
+}
+
+#[test]
+fn files_are_sent_to_what_takes_them() {
+    let mut tablet = Tablet::new();
+    fs::create_dir_all(tablet.root.join("sys/class/bluetooth/hci0")).unwrap();
+    fs::write(tablet.root.join("bt/list"), "paired\tdev_01\tkeyboard\t-\tDesk keyboard\npaired\tdev_03\tdevice-mobile\tfiles\tPhone\nfound\tdev_04\tlaptop\tfiles\tNot paired\n").unwrap();
+    let open = |tablet: &Tablet, files: &[&str]| Settings::send(System::at(&tablet.root, tablet.root.join("bin")), Store::open(tablet.root.join("cache/mainline/settings")), files);
+    tablet.app = open(&tablet, &["/files/Document/My plan.pdf"]);
+    tablet.app.settle();
+    tablet.shot("bluetooth-send");
+    assert_eq!((tablet.value("File"), tablet.labels()), ("My plan.pdf", vec!["File", "Phone"]));
+    tablet.tap("Phone");
+    tablet.wait();
+    assert_eq!((tablet.app.said.as_str(), tablet.file("bt/log").lines().filter(|line| line.starts_with("send")).collect::<Vec<_>>()), ("Sent to Phone.", vec!["send dev_03 /files/Document/My plan.pdf"]));
+    // Out of reach: said, and it can be tried again.
+    fs::write(tablet.root.join("bt/away"), "").unwrap();
+    tablet.tap("Phone");
+    tablet.wait();
+    assert!(tablet.app.said.starts_with("Could not send to Phone.") && tablet.labels().contains(&"Phone"));
+    // Nothing that takes files.
+    fs::write(tablet.root.join("bt/list"), "").unwrap();
+    tablet.app = open(&tablet, &["/a", "/b"]);
+    tablet.app.settle();
+    assert_eq!((tablet.value("Files"), tablet.labels()), ("2", vec!["Files"]));
 }
 
 #[test]

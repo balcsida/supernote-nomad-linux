@@ -1,14 +1,15 @@
 #!/bin/sh
 # Starts Bluetooth: the chip's driver, which hands it its firmware, then BlueZ and the sound for headphones. `bluetooth
-# off` stops them, and the chip has no power any more. Done twice it does nothing. Settings runs it for the switch on its
+# off` stops them and the program for files, which Settings starts, and the chip has no power any more. Done twice it does nothing. Settings runs it for the switch on its
 # Bluetooth page, and local.d/nomad.start at every start once it was switched on there; until then nothing of it is loaded.
-#   settings bluetooth list | search | pair ID | connect ID | disconnect ID | forget ID        what the page runs
+#   settings bluetooth list | search | pair ID | connect ID | disconnect ID | forget ID | send ID FILE... | receive
 #   bluetoothctl show                                                                           BlueZ's own tool
 export PATH=/usr/local/bin:/sbin:/bin:/usr/sbin:/usr/bin
 S=/cache/mainline/bluetooth   # where BlueZ keeps its devices (conf.d/bluetooth)
 log() { echo "bluetooth: $*" >&2; }
 off() {
   rc-service bluetooth stop   # and with it bluealsa, which needs it
+  pkill -x obexd
   modprobe -r hci_uart 2> /dev/null
   rm -f $S/starting
   ! [ -e /sys/class/bluetooth/hci0 ]
@@ -19,8 +20,8 @@ mkdir -p $S && chmod 700 $S
 # There until the chip has answered: if the tablet hangs before that, the next start does without Bluetooth.
 : > $S/starting; sync $S/starting
 echo "nomad: loading hci_uart" > /dev/kmsg
-# uhid and hidp are how the keys and moves of low-energy and of classic keyboards and mice come in.
-modprobe uhid; modprobe hidp; modprobe hci_uart
+# uhid and hidp are how the keys and moves of low-energy and of classic keyboards and mice come in, rfcomm how files do.
+modprobe uhid; modprobe hidp; modprobe rfcomm; modprobe hci_uart
 for n in $(seq 50); do [ -e /sys/class/bluetooth/hci0 ] && break; sleep 0.1; done
 [ -e /sys/class/bluetooth/hci0 ] || { log "no radio; see dmesg | grep -iE 'bluetooth|hci|fe650000'"; off; exit 1; }
 
