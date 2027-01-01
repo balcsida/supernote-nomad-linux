@@ -82,6 +82,8 @@ choice and an empty page's line are centred.
   beside it is touched.
 - `notice`: what just happened, one line, gone with the next touch.
 - `empty`: a page with nothing yet says so and how to begin.
+- The keyboard (`ui::Keyboard`) has the letters as the layout chosen in Settings has them. What can only be a
+  number (a page, a date, a time) is typed into a `Field::numbers`, and the keyboard is digits alone.
 
 A screen is made of these. If one is missing, draw it in your program in the same measures
 (`MARGIN`, `ROW`, `RULE`, `EDGE`, `RADIUS`) and say so, so that it can move here.

@@ -224,9 +224,10 @@ impl Reader {
         let kept = store::load(folder, &file);
         let sync = Account::load(folder.parent().unwrap_or(folder)).filter(|_| !matches!(doc, Doc::None)).map(|account| Sync::new(account, file.clone()));
         let due = sync.is_some().then(Instant::now);
-        let mut field = Field::new();
+        let (mut field, mut keyboard) = (Field::numbers(""), Keyboard::new());
         field.limit = 6;
-        Self { file, folder: folder.to_path_buf(), kept, doc, title, contents, sheets: Vec::new(), size: (0, 0), at: 0, step: 0, screen: Screen::Bar, pages: HashMap::new(), asked: None, bare: None, ahead: None, onward: true, field, keyboard: Keyboard::new(), spots: Vec::new(), pen: None, open: true, locked, visit: None, words: Vec::new(), lines: Vec::new(), keep: Excerpt::keep, said: "", sync, due, contact: None, there: None, leave: sync::leave }
+        keyboard.suit(&field);
+        Self { file, folder: folder.to_path_buf(), kept, doc, title, contents, sheets: Vec::new(), size: (0, 0), at: 0, step: 0, screen: Screen::Bar, pages: HashMap::new(), asked: None, bare: None, ahead: None, onward: true, field, keyboard, spots: Vec::new(), pen: None, open: true, locked, visit: None, words: Vec::new(), lines: Vec::new(), keep: Excerpt::keep, said: "", sync, due, contact: None, there: None, leave: sync::leave }
     }
 
     fn pages(&self) -> usize {
@@ -561,7 +562,6 @@ impl Reader {
     fn number(&mut self, key: Key) {
         match key {
             Key::Enter => self.act(Act::Typed),
-            Key::Char(letter) if !letter.is_ascii_digit() => {}
             key => drop(self.field.key(key)),
         }
     }

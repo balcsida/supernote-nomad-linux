@@ -3,9 +3,10 @@
 //!
 //! Three sets of keys under a row of digits: letters, signs (every sign of a US keyboard, the
 //! rarer ones with shift) and accented letters. Shift stays on until it is touched again: on
-//! e-ink every change of the keys is a redraw of all of them.
+//! e-ink every change of the keys is a redraw of all of them. The letters lie as the layout
+//! chosen in Settings has them ([`LAYOUTS`]). For a field of numbers there are only digits.
 
-use crate::{kit, Align, Canvas, Rect, BLACK, BODY, SMALL, WHITE};
+use crate::{kit, strips, Align, Canvas, Field, Rect, BLACK, BODY, SMALL, WHITE};
 
 /// What a touch on the keyboard means, or a key of a real one ([`crate::typed`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -48,24 +49,47 @@ enum Cap {
 }
 
 const DIGITS: &str = "1234567890";
-const LETTERS: [&str; 3] = ["qwertyuiop", "asdfghjkl", "zxcvbnm"];
-const ACCENTS: [&str; 3] = ["áéíóöőúüűä", "ßàèçñâêîô", "ûëïøåæœ"];
-const SIGNS: [&str; 3] = ["!@#$%&*()-", "_+=/:;'\"?", ",<>[]{}"];
+/// The layouts there are: the name, what xkb and the setting `keyboard_layout` call it, and the
+/// letters with the digits over them, 10 to 12 to the longest row. The first holds until another
+/// is chosen.
+pub const LAYOUTS: [(&str, &str, [&str; 4]); 2] = [
+    ("English (US)", "us", [DIGITS, "qwertyuiop", "asdfghjkl", "zxcvbnm"]),
+    // As on the real one, but for the "ó", which has no room behind the "ü".
+    ("Hungarian", "hu", ["1234567890öü", "qwertzuiopőú", "asdfghjkléáű", "íyxcvbnmó"]),
+];
+const ACCENTS: [&str; 4] = [DIGITS, "áéíóöőúüűä", "ßàèçñâêîô", "ûëïøåæœ"];
+const SIGNS: [&str; 4] = [DIGITS, "!@#$%&*()-", "_+=/:;'\"?", ",<>[]{}"];
 /// The first row of signs with shift.
 const MORE_SIGNS: &str = "^~`\\|€£§°…";
 
 #[derive(Clone, Debug, Default)]
 pub struct Keyboard {
+    /// Which of [`LAYOUTS`].
+    layout: usize,
     set: Set,
     shift: bool,
+    /// Only digits and these signs, as in [`Field::numbers`].
+    numbers: Option<&'static str>,
+}
+
+/// Which of [`LAYOUTS`] the settings text `settings` says.
+fn chosen(settings: &str) -> usize {
+    let said = strips::kept(settings, "keyboard_layout");
+    LAYOUTS.iter().position(|(_, layout, _)| Some(*layout) == said).unwrap_or(0)
 }
 
 impl Keyboard {
+    /// A keyboard of the layout that is chosen now.
     pub fn new() -> Self {
-        Self::default()
+        Self { layout: chosen(&strips::settings()), ..Self::default() }
     }
 
-    /// The rows from the top: each key and its width in twentieths of the keyboard's.
+    /// Has the keys that `field` takes; to be called when typing goes to another field.
+    pub fn suit(&mut self, field: &Field) {
+        self.numbers = field.numbers;
+    }
+
+    /// The rows from the top: each key and its width in 120ths of the keyboard's.
     fn rows(&self) -> Vec<Vec<(Cap, i32)>> {
         let upper = |letter: char| {
             let mut upper = letter.to_uppercase();
@@ -76,36 +100,50 @@ impl Keyboard {
             }
         };
         let rows = match (self.set, self.shift) {
-            (Set::Letters, _) => LETTERS,
+            (Set::Letters, _) => LAYOUTS[self.layout].2,
             (Set::Accents, _) => ACCENTS,
             (Set::Signs, false) => SIGNS,
-            (Set::Signs, true) => [MORE_SIGNS, SIGNS[1], SIGNS[2]],
+            (Set::Signs, true) => [DIGITS, MORE_SIGNS, SIGNS[2], SIGNS[3]],
         };
-        let keys = |row: &str| row.chars().map(|letter| (Cap::Char(upper(letter)), 2)).collect::<Vec<_>>();
+        // The longest row fills the width; what a shorter one leaves is shared by its two sides.
+        let wide = 120 / rows.map(|row| row.chars().count() as i32).into_iter().fold(10, i32::max);
+        let beside = |row: &str| (120 - wide * row.chars().count() as i32) / 2;
+        let keys = |row: &str| row.chars().map(|letter| (Cap::Char(upper(letter)), wide)).collect::<Vec<_>>();
         let around = |left: (Cap, i32), row: &str, right: (Cap, i32)| [vec![left], keys(row), vec![right]].concat();
         // The keys that lead to another set say where they lead; from there, back to letters.
         let to = |set| Cap::To(if self.set == set { Set::Letters } else { set });
         vec![
-            keys(DIGITS),
             keys(rows[0]),
-            around((Cap::Gap, (20 - 2 * rows[1].chars().count() as i32) / 2), rows[1], (Cap::Gap, 0)),
-            around((Cap::Shift, 3), rows[2], (Cap::Backspace, 3)),
-            vec![(to(Set::Signs), 3), (to(Set::Accents), 3), (Cap::Char(' '), 8), (Cap::Char('.'), 2), (Cap::Enter, 4)],
+            keys(rows[1]),
+            around((Cap::Gap, beside(rows[2])), rows[2], (Cap::Gap, 0)),
+            around((Cap::Shift, beside(rows[3])), rows[3], (Cap::Backspace, beside(rows[3]))),
+            vec![(to(Set::Signs), 18), (to(Set::Accents), 18), (Cap::Char(' '), 48), (Cap::Char('.'), 12), (Cap::Enter, 24)],
         ]
     }
 
     /// Every key with its box inside `rect`; together they cover it but for the gaps.
     fn keys(&self, rect: Rect) -> Vec<(Cap, Rect)> {
-        let rows = self.rows();
-        let count = rows.len() as i32;
+        // From `left` to `right` in 120ths of the width, from row `top` to row `bottom` of `count`.
+        let place = |(left, right): (i32, i32), (top, bottom): (i32, i32), count: i32| {
+            let (x, y) = (rect.x + rect.w * left / 120, rect.y + rect.h * top / count);
+            Rect::new(x, y, rect.x + rect.w * right / 120 - x, rect.y + rect.h * bottom / count - y)
+        };
         let mut keys = Vec::new();
-        for (row, caps) in rows.into_iter().enumerate() {
-            let (top, bottom) = (rect.y + rect.h * row as i32 / count, rect.y + rect.h * (row as i32 + 1) / count);
-            let mut units = 0;
-            for (cap, width) in caps {
-                let (left, right) = (rect.x + rect.w * units / 20, rect.x + rect.w * (units + width) / 20);
-                keys.push((cap, Rect::new(left, top, right - left, bottom - top)));
-                units += width;
+        if let Some(signs) = self.numbers {
+            // As on a telephone, the signs beside the 0; at the right two keys of two rows each.
+            let sign = |n| signs.chars().nth(n).map_or(Cap::Gap, Cap::Char);
+            let caps = DIGITS.chars().take(9).map(Cap::Char).chain([sign(0), Cap::Char('0'), sign(1)]);
+            keys.extend((0..).zip(caps).map(|(n, cap)| (cap, place((n % 3 * 30, n % 3 * 30 + 30), (n / 3, n / 3 + 1), 4))));
+            keys.extend([(Cap::Backspace, place((90, 120), (0, 2), 4)), (Cap::Enter, place((90, 120), (2, 4), 4))]);
+        } else {
+            let rows = self.rows();
+            let count = rows.len() as i32;
+            for (row, caps) in (0..).zip(rows) {
+                let mut units = 0;
+                for (cap, width) in caps {
+                    keys.push((cap, place((units, units + width), (row, row + 1), count)));
+                    units += width;
+                }
             }
         }
         keys.retain(|(cap, _)| *cap != Cap::Gap);
@@ -202,13 +240,18 @@ mod tests {
 
     #[test]
     fn keys_are_large_apart_and_inside() {
+        let hungarian = Keyboard { layout: 1, ..Keyboard::default() };
+        let sets = [Set::Letters, Set::Signs, Set::Accents].map(|set| Keyboard { set, ..Keyboard::default() });
+        let numbers = ["", ":", "-."].map(|signs| Keyboard { numbers: Some(signs), ..Keyboard::default() });
         for area in [BOX, Rect::new(0, 804, 1872, 600), Rect::new(13, 7, 701, 333)] {
-            for set in [Set::Letters, Set::Signs, Set::Accents] {
-                let keys = Keyboard { set, shift: false }.keys(area);
+            for keyboard in sets.iter().chain(&numbers).chain([&hungarian]) {
+                let keys = keyboard.keys(area);
+                // On the Nomad a key is at least 11 mm wide and 10 mm high (a millimetre is 11.8
+                // pixels); with twelve in a row, as Hungarian needs, 9.9 mm wide.
+                let least = if keyboard.layout == 1 { 117 } else { 130 };
                 for (i, (cap, a)) in keys.iter().enumerate() {
                     assert!(a.x >= area.x && a.y >= area.y && a.x + a.w <= area.x + area.w && a.y + a.h <= area.y + area.h, "{cap:?} {a:?}");
-                    // On the Nomad a key is at least 11 mm wide and 10 mm high (a millimetre is 11.8 pixels).
-                    assert!(area != BOX || (a.w >= 130 && a.h >= 118), "{cap:?} {a:?}");
+                    assert!(area != BOX || (a.w >= least && a.h >= 118), "{cap:?} {a:?}");
                     for (_, b) in &keys[i + 1..] {
                         let apart = a.x + a.w <= b.x || b.x + b.w <= a.x || a.y + a.h <= b.y || b.y + b.h <= a.y;
                         assert!(apart, "{cap:?} {a:?} {b:?}");
@@ -224,12 +267,47 @@ mod tests {
     #[test]
     fn every_key_has_a_letter_in_the_font() {
         for (set, shift) in [(Set::Letters, false), (Set::Letters, true), (Set::Signs, false), (Set::Signs, true), (Set::Accents, false), (Set::Accents, true)] {
-            for (cap, _) in (Keyboard { set, shift }).keys(BOX) {
-                if let Cap::Char(letter) = cap {
-                    assert!(text::has(letter), "{letter:?} is not in the font");
+            for layout in 0..LAYOUTS.len() {
+                for (cap, _) in (Keyboard { layout, set, shift, numbers: None }).keys(BOX) {
+                    if let Cap::Char(letter) = cap {
+                        assert!(text::has(letter), "{letter:?} is not in the font");
+                    }
                 }
             }
         }
+    }
+
+    #[test]
+    fn the_letters_lie_as_the_chosen_layout_has_them() {
+        assert_eq!(["", "keyboard_layout=us\n", "wifi=on\nkeyboard_layout = hu\n", "keyboard_layout=xx\n"].map(chosen), [0, 0, 1, 0]);
+        let mut keyboard = Keyboard { layout: 1, ..Keyboard::default() };
+        // Every letter of the language without another set of keys, small and large.
+        assert_eq!(typed(&mut keyboard), "1234567890öüqwertzuiopőúasdfghjkléáűíyxcvbnmó .");
+        keyboard.touch(BOX, middle(&keyboard, Cap::Shift));
+        assert_eq!(typed(&mut keyboard), "1234567890ÖÜQWERTZUIOPŐÚASDFGHJKLÉÁŰÍYXCVBNMÓ .");
+        // From the signs the way back leads to the same letters.
+        keyboard.touch(BOX, middle(&keyboard, Cap::To(Set::Signs)));
+        keyboard.touch(BOX, middle(&keyboard, Cap::To(Set::Letters)));
+        assert!(typed(&mut keyboard).contains("qwertz"));
+    }
+
+    #[test]
+    fn a_field_of_numbers_has_digits_and_its_signs_alone() {
+        let mut keyboard = Keyboard::new();
+        keyboard.touch(BOX, middle(&keyboard, Cap::Shift));
+        for (signs, all) in [("", "1234567890"), (":", "123456789:0"), ("-.", "123456789-0.")] {
+            let mut field = Field::numbers(signs);
+            keyboard.suit(&field);
+            assert_eq!(typed(&mut keyboard), all);
+            // What the keyboard has is what the field takes.
+            assert!(all.chars().all(|letter| field.key(Key::Char(letter))));
+            assert_eq!(keyboard.touch(BOX, middle(&keyboard, Cap::Backspace)), Some(Key::Backspace));
+            assert_eq!(keyboard.touch(BOX, middle(&keyboard, Cap::Enter)), Some(Key::Enter));
+            assert_eq!(keyboard.keys(BOX).len(), all.chars().count() + 2);
+        }
+        // Back in a field of text the letters are as they were left.
+        keyboard.suit(&Field::new());
+        assert!(typed(&mut keyboard).contains("QWERTY"));
     }
 
     #[test]
@@ -251,7 +329,12 @@ mod tests {
             let mut name = crate::Field::new();
             "Árvíztűrő".chars().for_each(|letter| _ = name.key(Key::Char(letter)));
             name.draw(&mut canvas, Rect::new(40, 1100, 1324, 110), true);
-            std::fs::write(std::path::Path::new(&folder).join("keyboard.ppm"), canvas.ppm()).unwrap();
+            let folder = std::path::Path::new(&folder);
+            std::fs::write(folder.join("keyboard.ppm"), canvas.ppm()).unwrap();
+            for (name, layout, numbers) in [("hungarian", 1, None), ("numbers", 0, Some("")), ("date", 0, Some("-."))] {
+                Keyboard { layout, numbers, ..Keyboard::default() }.draw(&mut canvas, BOX);
+                std::fs::write(folder.join(format!("keyboard-{name}.ppm")), canvas.ppm()).unwrap();
+            }
         }
     }
 }

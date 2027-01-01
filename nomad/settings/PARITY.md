@@ -29,7 +29,7 @@ State: **done**, **partly**, **not done** with the reason.
 |---|---|---|
 | Bluetooth switch | (?) not described in what was read | **done** as far as a PC can show: off until switched on, kept for the next start (`bluetooth=`); the `bluetooth` script of the system does the work |
 | Keyboards | (?) | **done** as far as a PC can show: search, pair (the code to type on the keyboard is shown), connect, disconnect, forget after a question; one that is paired comes back by itself |
-| Keyboard layout | (?) | **done**, ours: English (US) or Hungarian (`keyboard_layout=`), for every program at once |
+| Keyboard layout | (?) | **done**, ours, on the "Display" page: English (US) or Hungarian (`keyboard_layout=`), for every program at once, on real keyboards and on the one on the screen (`ui::LAYOUTS`) |
 | Other devices | (?) headphones, page turners | **not done**: only what says that it is a keyboard is listed |
 
 ## Display
@@ -111,9 +111,8 @@ No page for the others: none of them has a meaning in this system yet.
 ## Not in this system at all
 
 Bluetooth (the chip's Bluetooth half has no driver setup), screen lock and file passwords,
-the app store and plugins, sideloading, the sidebar's contents, on-screen keyboard languages
-and handwriting recognition, sending files from a phone or browser, screen mirroring,
-screenshots, search, the usage-report switch.
+the app store and plugins, sideloading, the sidebar's contents, handwriting recognition,
+sending files from a phone or browser, screen mirroring, screenshots, search, the usage-report switch.
 
 ## Unfinished in what is here
 

@@ -1833,6 +1833,9 @@ fn keywords_text_and_search() {
     on(&mut app);
     tap(&mut app, MENU);
     press(&mut app, "Go to page");
+    // Its keyboard has digits alone: the 4 is under the 1.
+    let keys = app.typing().1;
+    assert_eq!(app.keyboard.clone().touch(keys, (keys.x + 20, keys.y + keys.h * 3 / 8)), Some(Key::Char('4')));
     typed(&mut app, "7");
     key(&mut app, Key::Enter);
     assert_eq!((labels(&mut app), app.book.page), (vec!["This notebook has pages 1 to 2.".to_string()], 1));

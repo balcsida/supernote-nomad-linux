@@ -15,11 +15,14 @@ pub struct Field {
     pub secret: bool,
     /// The most letters it takes.
     pub limit: usize,
+    /// Only digits are typed into it, and these signs, two at most: a keyboard that is to
+    /// [`suit`](crate::Keyboard::suit) it has no other keys.
+    pub numbers: Option<&'static str>,
 }
 
 impl Default for Field {
     fn default() -> Self {
-        Self { text: String::new(), cursor: 0, secret: false, limit: 256 }
+        Self { text: String::new(), cursor: 0, secret: false, limit: 256, numbers: None }
     }
 }
 
@@ -31,6 +34,11 @@ impl Field {
     /// A field for a password.
     pub fn secret() -> Self {
         Self { secret: true, ..Self::default() }
+    }
+
+    /// A field for a number, or for several with one of `signs` between them.
+    pub fn numbers(signs: &'static str) -> Self {
+        Self { numbers: Some(signs), ..Self::default() }
     }
 
     pub fn text(&self) -> &str {
@@ -61,7 +69,7 @@ impl Field {
         let at = |text: &str, letter: usize| text.char_indices().nth(letter).map_or(text.len(), |(byte, _)| byte);
         let letters = self.text.chars().count();
         match key {
-            Key::Char(letter) if letters < self.limit => {
+            Key::Char(letter) if letters < self.limit && self.numbers.is_none_or(|signs| letter.is_ascii_digit() || signs.contains(letter)) => {
                 self.text.insert(at(&self.text, self.cursor), letter);
                 self.cursor += 1;
                 true
@@ -186,6 +194,15 @@ mod tests {
         assert!(!field.key(Key::Char('d')));
         field.set("abcdef");
         assert_eq!(field.text(), "abc");
+    }
+
+    #[test]
+    fn a_field_of_numbers_takes_no_letters() {
+        let mut field = Field::numbers("-.");
+        type_in(&mut field, "2026-12.5");
+        assert!(![' ', 'x', '/', ':', '٣'].into_iter().any(|letter| field.key(Key::Char(letter))));
+        assert!(field.key(Key::Backspace) && field.key(Key::Left) && !Field::numbers("").key(Key::Char('-')));
+        assert_eq!(field.text(), "2026-12.");
     }
 
     #[test]

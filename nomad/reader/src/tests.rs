@@ -253,9 +253,9 @@ impl Tablet {
     fn type_in(&mut self, text: &str) {
         let (w, h) = self.screen.size();
         for letter in text.chars() {
-            match "1234567890".find(letter) {
-                Some(key) => self.tap(w * (2 * key as i32 + 1) / 20, h - KEYS + KEYS / 10),
-                None => self.tap(w * 18 / 20, h - KEYS / 10),
+            match "123456789 0".find(letter).map(|key| key as i32) {
+                Some(key) => self.tap(w * (key % 3 * 2 + 1) / 8, h - KEYS + KEYS * (key / 3 * 2 + 1) / 8),
+                None => self.tap(w * 7 / 8, h - KEYS / 4),
             }
         }
     }
@@ -1344,9 +1344,9 @@ fn contents_and_a_typed_page_lead_there() {
     assert_eq!(tablet.reader.screen, Screen::Goto);
     tablet.type_in("999\n");
     assert!(tablet.reader.screen == Screen::Goto && tablet.reader.field.text() == "999");
-    (0..3).for_each(|_| tablet.tap(1404 * 37 / 40, 1872 - KEYS * 3 / 10));
-    tablet.tap(1404 * 3 / 20, 1872 - KEYS * 7 / 10);
-    assert_eq!(tablet.reader.field.text(), "", "backspace empties it, a letter is not typed");
+    (0..3).for_each(|_| tablet.tap(1404 * 7 / 8, 1872 - KEYS * 3 / 4));
+    tablet.tap(1404 / 8, 1872 - KEYS / 8);
+    assert_eq!(tablet.reader.field.text(), "", "backspace empties it, beside the 0 there is no key");
     tablet.type_in("5\n");
     assert!(tablet.reader.screen == Screen::Page && tablet.reader.at == 4);
     tablet.tap(700, 900);
