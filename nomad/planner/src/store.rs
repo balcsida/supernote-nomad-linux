@@ -20,6 +20,11 @@
 //!     X-NOMAD-PLACE    where in it, in the words of the program that opens it (`notes`, `reader`)
 //!     X-NOMAD-SOURCE   the same for a person: "Garden plan, page 3"
 //!
+//! And of a to-do that was written here:
+//!
+//!     X-NOMAD-INK      the pen's ways in the picture (`Pad::ink`), for the reader of handwriting
+//!     X-NOMAD-READ     there while SUMMARY is what the reader read and the person has not put right
+//!
 //! Every file is written whole under another name and then given its own, so that a tablet
 //! that goes off in the middle keeps the old one; and is read again just before it is changed,
 //! as `notes` and `reader` put things here (`planner add`) while the planner is open.
@@ -70,6 +75,10 @@ pub struct Todo {
     pub done: Option<NaiveDateTime>,
     pub made: Option<NaiveDateTime>,
     pub picture: Option<Vec<u8>>,
+    /// The pen's ways in the picture, if it was written here (`Pad::ink`).
+    pub ink: Option<String>,
+    /// The text is what the tablet read in the handwriting, and nobody has looked at it yet.
+    pub read: bool,
     pub source: Option<Source>,
 }
 
@@ -204,6 +213,13 @@ fn picture(part: &ICalendarComponent) -> Option<Vec<u8>> {
     part.property(&Prop::Attach)?.values.iter().find_map(|value| value.as_binary()).map(<[u8]>::to_vec)
 }
 
+/// Puts what was written by hand into a to-do: the picture, and the pen's ways if they are known.
+fn hand(part: &mut ICalendarComponent, written: Option<(Vec<u8>, Option<String>)>) {
+    let (png, ink) = written.unzip();
+    cal::set(part, Prop::Attach, png.map(attached));
+    cal::set_text(part, own("INK"), &ink.flatten().unwrap_or_default());
+}
+
 fn attached(png: Vec<u8>) -> ICalendarEntry {
     ICalendarEntry::new(Prop::Attach).with_param(ICalendarParameter::fmttype("image/png".to_string())).with_value(Value::Binary(png))
 }
@@ -312,6 +328,8 @@ impl Store {
             done,
             made: time(Prop::Created),
             picture: picture(part),
+            ink: cal::text(part, &own("INK")),
+            read: cal::text(part, &own("READ")).is_some(),
             source: self.source(part),
             file,
         })
@@ -398,22 +416,36 @@ impl Store {
         Ok(file)
     }
 
-    /// A new to-do: its text, the picture of what was written by hand, or both.
-    pub fn add_todo(&self, list: &str, text: &str, written: Option<Vec<u8>>, due: Option<NaiveDate>) -> io::Result<PathBuf> {
+    /// A new to-do: its text, what was written by hand (its picture and the pen's ways), or both.
+    pub fn add_todo(&self, list: &str, text: &str, written: Option<(Vec<u8>, Option<String>)>, due: Option<NaiveDate>) -> io::Result<PathBuf> {
         self.make(&format!("todos/{list}"), Kind::VTodo, |part| {
             cal::set_text(part, Prop::Summary, text);
-            cal::set(part, Prop::Attach, written.map(attached));
+            hand(part, written);
             cal::set(part, Prop::Status, Some(ICalendarEntry::new(Prop::Status).with_value(Status::NeedsAction)));
             cal::set(part, Prop::Due, due.map(|day| cal::at(Prop::Due, self.zone, true, [day.and_time(NaiveTime::MIN)])));
         })
     }
 
+    /// The text as the person wants it.
     pub fn todo_text(&self, file: &Path, text: &str) -> io::Result<()> {
-        self.change(file, Kind::VTodo, |part| cal::set_text(part, Prop::Summary, text))
+        self.change(file, Kind::VTodo, |part| {
+            cal::set_text(part, Prop::Summary, text);
+            cal::set(part, own("READ"), None);
+        })
     }
 
-    pub fn todo_written(&self, file: &Path, written: Option<Vec<u8>>) -> io::Result<()> {
-        self.change(file, Kind::VTodo, |part| cal::set(part, Prop::Attach, written.map(attached)))
+    /// The text that was read in the handwriting. The person's own text stays.
+    pub fn todo_read(&self, file: &Path, text: &str) -> io::Result<()> {
+        self.change(file, Kind::VTodo, |part| {
+            if cal::text(part, &Prop::Summary).is_none() || cal::text(part, &own("READ")).is_some() {
+                cal::set_text(part, Prop::Summary, text);
+                cal::set_text(part, own("READ"), if text.trim().is_empty() { "" } else { "1" });
+            }
+        })
+    }
+
+    pub fn todo_written(&self, file: &Path, written: Option<(Vec<u8>, Option<String>)>) -> io::Result<()> {
+        self.change(file, Kind::VTodo, |part| hand(part, written))
     }
 
     pub fn todo_due(&self, file: &Path, due: Option<NaiveDate>) -> io::Result<()> {

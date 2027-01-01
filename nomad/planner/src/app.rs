@@ -14,7 +14,7 @@ use chrono::{DateTime, Datelike, Days, Months, NaiveDate, NaiveDateTime, NaiveTi
 use std::{
     io,
     path::{Path, PathBuf},
-    sync::mpsc::{channel, Receiver, TryRecvError},
+    sync::mpsc::{channel, Receiver, Sender, TryRecvError},
     time::{Duration, Instant, SystemTime},
 };
 use ui::kit::{self, Look, Row, Tail, BAR, EDGE, HEADING, ICON, MARGIN, RADIUS, ROW, RULE};
@@ -217,6 +217,10 @@ pub struct Planner {
     /// The subscriptions that are being fetched: how each went. And whether the person asked.
     fetching: Option<(Receiver<(String, Result<(), String>)>, bool)>,
     fetched: Option<Instant>,
+    /// Reads handwriting (`x:y x:y/x:y`, see `Pad::ink`); nothing if it cannot.
+    pub reads: fn(&str) -> Option<String>,
+    /// What was read in the handwriting of a to-do, from the threads that had it read.
+    read: (Sender<(PathBuf, String)>, Receiver<(PathBuf, String)>),
     /// Starts another program with a file and a place in it.
     pub start: Box<dyn Fn(&str, &[&str]) -> io::Result<()>>,
     running: bool,
@@ -271,7 +275,7 @@ impl Planner {
             month: today.with_day(1).unwrap_or(today),
             field: Field::new(),
             keyboard: Keyboard::new(),
-            pad: Pad::new(1, Rect::new(0, 0, 1, 1), None),
+            pad: Pad::new(1, Rect::new(0, 0, 1, 1), None, None),
             ask: None,
             nth: None,
             said: String::new(),
@@ -284,6 +288,8 @@ impl Planner {
             today,
             fetching: None,
             fetched: None,
+            reads: crate::read,
+            read: channel(),
             start: Box::new(crate::start),
             running: true,
         };
@@ -352,6 +358,24 @@ impl Planner {
         }
     }
 
+    /// Has the handwriting of a to-do read beside the drawing, which takes a second or two.
+    fn read(&self, file: &Path, ink: Option<String>) {
+        let (Some(ink), reads, done, file) = (ink, self.reads, self.read.0.clone(), file.to_path_buf()) else { return };
+        std::thread::spawn(move || reads(&ink).map(|text| done.send((file, text))));
+    }
+
+    /// Keeps what was read in handwriting since the last look.
+    fn heard(&mut self) -> bool {
+        let read: Vec<_> = self.read.1.try_iter().collect();
+        for (file, text) in &read {
+            // The to-do may be gone by now, or on another list: then there is nothing to say.
+            if self.store.todo_read(file, text).is_ok() {
+                self.store.forget();
+            }
+        }
+        !read.is_empty()
+    }
+
     /// What a change of a file gave; if it could not be made, that is said.
     fn kept<T>(&mut self, went: io::Result<T>) -> Option<T> {
         self.store.forget();
@@ -375,11 +399,12 @@ impl Planner {
             // One line to type into: a text of several becomes one.
             self.field.set(&now.unwrap_or_default().replace(['\n', '\r'], " "));
             let before = match what {
-                Text::TodoText(file) => self.store.todo(file.clone()).and_then(|todo| picture::unpacked(&todo.picture?)),
+                Text::TodoText(file) => self.store.todo(file.clone()).and_then(|todo| Some((picture::unpacked(&todo.picture?)?, todo.ink))),
                 _ => None,
             };
+            let (before, ink) = before.unzip();
             let size = self.image.size();
-            self.pad = Pad::new(size.0.max(size.1), sheet(&page, size), before);
+            self.pad = Pad::new(size.0.max(size.1), sheet(&page, size), before, ink.flatten().as_deref());
         }
         self.pages.push((page, 0));
     }
@@ -404,7 +429,8 @@ impl Planner {
         let page = self.page().clone();
         let (Page::Write(what) | Page::Ink(what)) = page.clone() else { return };
         let text = self.field.text().trim().to_string();
-        let written = if matches!(what, Text::Todo(_) | Text::TodoText(_)) { self.pad.packed() } else { None };
+        let ink = self.pad.ink();
+        let written = if matches!(what, Text::Todo(_) | Text::TodoText(_)) { self.pad.packed().map(|png| (png, ink.clone())) } else { None };
         // Only what may be without words goes on without them.
         if text.is_empty() && written.is_none() && !matches!(what, Text::EventPlace(_) | Text::Note(_) | Text::FeedName(_)) {
             return self.back();
@@ -430,16 +456,27 @@ impl Planner {
                 let day = [None, Some(self.today), Some(self.today + Days::new(1)), None][due];
                 let went = self.store.add_todo(self.view.as_deref().unwrap_or(GENERAL), &text, written, day);
                 match self.kept(went) {
-                    Some(file) if due == 3 => self.open(Page::Date(Date::Due(file), self.today)),
-                    Some(_) => {}
+                    Some(file) => {
+                        if text.is_empty() {
+                            self.read(&file, ink);
+                        }
+                        if due == 3 {
+                            self.open(Page::Date(Date::Due(file), self.today));
+                        }
+                    }
                     // What was written is still there, to try again.
                     None => self.pages.push((page, 0)),
                 }
             }
             Text::TodoText(file) => {
-                let went = if let Page::Ink(_) = page { self.store.todo_written(&file, written) } else { self.store.todo_text(&file, &text) };
-                if self.kept(went).is_none() {
-                    self.pages.push((page, 0));
+                let inked = matches!(page, Page::Ink(_));
+                // Text that the person typed or put right stays as it is.
+                let reads = inked && self.store.todo(file.clone()).is_some_and(|todo| todo.text.is_empty() || todo.read);
+                let went = if inked { self.store.todo_written(&file, written) } else { self.store.todo_text(&file, &text) };
+                match self.kept(went) {
+                    Some(()) if reads => self.read(&file, ink),
+                    Some(()) => {}
+                    None => self.pages.push((page, 0)),
                 }
             }
             Text::List(id) => {
@@ -1478,7 +1515,7 @@ impl App for Planner {
     }
 
     fn tick(&mut self, canvas: &mut Canvas) {
-        if self.hear() | self.look() {
+        if self.hear() | self.heard() | self.look() {
             self.render(canvas);
         }
     }

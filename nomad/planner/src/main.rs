@@ -31,11 +31,21 @@ mod tests;
 
 use app::{Page, Planner};
 use std::{
-    io::{self, Read},
+    io::{self, Read, Write},
     path::{Path, PathBuf},
     process::{Command, Stdio},
 };
 use store::{Store, What};
+
+/// What `notes read` reads in handwriting (`Pad::ink`): that program has the reader and its
+/// model. Nothing where it is not there or has no model.
+fn read(ink: &str) -> Option<String> {
+    let mut notes = Command::new("notes").arg("read").stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().ok()?;
+    notes.stdin.take()?.write_all(ink.replace(':', ",").replace('/', "\n").as_bytes()).ok()?;
+    let said = notes.wait_with_output().ok().filter(|said| said.status.success())?;
+    // One line to show and to type into, as everywhere.
+    Some(String::from_utf8_lossy(&said.stdout).split_whitespace().collect::<Vec<_>>().join(" ")).filter(|text| !text.is_empty())
+}
 
 /// Starts another program on the screen: through the compositor, as the home screen does, so
 /// that it is no child of this one.

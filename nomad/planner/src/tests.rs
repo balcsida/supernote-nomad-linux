@@ -554,6 +554,7 @@ impl Tablet {
 
     fn of(folder: Folder, size: (i32, i32), page: Page) -> Self {
         let mut app = Planner::new(folder.store(), page);
+        app.reads = |_| None;
         let started = Rc::new(RefCell::new(Vec::new()));
         let to = started.clone();
         app.start = Box::new(move |program, arguments| {
@@ -813,6 +814,76 @@ fn a_to_do_is_written_by_hand_and_written_on_again() {
         tablet.pen_press("Back");
         assert!(tablet.has("Open(Ink(Todo"));
     }
+}
+
+#[test]
+fn handwriting_is_read_until_the_person_puts_the_text_right() {
+    let mut tablet = Tablet::new(UPRIGHT, Page::Todos);
+    tablet.app.reads = |ink| Some(format!("{} ways", ink.split('/').count()));
+    // The reading comes later, from a thread.
+    fn wait(tablet: &mut Tablet, text: &str) {
+        for _ in 0..300 {
+            tablet.app.tick(&mut tablet.screen.canvas());
+            if tablet.app.store.todos[0].text == text {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        panic!("{text}: {:?}", tablet.app.store.todos[0].text);
+    }
+    tablet.press("Open(Ink(Todo");
+    tablet.pen(&[(300, 700), (400, 700), (500, 700)], false);
+    tablet.pen(&[(300, 800), (500, 800)], false);
+    // The eraser takes the middle out of the first way, which makes two of it.
+    tablet.pen(&[(400, 700)], true);
+    tablet.pen_press("Save");
+    assert_eq!(tablet.app.store.todos[0].text, "");
+    wait(&mut tablet, "3 ways");
+    let todo = tablet.app.store.todos[0].clone();
+    // The ways are kept in the picture's own pixels, and the text is marked as a reading.
+    assert_eq!((todo.ink.as_deref(), todo.read), (Some("10:10/210:10/10:110 210:110"), true));
+    // More written: the ways from before are still known, and it is read anew.
+    tablet.pen_press("Open(Todo(");
+    tablet.pen_press("Open(Ink(TodoText");
+    tablet.pen(&[(300, 900), (500, 900)], false);
+    tablet.pen_press("Save");
+    wait(&mut tablet, "4 ways");
+    assert_eq!(tablet.app.store.todos[0].ink.as_deref(), Some("10:10/210:10/10:110 210:110/236:728 436:728"));
+    // Once the person has put the text right it is theirs: nothing reads over it.
+    tablet.pen_press("Open(Write(TodoText");
+    tablet.enter("x");
+    assert_eq!((tablet.app.store.todos[0].text.as_str(), tablet.app.store.todos[0].read), ("4 waysx", false));
+    tablet.pen_press("Open(Ink(TodoText");
+    tablet.pen(&[(300, 1000), (500, 1000)], false);
+    tablet.pen_press("Save");
+    std::thread::sleep(std::time::Duration::from_millis(200));
+    tablet.app.tick(&mut tablet.screen.canvas());
+    assert_eq!((tablet.app.store.todos[0].text.as_str(), tablet.app.store.todos[0].ink.as_ref().unwrap().split('/').count()), ("4 waysx", 5));
+    // A picture from a page has no ways: written on, it is not read, since half of it would be missing.
+    let from = tablet.app.store.todos[0].picture.clone().unwrap();
+    let mut tablet = Tablet::new(UPRIGHT, Page::Todos);
+    tablet.app.reads = |_| Some("half".into());
+    let file = tablet.app.store.add_todo(GENERAL, "", Some((from, None)), None).unwrap();
+    tablet.app.store.forget();
+    tablet.app.tick(&mut tablet.screen.canvas());
+    tablet.press("Open(Todo(");
+    tablet.press("Open(Ink(TodoText");
+    tablet.pen(&[(300, 1200), (500, 1200)], false);
+    tablet.pen_press("Save");
+    std::thread::sleep(std::time::Duration::from_millis(200));
+    tablet.app.tick(&mut tablet.screen.canvas());
+    let todo = tablet.app.store.todo(file).unwrap();
+    assert_eq!((todo.text.as_str(), todo.ink), ("", None));
+}
+
+/// With the real reader: PLANNER_NOTES names the folder of a `notes` built for this computer and
+/// NOMAD_READER the model's; without them nothing is tested here.
+#[test]
+fn notes_reads_the_ways_of_the_pen() {
+    let Ok(notes) = std::env::var("PLANNER_NOTES") else { return eprintln!("PLANNER_NOTES is not set: not tested") };
+    std::env::set_var("PATH", format!("{notes}:{}", std::env::var("PATH").unwrap()));
+    let ink = include_str!("../../recognise/tests/line.txt").lines().map(|way| way.replace(',', ":")).collect::<Vec<_>>().join("/");
+    assert_eq!(crate::read(&ink).unwrap().trim_end_matches('.'), include_str!("../../recognise/tests/line.expected").trim().trim_end_matches('.'));
 }
 
 #[test]
