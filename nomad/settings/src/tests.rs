@@ -111,11 +111,15 @@ update) [ -e "$R/no-network" ] && { echo "WARNING: updating and opening https://
 esac
 "#;
 
-/// The system's script that installs them.
+/// The system's script that installs them, its log included; it stops at the third of four while `hold` is there.
 const UPGRADE: &str = r#"#!/bin/sh
 R=${0%/*}/..
 echo upgrade >> "$R/apk-log"
 [ -e "$R/no-network" ] && { echo "ERROR: unable to select packages"; exit 1; }
+printf '(%s/4) Upgrading one\n' 1 2 3 > "$R/var/log/upgrade.log"
+echo upgrade > "$R/sys/power/wake_lock"
+while [ -e "$R/hold" ]; do /bin/sleep 0.01; done
+echo > "$R/sys/power/wake_lock"
 : > "$R/updates"; : > "$R/run/upgraded"
 "#;
 
@@ -273,7 +277,7 @@ impl Tablet {
         let root = std::env::temp_dir().join(format!("settings-test-{}-{}", std::process::id(), NUMBER.fetch_add(1, Ordering::Relaxed)));
         let _ = fs::remove_dir_all(&root);
         let folders = [
-            "bin", "run", "bt", "iwd/known", "iwd/pass", "sys/devices/platform/fdec0000.ebc", "sys/class/net/wlan0", "sys/power", "proc/sys/kernel", "proc/device-tree", "etc",
+            "bin", "run", "bt", "iwd/known", "iwd/pass", "sys/devices/platform/fdec0000.ebc", "sys/class/net/wlan0", "sys/power", "proc/sys/kernel", "proc/device-tree", "etc", "var/log",
             "sys/class/power_supply/rk817-battery", "sys/class/power_supply/rk817-charger",
             "cache/mainline/settings", "cache/mainline/files/Note/Work", "cache/mainline/files/Document", "android/nomad-linux/usr/lib",
         ];
@@ -1211,9 +1215,25 @@ fn updates_are_looked_for_and_installed() {
     assert_eq!(tablet.app.said, "The updates could not be installed. Try again later.");
     // Installed: nothing is left to do but a restart, which is asked about as on its own page.
     fs::remove_file(tablet.root.join("no-network")).unwrap();
+    fs::write(tablet.root.join("hold"), "").unwrap();
+    fs::write(tablet.root.join("var/log/upgrade.log"), "(9/9) Upgrading of another day\n").unwrap();
+    tablet.open(Page::Updates);
     tablet.tap("Update all");
     assert!(tablet.labels().is_empty() && tablet.app.words().contains("Installing updates"));
+    // The bar begins empty, whatever an earlier log says, and goes on with the packages.
+    assert!(tablet.app.items.iter().any(|item| matches!(item, Item::Progress(0, 1))));
+    tablet.shot("updates-begun");
+    for _ in 0..1000 {
+        tablet.tick();
+        assert!(tablet.labels().is_empty() && tablet.app.facts.progress != Some((8, 9)));
+        if tablet.app.facts.progress == Some((2, 4)) {
+            break;
+        }
+        thread::sleep(Duration::from_millis(5));
+    }
+    assert!(tablet.app.items.iter().any(|item| matches!(item, Item::Progress(2, 4))));
     tablet.shot("updates-installing");
+    fs::remove_file(tablet.root.join("hold")).unwrap();
     tablet.wait();
     assert_eq!(tablet.labels(), ["Last checked", "Restart", "Check for updates"]);
     tablet.shot("updates-installed");
@@ -1222,6 +1242,9 @@ fn updates_are_looked_for_and_installed() {
     fs::write(tablet.root.join("sys/power/wake_lock"), "other upgrade\n").unwrap();
     tablet.open(Page::Updates);
     assert!(tablet.labels().is_empty() && tablet.app.wait() == Some(Duration::from_secs(5)));
+    fs::write(tablet.root.join("var/log/upgrade.log"), "(1/4) Upgrading one\n(2/4) Upgrading two\n(3/4) Upgrading three\n(4/4) Upgrading four\n").unwrap();
+    tablet.tick();
+    assert!(tablet.app.items.iter().any(|item| matches!(item, Item::Progress(3, 4))));
     tablet.tap("Power");
     tablet.tap("Restart");
     tablet.answer(true);
@@ -1233,6 +1256,17 @@ fn updates_are_looked_for_and_installed() {
     tablet.answer(true);
     assert_eq!(tablet.file("restarts"), "restart\n");
     assert!(updates("").is_empty() && updates("ERROR: Unable to lock database\nx [upgradable from: y]\n").is_empty());
+}
+
+#[test]
+fn progress_of_an_upgrade_from_its_log() {
+    // As apk 3 writes it when there is a newer apk too: that one comes first, with a count of its own.
+    let first = "Preupgrading:\n(1/2) Upgrading libapk (3.0.9-r0 -> 3.0.15-r0)\n(2/2) Upgrading apk-tools (3.0.9-r0 -> 3.0.15-r0)\n";
+    let then = "Executing busybox-1.37.0-r30.trigger\nContinuing with the main upgrade transaction:\n";
+    let main = "( 1/27) Upgrading alpine-baselayout-data (3.7.2-r0 -> 3.7.2-r1)\n  Installing file to etc/hosts.apk-new\n( 2/27) Upgrading musl (1.2.5-r24 -> 1.2.6-r5)\n";
+    assert_eq!((progress(""), progress(first), progress(&format!("{first}{then}"))), (None, None, None));
+    assert_eq!((progress(&format!("{first}{then}{main}")), progress(main)), (Some((1, 27)), Some((1, 27))));
+    assert_eq!(progress("(27/27) Upgrading pyc (3.12 -> 3.14)\n  Executing pyc.post-upgrade\n(1/0) odd\n(x/y)\n(3\nOK: 64.4 MiB in 46 packages"), Some((26, 27)));
 }
 
 #[test]

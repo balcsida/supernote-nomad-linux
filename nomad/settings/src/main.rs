@@ -93,6 +93,8 @@ const AWAKE: &str = "/sys/power/wake_lock";
 const OURS: &str = "nomad-";
 /// Left by `upgrade` when it has installed something; gone with the next start.
 const UPGRADED: &str = "/run/upgraded";
+/// What `upgrade` has done so far, a line for every package.
+const UPGRADES: &str = "/var/log/upgrade.log";
 /// How long the system's script for Bluetooth gets: the chip's firmware goes through a slow port.
 const BLUETOOTH: Duration = Duration::from_secs(40);
 const NO_CONNECTION: &str = "No connection. Turn on Wi-Fi and try again.";
@@ -268,6 +270,8 @@ enum Item {
     Buttons(Vec<(&'static str, Act, bool)>),
     /// An icon and a line where a list has nothing in it.
     Empty(&'static str, &'static str),
+    /// How many steps are done, of how many: a bar.
+    Progress(i32, i32),
     /// A code to type somewhere else, in a frame.
     Code(String),
 }
@@ -340,6 +344,7 @@ impl Item {
             Item::Field(..) | Item::Choice(..) => FIELD + if tight { TIGHT } else { LABEL },
             Item::Buttons(_) => self.parts(Rect::new(0, 0, width, 0)).last().map_or(0, |(last, _)| last.y + last.h),
             Item::Empty(..) => 400,
+            Item::Progress(..) => 36,
             Item::Code(_) => 240,
         }
     }
@@ -383,6 +388,7 @@ impl Item {
             Item::Choice(label, options, _) => [*label].into_iter().chain(options.iter().map(|option| option.0)).collect(),
             Item::Buttons(buttons) => buttons.iter().map(|button| button.0).collect(),
             Item::Code(code) => vec![code.as_str()],
+            Item::Progress(..) => Vec::new(),
         }
     }
 }
@@ -436,6 +442,8 @@ struct Facts {
     updates: Option<Vec<(String, String)>>,
     upgrading: Option<bool>,
     upgraded: Option<bool>,
+    /// How far they are (see `progress`).
+    progress: Option<(i32, i32)>,
 }
 
 impl Facts {
@@ -445,6 +453,7 @@ impl Facts {
         (self.now, self.last, self.disk, self.used, self.battery) = (new.now.or(self.now.take()), new.last.or(self.last.take()), new.disk.or(self.disk), new.used.or(self.used), new.battery.or(self.battery));
         self.keyboards = new.keyboards.or(self.keyboards.take());
         (self.updates, self.upgrading, self.upgraded) = (new.updates.or(self.updates.take()), new.upgrading.or(self.upgrading), new.upgraded.or(self.upgraded));
+        self.progress = new.progress.or(self.progress);
     }
 }
 
@@ -602,6 +611,24 @@ fn updates(said: &str) -> Vec<(String, String)> {
 /// Whether updates are being installed right now.
 fn upgrading(sys: &System) -> bool {
     sys.read(AWAKE).is_some_and(|names| names.split_whitespace().any(|name| name == "upgrade"))
+}
+
+/// How many packages the running `upgrade` has installed, of how many, from lines like
+/// "( 3/27) Upgrading musl (1.2.5-r24 -> 1.2.6-r5)", which come before the package is fetched and installed.
+fn progress(log: &str) -> Option<(i32, i32)> {
+    // A newer apk is installed first, with a count of its own that is not the whole.
+    let log = if log.contains("Preupgrading:") { log.split_once("main upgrade transaction")?.1 } else { log };
+    log.lines().rev().find_map(|line| {
+        let (at, of) = line.strip_prefix('(')?.split_once(')')?.0.split_once('/')?;
+        let (at, of) = (at.trim().parse::<i32>().ok()?, of.parse().ok()?);
+        (1..=of).contains(&at).then_some((at - 1, of))
+    })
+}
+
+/// The same of the tablet's own log; nothing of one until the count begins. With no `upgrade` running, the log is
+/// that of the last one.
+fn installed(sys: &System) -> (i32, i32) {
+    upgrading(sys).then(|| progress(&sys.read(UPGRADES)?)).flatten().unwrap_or((0, 1))
 }
 
 /// The numbers in what was typed, with `between` between them: the keyboard's first keys have
@@ -922,7 +949,7 @@ fn gather(sys: &System, store: &Store, page: &Page) -> Facts {
             thread?.join().ok()
         }
         let (status, last) = said(cloud).unzip();
-        Facts { station: said(station), air: said(air), known: said(known), keyboards: said(keyboards), status, last: last.flatten().or(said(checked).flatten()), now: said(now), disk: said(disk).flatten(), used: said(used), battery, updates: said(updates), upgrading: Some(upgrading(sys)), upgraded: Some(sys.exists(UPGRADED)) }
+        Facts { station: said(station), air: said(air), known: said(known), keyboards: said(keyboards), status, last: last.flatten().or(said(checked).flatten()), now: said(now), disk: said(disk).flatten(), used: said(used), battery, updates: said(updates), upgrading: Some(upgrading(sys)), upgraded: Some(sys.exists(UPGRADED)), progress: (*page == Page::Updates).then(|| installed(sys)) }
     })
 }
 
@@ -1404,6 +1431,7 @@ impl Settings {
             }
             Page::Updates if self.facts.upgrading == Some(true) || matches!(self.job, Some((Doing::Upgrade, _))) => vec![
                 Item::Empty("download-simple", "Installing updates"),
+                self.facts.progress.map_or(Item::Progress(0, 1), |(done, of)| Item::Progress(done, of)),
                 Item::Note("Leave the tablet on and Wi-Fi connected. You can keep using the tablet."),
             ],
             Page::Updates => {
@@ -1803,6 +1831,7 @@ impl Settings {
             Act::Upgrade => {
                 // A script of its own, which goes on when this program is left.
                 let started = self.sys.start("upgrade", &[], &[], &[], Duration::from_secs(1800));
+                self.facts.progress = None;
                 self.took(Doing::Upgrade, started);
             }
             // A restart in the middle would leave half of them.
@@ -2223,6 +2252,11 @@ impl Settings {
                     }
                 }
                 Item::Empty(icon, text) => kit::empty(canvas, place, icon, text),
+                Item::Progress(done, of) => {
+                    let (frame, gap) = (Rect::new(place.x + MARGIN, place.y, place.w - 2 * MARGIN, place.h), 2 * kit::EDGE);
+                    canvas.ring(frame, kit::RADIUS, kit::EDGE, BLACK);
+                    canvas.fill(Rect::new(frame.x + gap, frame.y + gap, (frame.w - 2 * gap) * done / of, frame.h - 2 * gap), BLACK);
+                }
                 Item::Code(code) => {
                     let frame = Rect::new(place.x + MARGIN, place.y + GAP, place.w - 2 * MARGIN, place.h - GAP);
                     canvas.ring(frame, kit::RADIUS, kit::EDGE, BLACK);
@@ -2398,13 +2432,23 @@ impl App for Settings {
                             let found = Some(bluetooth::keyboards(&so_far));
                             if found != self.facts.keyboards {
                                 self.facts.keyboards = found;
-                                self.load();
+                                new = true;
+                            }
+                        }
+                        Doing::Upgrade => {
+                            let now = Some(installed(&self.sys));
+                            if now != self.facts.progress {
+                                self.facts.progress = now;
                                 new = true;
                             }
                         }
                         _ => {}
                     }
+                    // Only now: the page of an upgrade depends on the job.
                     self.job = Some((doing, job));
+                    if new {
+                        self.load();
+                    }
                     if login && asked > self.asked {
                         self.asked = asked;
                         if asked == 1 {

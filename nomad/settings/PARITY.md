@@ -73,7 +73,7 @@ State: **done**, **partly**, **not done** with the reason.
 | Setting | What the Supernote does | State here |
 |---|---|---|
 | Storage (?) | a review says device information is shown under System | **done**: free and total of `/cache`; what notebooks, documents and the system's packages take |
-| Version | shows the software version, checks for and installs updates | **done**: tablet name, system and kernel version, the licences of font, icons and programs; "Updates" looks for newer packages of the system and of our programs and installs them. The kernel comes with the image, which is built on a PC |
+| Version | shows the software version, checks for and installs updates | **done**: tablet name, system and kernel version, the licences of font, icons and programs; "Updates" looks for newer packages of the system and of our programs and installs them, with a progress bar. The kernel comes with the image, which is built on a PC |
 | Serial number, certificates | shows regulatory pictures | **not done** on purpose: no identifiers of the device are shown or kept |
 | Backup and restore | saves and restores digests and stickers | **not done**: no such data here |
 | Factory reset | wipes data and the account | **not done**: would mean deleting `/cache/mainline`; too dangerous for a row in a list for now |
