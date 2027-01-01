@@ -9,7 +9,7 @@ set -e
 [ -n "$1" ] && date -s "@$1" > /dev/null
 # What the desktop and Bluetooth need, as Alpine packages. Asked for again only when this list is another one than last
 # time, so that a package taken out by hand stays out.
-PKGS="sway swaybg foot seatd eudev font-dejavu grim mesa-dri-gallium bluez"
+PKGS="sway swaybg foot seatd eudev font-dejavu grim mesa-dri-gallium bluez bluez-alsa bluez-alsa-openrc"
 HAVE=/etc/nomad-packages
 # Fetching needs the right year (certificates): should the power chip's clock have lost it, local.d/nomad.start asks the
 # network in the background, so wait for that a little. shortcut: no route at all means the test cable, whose computer

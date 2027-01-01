@@ -1,8 +1,9 @@
 # Comes with the boot image, see /etc/inittab. `bluetooth` starts and stops this service.
-# BlueZ keeps the keyboards it is paired with, and the keys of each, here (readable by root only: never print or copy
+# BlueZ keeps the devices it is paired with, and the keys of each, here (readable by root only: never print or copy
 # what is in it).
 export STATE_DIRECTORY=/cache/mainline/bluetooth
-# Only what keyboards need: no sound, no network, no telephone.
-command_args="-n -p autopair,policy,input,hog,gap,deviceinfo,battery,scanparam"
+# Only what has a use here: keyboards, mice and the like, and sound with its volume (a2dp, avrcp). No network, no
+# telephone.
+command_args="-n -p autopair,policy,input,hog,gap,deviceinfo,battery,scanparam,a2dp,avrcp"
 output_log=/tmp/bluetoothd.log
 error_log=/tmp/bluetoothd.log
