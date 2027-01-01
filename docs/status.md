@@ -24,7 +24,8 @@ The programs have their own, longer lists next to the stock software's features:
 | Power key, cover sensor | works | both put it to sleep and wake it. Pressing the key again within about a second only calls the sleep off |
 | Power menu: shut down, restart | works | hold the power key for a second and a half. Needs the desktop: before it is up nothing happens |
 | Clock | works | the power chip's clock, shared with Android; corrected from the network |
-| Lock screen | not done | notebooks locked in the stock software stay locked: they do not open here, and there is no password prompt |
+| Lock screen | not done | |
+| Notebooks locked in the stock software | not tried on the tablet | they ask for the password set there and open with it. Locked folders and documents stay shut, and nothing can be locked or unlocked here |
 | Replacing Android altogether | not tested | [replace-android.md](replace-android.md) |
 
 ## Screen
