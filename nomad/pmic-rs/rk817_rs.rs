@@ -20,8 +20,8 @@
 //! drivers/input/misc/rk805-pwrkey.c: an input device that reports KEY_POWER), the clock with its
 //! alarm (drivers/rtc/rtc-rk808.c) and, of drivers/mfd/rk8xx-core.c, the handling of the one line
 //! that the key, the alarm and the charger's plug share; see `system.rs` for the registers. The
-//! key and the alarm wake a sleeping tablet when the node says `wakeup-source` (the I2C core
-//! arms the line then), and so does pulling the charger in the light sleep. Every write to the chip names the line of the C driver it is from.
+//! key, the alarm and the plug wake a sleeping tablet when the node says `wakeup-source` (the I2C
+//! core arms the line then). Every write to the chip names the line of the C driver it is from.
 //!
 //! Left out of rk8xx-core.c, each for a reason of its own:
 //! - the rails (regulators): they stay as the boot loader set them, and a node that described
@@ -95,8 +95,6 @@ use transfer::transfer;
 /// `PM_SUSPEND_MEM` of linux/suspend.h: the sleep in which the firmware switches the processor
 /// off ("deep"), as opposed to the one where Linux only idles ("s2idle").
 const PM_SUSPEND_MEM: bindings::suspend_state_t = 3;
-/// `PM_SUSPEND_TO_IDLE` of the same file: the light sleep.
-const PM_SUSPEND_TO_IDLE: bindings::suspend_state_t = 1;
 
 /// How often the chip is read, as in the C driver.
 const EVERY_MS: u32 = 8000;
@@ -490,13 +488,9 @@ unsafe extern "C" fn interrupt(_irq: c_int, data: *mut c_void) -> bindings::irqr
     }
     if events.plug {
         chip.wake.notify_all(); // the reader looks at once
-        // SAFETY: A plain number, written by the sleep code; the device is that of `probe`.
-        unsafe {
-            // Pulled on the way to the light sleep: that is called off, as by the key.
-            if bindings::pm_suspend_target_state == PM_SUSPEND_TO_IDLE {
-                bindings::pm_wakeup_dev_event(supplies.dev, 0, false);
-            }
-        }
+        // On the way to sleep: that is called off, as by the key. What follows is up to `sleepd`.
+        // SAFETY: The device is that of `probe`.
+        unsafe { bindings::pm_wakeup_dev_event(supplies.dev, 0, false) };
     }
     // An event the chip could not be made to forget keeps the line pulled: that must count as
     // unhandled, or this thread would run for ever.
@@ -783,8 +777,8 @@ impl Supplies {
         }
     }
 
-    /// The system goes to sleep: the chip is left alone from here on, and only the key and the
-    /// alarm may wake it.
+    /// The system goes to sleep: the chip is left alone from here on. The key, the alarm and the
+    /// charger's plug wake it.
     fn sleep(&self) -> Result {
         let chip = &self.chip;
         // In deep sleep the firmware may pull the chip's sleep pin. What the chip does then is
@@ -809,15 +803,6 @@ impl Supplies {
                 chip.charge_to(gauge::HOLD_UV)?;
                 state.holding = true;
             }
-            drop(state);
-            // A charger plugged in or pulled must not wake the tablet: it would then stay awake.
-            // Pulled in the light sleep it must: `sleepd` then sends the tablet to the deep one.
-            // (The C drivers leave these two lines open; the value is regmap-irq's for a line
-            // that is switched off.)
-            if self.irq != 0 {
-                let masks = if kind == PM_SUSPEND_TO_IDLE { system::MASK_ASLEEP_LIGHT } else { system::MASK_ASLEEP };
-                chip.write(sys::INT_MSK1, &[masks[1]])?;
-            }
             Ok(())
         })();
         if result.is_err() {
@@ -826,13 +811,8 @@ impl Supplies {
         result
     }
 
-    /// Awake again: the charger's plug speaks again, and the reader looks at once.
+    /// Awake again: the reader looks at once.
     fn wake_up(&self) {
-        if self.irq != 0 {
-            if let Err(e) = self.chip.write(sys::INT_MSK1, &[system::MASK_AWAKE[1]]) {
-                pr_err!("rk817_rs: the charger's plug stays unheard: {:?}\n", e);
-            }
-        }
         self.chip.state.lock().paused = false;
         self.chip.wake.notify_all();
     }
@@ -1011,7 +991,7 @@ impl i2c::Driver for Rk817 {
                 }
                 // The lines the C drivers ask for: rk805-pwrkey the key's two, rtc-rk808 the
                 // alarm, rk817_charger the plug's two (rk8xx-core.c:36-62).
-                supplies.chip.mask(system::MASK_AWAKE)?;
+                supplies.chip.mask(system::MASK)?;
             }
         }
 

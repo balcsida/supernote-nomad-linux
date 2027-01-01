@@ -258,8 +258,8 @@
 	 * (seen 2026-12-25). The rails stay as the boot loader sets them.
 	 *
 	 * Its interrupt line (the power key, the clock's alarm, the charger's plug) is the vendor
-	 * tree's: GPIO0 A3, low while something waits, pulled up. With "wakeup-source" the key and the
-	 * alarm wake a sleeping tablet.
+	 * tree's: GPIO0 A3, low while something waits, pulled up. With "wakeup-source" all three
+	 * wake a sleeping tablet.
 	 */
 	gauge@20 {
 		compatible = "nomad,rk817-gauge";

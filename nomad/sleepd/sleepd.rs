@@ -29,6 +29,8 @@
 //! - the charger is pulled out of a sleeping tablet: the power chip's driver wakes it from the
 //!   light sleep, and two seconds later it sleeps again, now deep. The key pressed before that
 //!   keeps it awake;
+//! - the charger is plugged into a sleeping tablet: the driver wakes it and it stays awake, unless
+//!   the cover is closed;
 //! - the cover's state when this starts decides nothing: only a cover seen closing sends the
 //!   tablet to sleep (a tablet started inside its cover stays awake);
 //! - a key pressed, or the cover moved, while the tablet is on its way to sleep calls the sleep
