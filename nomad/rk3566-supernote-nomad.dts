@@ -12,6 +12,7 @@
 #include <dt-bindings/gpio/gpio.h>
 #include <dt-bindings/input/gpio-keys.h>
 #include <dt-bindings/input/input.h>
+#include <dt-bindings/leds/common.h>
 #include <dt-bindings/soc/rockchip,boot-mode.h>
 #include "rk3566.dtsi"
 
@@ -64,29 +65,52 @@
 	};
 
 	/*
-	 * The three lights, on while their line is high (the vendor tree's "gpio-leds"). All are green; the
-	 * third is the brighter one and has no job yet. The names in "linux,default-trigger" are the kernel's
-	 * for our battery driver's two supplies (nomad/pmic-rs): charging lights two, a cable alone, with the
-	 * battery full or held at the charge limit, lights one. Without the vendor's "retain-state-suspended"
-	 * they go dark in sleep: lit they would cost more than the sleep itself, and a cable pulled meanwhile
-	 * would go unnoticed. The boot loader wants a "label" on each.
+	 * The three green lights, on while their line is high (the vendor tree's "gpio-leds"). The lines can only be
+	 * switched, no PWM of the chip reaches them, so the kernel dims the two charging lights by switching them a
+	 * thousand times a second. They are one light with two parts to Linux, and so always in step; what they show is
+	 * chosen by initramfs/charging-light. In sleep all are dark: a lit one would cost more than the sleep itself.
 	 */
+	charging_pwm: pwm-charging {
+		compatible = "pwm-gpio";
+		#pwm-cells = <3>;
+		gpios = <&gpio2 RK_PC0 GPIO_ACTIVE_HIGH>;
+		pinctrl-names = "default";
+		pinctrl-0 = <&led_charging_pin>;
+	};
+
+	power_pwm: pwm-power {
+		compatible = "pwm-gpio";
+		#pwm-cells = <3>;
+		gpios = <&gpio2 RK_PB7 GPIO_ACTIVE_HIGH>;
+		pinctrl-names = "default";
+		pinctrl-0 = <&led_power_pin>;
+	};
+
+	charging-lights {
+		compatible = "pwm-leds-multicolor";
+
+		multi-led {
+			color = <LED_COLOR_ID_GREEN>;
+			function = LED_FUNCTION_CHARGING;
+			max-brightness = <4000>;
+
+			led-charging {
+				color = <LED_COLOR_ID_GREEN>;
+				pwms = <&charging_pwm 0 1000000 0>;
+			};
+
+			led-power {
+				color = <LED_COLOR_ID_GREEN>;
+				pwms = <&power_pwm 0 1000000 0>;
+			};
+		};
+	};
+
+	/* The third, brighter one has no job yet. The boot loader knows this kind of node and wants a "label" in it. */
 	leds {
 		compatible = "gpio-leds";
 		pinctrl-names = "default";
-		pinctrl-0 = <&led_pins>;
-
-		led-charging {
-			label = "green:charging";
-			gpios = <&gpio2 RK_PC0 GPIO_ACTIVE_HIGH>;
-			linux,default-trigger = "rk817-battery-charging";
-		};
-
-		led-power {
-			label = "green:power";
-			gpios = <&gpio2 RK_PB7 GPIO_ACTIVE_HIGH>;
-			linux,default-trigger = "rk817-charger-online";
-		};
+		pinctrl-0 = <&led_status_pin>;
 
 		led-status {
 			label = "green:status";
@@ -572,10 +596,16 @@
 	};
 
 	lights {
-		led_pins: led-pins {
-			rockchip,pins = <2 RK_PB7 RK_FUNC_GPIO &pcfg_pull_none>,
-					<2 RK_PC0 RK_FUNC_GPIO &pcfg_pull_none>,
-					<2 RK_PC1 RK_FUNC_GPIO &pcfg_pull_none>;
+		led_charging_pin: led-charging-pin {
+			rockchip,pins = <2 RK_PC0 RK_FUNC_GPIO &pcfg_pull_none>;
+		};
+
+		led_power_pin: led-power-pin {
+			rockchip,pins = <2 RK_PB7 RK_FUNC_GPIO &pcfg_pull_none>;
+		};
+
+		led_status_pin: led-status-pin {
+			rockchip,pins = <2 RK_PC1 RK_FUNC_GPIO &pcfg_pull_none>;
 		};
 	};
 

@@ -104,11 +104,12 @@ RNOTE
 cat > /etc/udev/rules.d/90-nomad.rules <<'UDEV'
 ACTION!="remove", SUBSYSTEM=="input", ATTRS{name}=="Nomad touchscreen", ENV{LIBINPUT_DEVICE_GROUP}="nomad-screen"
 ACTION!="remove", SUBSYSTEM=="input", ATTRS{name}=="Wacom I2C Digitizer", ENV{LIBINPUT_DEVICE_GROUP}="nomad-screen"
+ACTION!="remove", SUBSYSTEM=="power_supply", KERNEL=="rk817-battery", RUN+="/usr/local/bin/charging-light"
 UDEV
-# Only input and display devices: a full trigger would load every driver the device tree names, untested ones too.
+# Only input and display devices, and the battery: a full trigger would load every driver the device tree names, untested ones too.
 pidof udevd > /dev/null || {
   udevd --daemon
-  udevadm trigger --action=add --subsystem-match=input --subsystem-match=drm
+  udevadm trigger --action=add --subsystem-match=input --subsystem-match=drm --subsystem-match=power_supply
   udevadm settle -t 20
 }
 # What the settings app keeps: the time zone, the screen driver's settings, which way up the screen is.
