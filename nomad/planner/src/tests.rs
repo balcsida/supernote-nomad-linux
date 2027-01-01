@@ -347,7 +347,7 @@ fn what_comes_from_a_page_keeps_the_way_back() {
     let note = folder.0.join("files/Note/Garden plan.notes");
     fs::write(&note, "").unwrap();
     let png = picture::packed(&drawing(300, 60)).unwrap();
-    store.keep(false, &What::Picture(png.clone()), &note, "17 2", "Garden plan, page 3").unwrap();
+    store.keep(false, &What::Picture(png.clone(), None), &note, "17 2", "Garden plan, page 3").unwrap();
     store.keep(true, &What::Text("“Water, then wait;\nthen water again.”".into()), Path::new("/elsewhere/Book.epub"), "4 120", "Book, page 80").unwrap();
     store.read_todos();
     store.read_digests();
@@ -378,7 +378,7 @@ fn excerpts_are_written_out_but_not_locked_ones() {
     }
     let at = |name: &str| folder.0.join("files/Note").join(name);
     store.keep(true, &What::Text("Two lines\nof it".into()), &at("Plan.notes"), "1 0", "Plan, page 1").unwrap();
-    store.keep(true, &What::Picture(picture::packed(&drawing(80, 40)).unwrap()), &at("Plan.notes"), "2 1", "Plan, page 2").unwrap();
+    store.keep(true, &What::Picture(picture::packed(&drawing(80, 40)).unwrap(), None), &at("Plan.notes"), "2 1", "Plan, page 2").unwrap();
     store.keep(true, &What::Text("Not for others".into()), &at("Diary.notes"), "1 0", "Diary, page 1").unwrap();
     store.read_digests();
     let first = store.digests.iter().find(|digest| digest.text.starts_with("Two")).unwrap().file.clone();
@@ -940,6 +940,26 @@ fn an_event_is_written_by_hand_under_its_day() {
     assert_eq!((tablet.app.page(), std::fs::read_dir(file.parent().unwrap()).unwrap().count()), (&Page::Day(day), events));
 }
 
+#[test]
+fn handwriting_from_a_notebook_is_read() {
+    let mut tablet = Tablet::new(UPRIGHT, Page::Todos);
+    tablet.app.reads = |ink| Some(format!("{} ways", ink.split('/').count()));
+    // As `planner add todo picture` keeps what `notes` hands over: the picture, then the ways.
+    let given = [drawing(80, 40), b"10:10 70:10/10:30 70:30".to_vec()].concat();
+    let (png, ink) = picture::split(&given).unwrap();
+    assert!(picture::packed(&given).is_err());
+    tablet.app.store.keep(false, &What::Picture(png, Some(String::from_utf8(ink.to_vec()).unwrap())), &tablet.app.store.files.join("Plan.notes"), "2 1", "Plan, page 2").unwrap();
+    for _ in 0..300 {
+        tablet.app.store.forget();
+        tablet.app.tick(&mut tablet.screen.canvas());
+        if tablet.app.store.todos.first().is_some_and(|todo| todo.text == "2 ways") {
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    panic!("{:?}", tablet.app.store.todos.first().map(|todo| &todo.text));
+}
+
 /// With the real reader: PLANNER_NOTES names the folder of a `notes` built for this computer and
 /// NOMAD_READER the model's; without them nothing is tested here.
 #[test]
@@ -1055,7 +1075,7 @@ fn a_source_is_opened_where_it_was() {
     fs::write(&note, "").unwrap();
     fs::write(&book, "").unwrap();
     let store = folder.store();
-    store.keep(false, &What::Picture(picture::packed(&drawing(300, 60)).unwrap()), &note, "17 2", "It's a plan, page 3").unwrap();
+    store.keep(false, &What::Picture(picture::packed(&drawing(300, 60)).unwrap(), None), &note, "17 2", "It's a plan, page 3").unwrap();
     store.keep(true, &What::Text("Words".into()), &book, "4 120", "Book, page 80").unwrap();
     let mut tablet = Tablet::of(folder, UPRIGHT, Page::Todos);
     tablet.press("Open(Todo(");
@@ -1119,7 +1139,7 @@ fn screens() {
         }
         let done = store.add_todo(GENERAL, "Fix the bicycle", None, None).unwrap();
         store.todo_done(&done, true).unwrap();
-        let written = |w, h| What::Picture(picture::packed(&writing(w, h)).unwrap());
+        let written = |w, h| What::Picture(picture::packed(&writing(w, h)).unwrap(), None);
         let picture = store.keep(false, &written(900, 150), &files.join("Note/Garden plan.notes"), "17 2", "Garden plan, page 3").unwrap();
         store.todo_due(&picture, Some(today)).unwrap();
         let words = "Whoever sows too early sows twice. The soil says when: take a handful, press it, and open your hand. If it falls apart, begin; if it stays a ball, go home and sharpen the hoe. There is always something to sharpen, and nothing that was sown into mud was ever thankful for the hurry.";

@@ -15,6 +15,11 @@ const MOST: usize = 4096;
 
 /// Packs a plain picture (a binary PGM or PPM, as `P5` or `P6`) as a PNG: two bits a pixel.
 pub fn packed(plain: &[u8]) -> Result<Vec<u8>, String> {
+    split(plain).and_then(|(png, rest)| if rest.is_empty() { Ok(png) } else { Err("a damaged picture".into()) })
+}
+
+/// The same, and what comes after the picture.
+pub fn split(plain: &[u8]) -> Result<(Vec<u8>, &[u8]), String> {
     // The head: the kind, width, height, 255, each followed by one white.
     let mut head = plain.splitn(5, |byte| byte.is_ascii_whitespace());
     let number = |head: &mut dyn Iterator<Item = &[u8]>| head.next().and_then(|word| std::str::from_utf8(word).ok()?.parse::<usize>().ok()).unwrap_or(0);
@@ -25,9 +30,10 @@ pub fn packed(plain: &[u8]) -> Result<Vec<u8>, String> {
     };
     let (w, h, most) = (number(&mut head), number(&mut head), number(&mut head));
     let data = head.next().unwrap_or_default();
-    if !(1..=MOST).contains(&w) || !(1..=MOST).contains(&h) || most != 255 || data.len() != w * h * each {
+    if !(1..=MOST).contains(&w) || !(1..=MOST).contains(&h) || most != 255 || data.len() < w * h * each {
         return Err("a damaged picture".into());
     }
+    let (data, rest) = data.split_at(w * h * each);
     let four = |pixel: &[u8]| ((pixel[pixel.len() / 2] as u16 + 42) / 85) as u8;
     let rows: Vec<u8> = data.chunks_exact(w * each).flat_map(|row| row.chunks(4 * each).map(|some| some.chunks_exact(each).enumerate().fold(0, |byte, (n, pixel)| byte | four(pixel) << (6 - 2 * n))).collect::<Vec<u8>>()).collect();
     let mut file = Vec::new();
@@ -35,7 +41,7 @@ pub fn packed(plain: &[u8]) -> Result<Vec<u8>, String> {
     encoder.set_color(png::ColorType::Grayscale);
     encoder.set_depth(png::BitDepth::Two);
     encoder.write_header().and_then(|mut to| to.write_image_data(&rows)).map_err(|problem| problem.to_string())?;
-    Ok(file)
+    Ok((file, rest))
 }
 
 /// The greys of a PNG; nothing if it is damaged or was made larger than ours are.

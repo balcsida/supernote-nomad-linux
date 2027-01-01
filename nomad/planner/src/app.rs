@@ -223,6 +223,8 @@ pub struct Planner {
     pub reads: fn(&str) -> Option<String>,
     /// What was read in the handwriting of a to-do, from the threads that had it read.
     read: (Sender<(PathBuf, String)>, Receiver<(PathBuf, String)>),
+    /// The to-dos that were handed to the reader in this run.
+    asked: std::collections::HashSet<PathBuf>,
     /// Starts another program with a file and a place in it.
     pub start: Box<dyn Fn(&str, &[&str]) -> io::Result<()>>,
     running: bool,
@@ -293,6 +295,7 @@ impl Planner {
             fetched: None,
             reads: crate::read,
             read: channel(),
+            asked: Default::default(),
             start: Box::new(crate::start),
             running: true,
         };
@@ -308,6 +311,11 @@ impl Planner {
     fn look(&mut self) -> bool {
         let today = std::mem::replace(&mut self.today, self.store.now().date());
         let mut new = self.store.read_todos() | self.store.read_digests() | (today != self.today);
+        // Handwriting that came without words, as from a notebook, is read once.
+        let unread: Vec<_> = self.store.todos.iter().filter(|todo| todo.text.is_empty() && todo.ink.is_some() && !self.asked.contains(&todo.file)).map(|todo| (todo.file.clone(), todo.ink.clone())).collect();
+        for (file, ink) in unread {
+            self.read(&file, ink);
+        }
         // A large calendar is read only by who looks at it.
         if self.pages.iter().any(|(page, _)| matches!(page, Page::Calendar)) {
             new |= self.store.read_events();
@@ -364,6 +372,7 @@ impl Planner {
     /// Has the handwriting of a to-do read beside the drawing, which takes a second or two.
     fn read(&mut self, file: &Path, ink: Option<String>) {
         let (Some(ink), reads, done, file) = (ink, self.reads, self.read.0.clone(), file.to_path_buf()) else { return };
+        self.asked.insert(file.clone());
         std::thread::spawn(move || reads(&ink).map(|text| done.send((file, text))));
     }
 

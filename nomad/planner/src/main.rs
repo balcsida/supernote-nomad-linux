@@ -78,7 +78,11 @@ fn command(store: &mut Store, arguments: &[&str]) -> Result<String, String> {
             let marked = input().map_err(|problem| problem.to_string())?;
             let what = match *form {
                 "text" => What::Text(String::from_utf8_lossy(&marked).trim().to_string()),
-                _ => What::Picture(picture::packed(&marked)?),
+                _ => {
+                    // After the picture: how the pen went in it, if the program knows (`ui::plan`).
+                    let (png, ink) = picture::split(&marked)?;
+                    What::Picture(png, std::str::from_utf8(ink).ok().filter(|ink| !ink.is_empty() && ink.bytes().all(|byte| byte.is_ascii_digit() || b" :/-".contains(&byte))).map(String::from))
+                }
             };
             if matches!(&what, What::Text(text) if text.is_empty()) {
                 return Err("nothing was marked".into());

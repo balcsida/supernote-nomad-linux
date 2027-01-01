@@ -581,7 +581,7 @@ impl Store {
             }
             match what {
                 What::Text(text) => cal::set_text(part, if digest { Prop::Description } else { Prop::Summary }, text),
-                What::Picture(png) => cal::set(part, Prop::Attach, Some(attached(png.clone()))),
+                What::Picture(png, ink) => hand(part, Some((png.clone(), ink.clone()))),
             }
             for (name, value) in [("FILE", kept.as_str()), ("PLACE", place), ("SOURCE", words)] {
                 cal::set_text(part, own(name), value);
@@ -649,7 +649,8 @@ fn copy(from: &ICalendar, n: u32, to: &mut ICalendar) -> u32 {
 /// What was marked on a page: its words, or a picture of it.
 pub enum What {
     Text(String),
-    Picture(Vec<u8>),
+    /// A PNG, and the pen's ways in it if it is handwriting that is to be read.
+    Picture(Vec<u8>, Option<String>),
 }
 
 /// What a file's date says on the clock here.
