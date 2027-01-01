@@ -106,6 +106,8 @@ which is not in the image: Settings, System, "Install browser" gets it, and then
   `firefox/nomad.cfg` loads the rest at Firefox's start: a swipe or a side strip turns a page in one change in place
   of scrolling (`Pages*.sys.mjs`), and one bar with large buttons (`browser.css`). It also locks the port of the root
   shell on the USB cable (2323), which a web page could otherwise send commands to.
+- Advertisements are blocked by uBlock Origin, Alpine's package `ublock-origin`: what blinks and reloads leaves
+  shadows on e-ink. It is in Firefox's menu under "Extensions".
 - `keyboard` (`nomad/keyboard`) is the on-screen keyboard of `ui` for programs that have none. It comes when a text
   field is touched, and runs only as long as the browser does.
 
