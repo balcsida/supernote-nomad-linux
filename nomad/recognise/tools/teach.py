@@ -37,6 +37,7 @@ def todos(folder):
 
 
 def tool(*args, lines):
+    if not lines: return []
     return subprocess.run(["cargo", "run", "-q", "--release", "--example", "teach", "--", *args], cwd=os.path.dirname(here),
                           input="\n".join(lines) + "\n", capture_output=True, text=True, check=True).stdout.splitlines()
 
