@@ -37,7 +37,7 @@ impl Menu {
 
     /// Back to the program in front: the menu has a workspace of its own (see `sleepd`).
     fn close(&mut self) {
-        self.sys.run("swaymsg", &["workspace", "number", "1"]);
+        self.sys.run("swaymsg", &["workspace", "back_and_forth"]);
         self.running = false;
     }
 }

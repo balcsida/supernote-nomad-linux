@@ -282,7 +282,7 @@ fn wakeup_count() -> Option<String> {
 }
 
 /// Shows the power menu, unless it is there already. It gets a workspace of its own, and goes back to the
-/// first one when it closes: a program it covered would otherwise have to ask for the whole screen
+/// one before when it closes: a program it covered would otherwise have to ask for the whole screen
 /// again, which KOReader does not. Without a desktop there is no menu.
 fn power_menu() {
     const SHOW: &str = r#"sway="swaymsg -q -s /run/user/0/sway-ipc.0.$(pidof sway).sock"
