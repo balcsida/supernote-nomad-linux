@@ -1,0 +1,11 @@
+# Comes with the boot image, see /etc/inittab. `wifi` starts this service.
+# iwd keeps the networks it has joined, with their passwords, here (readable by root only).
+export STATE_DIRECTORY=/cache/mainline/iwd
+# It died once, on 2026-12-31, just after it had joined again after a deep sleep; not seen in the 25 or so sleeps around
+# it. So it is started again when it dies.
+supervisor=supervise-daemon
+respawn_delay=1
+respawn_max=0
+error_logger=
+output_log=/tmp/iwd.log
+error_log=/tmp/iwd.log

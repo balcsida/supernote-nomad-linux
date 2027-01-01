@@ -81,7 +81,8 @@ The programs have their own, longer lists next to the stock software's features:
 ## Known rough edges
 
 - The first start needs a network, or a PC that passes the download on ([install-alongside.md](install-alongside.md), step 5).
-- The root file system is in memory. Anything installed by hand with `apk` is gone after a restart.
+- The system lies on Android's data partition, so a factory reset of Android deletes it. The next start of Linux
+  installs it again.
 - A forced power-off under Linux leaves Android's file system to be repaired by Android. Untested.
 - There is a root shell without a password on USB.
 - After deep sleep the PC does not get an answer from the tablet over USB until the connection is taken off and on

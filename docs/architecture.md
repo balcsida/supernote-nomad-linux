@@ -8,8 +8,7 @@
    as the boot loader wants it) and an initramfs. `nomad/build.sh` makes it.
 3. The kernel is mainline 7.4 plus `nomad/patches-7.4`. Everything a start needs is built in. Everything for the
    screen and the input devices is a module.
-4. `/init` (`nomad/initramfs/init`, a shell script) runs from the initramfs, which is also the root file system.
-   It is in memory: a restart forgets everything outside `/cache` and `/android`. In order, it
+4. `/init` (`nomad/initramfs/init`, a shell script) runs from the initramfs, in memory. In order, it
    - finds the partitions by name and erases a `boot-recovery` in `misc`, so the tablet cannot loop into this image;
    - mounts the `cache` partition at `/cache` and keeps its state and logs in `/cache/mainline`;
    - sets up the USB device (serial shell, network shell);
@@ -17,20 +16,39 @@
      frequency scaling (the CPU runs at full speed, the screen driver needs it), the e-ink power chip, the
      panel, the screen driver, touch and pen, the battery gauge. The waveform is copied from the `waveform`
      partition to where the screen driver asks for it;
-   - starts Wi-Fi in the background (`wifi`: `brcmfmac`, then iwd);
    - shows the boot menu (`bootmenu`), which draws straight to the frame buffer.
 5. "Android": a plain restart. `misc` is empty, so the boot loader starts Android.
-6. "Linux": init mounts Android's `userdata` partition at `/android`, notes the checksum of the recovery
-   partition in `/cache/mainline/boot-menu-image` (the proof that this image can ask the question), sets the
-   clock from the network when there is one, and runs `desktop`.
-7. `desktop` (`nomad/initramfs/desktop`) lays the kept Alpine packages under the root file system, writes the
+6. "Linux": init mounts Android's `userdata` partition at `/android` and hands over to the system that is installed
+   there, in the folder `nomad-linux` (`/data/nomad-linux` in Android). At the first start there is none: `install-system` copies
+   Alpine's base out of the image and adds OpenRC and iwd, without a network. Without a system to start, the tablet
+   goes back to Android after three minutes.
+7. The installed system is an ordinary Alpine Linux, run by OpenRC. What starts by itself is in
+   `nomad/system/etc/local.d/nomad.start`: Wi-Fi (`wifi`: `brcmfmac`, then the service `iwd`), Bluetooth if it is
+   switched on, `desktop` and `sleepd`. It also notes the checksum of the recovery partition in
+   `/cache/mainline/boot-menu-image` (the proof that this image can ask the question) and sets the clock from the
+   network when there is one.
+8. `desktop` (`nomad/initramfs/desktop`) fetches the desktop's packages if they are not installed yet, writes the
    e-ink settings for fonts and the compositor, starts sway, the side-strip reader
    (`strip-swipe`), the rotation watcher (`autorotate`) and the home screen (`home`).
 
 The other half of the boot menu runs on Android: `dev/android-boot-menu.sh`, started by Magisk, writes
 `boot-recovery` again at every start of Android, under the conditions listed in
-[install-alongside.md](install-alongside.md). On the Linux side `ask-next-start` does the same: init runs it 30 seconds
-after a desktop that is still there, and `restart` in case it has not run yet.
+[install-alongside.md](install-alongside.md). On the Linux side `ask-next-start` does the same: it runs 30 seconds
+after a desktop that is still there, and in `restart` in case it has not run yet.
+
+## What belongs to the image and what to the installed system
+
+The kernel's modules, the chips' firmware and our programs stay in the image, in memory. The installed system sees
+them at `/lib/modules`, `/usr/local` and, for the firmware, two folders in `/lib/firmware`. So they always fit the kernel that runs, and flashing a
+new image updates all of them at once. `/usr/local` and `/lib/modules` are read-only for that reason.
+
+Everything else is on the data partition and stays: packages you install with `apk`, your files in `/root`, your
+changes in `/etc`. The exceptions are the files of ours in `nomad/system`, which the image copies over at every start,
+and what `desktop` writes (sway's, GTK's and the fonts' settings).
+
+OpenRC starts only what `install-system` put into its runlevels. Alpine's usual boot services are left out on purpose:
+they would load every driver the device tree names, untested ones too. At a restart it ends all programs and makes
+both partitions read-only before the tablet goes down.
 
 ## The kernel side
 
@@ -85,6 +103,7 @@ They find each other through a few fixed things:
 | `recovery` partition | The image: kernel, device tree, initramfs |
 | `misc` partition, first 2048 bytes | The boot loader's "start recovery" switch |
 | `waveform` partition | The panel's waveform, read at every start, never written |
-| `/cache/mainline/` | `settings/`, `iwd/` (Wi-Fi networks with passwords), `apk/` and `desktop.sqfs` (the desktop's packages), `dmesg.txt` and `state.txt` (logs), `boot-choice`, `boot-menu-on`, `boot-menu-image`, `light-sleep` and `ultra-sleep` (which sleep to use) |
+| `/cache/mainline/` | `settings/`, `iwd/` (Wi-Fi networks with passwords), `bluetooth/` (paired keyboards with their keys), `dmesg.txt`, `state.txt` and `install.log` (logs), `boot-choice`, `boot-menu-on`, `boot-menu-image`, `light-sleep` and `ultra-sleep` (which sleep to use) |
 | `/android/media/0/` | Notebooks and documents, shared with Android (`/data/media/0` there) |
-| memory | Everything else |
+| `/android/nomad-linux/` | The installed system, which sees itself as `/` (`/data/nomad-linux` in Android). About 310 MB |
+| memory | The image's own files: modules, firmware, our programs; `/tmp` and `/run` |

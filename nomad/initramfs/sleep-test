@@ -11,9 +11,8 @@
 #          the power key or the cover wake the tablet
 #
 # The USB connection goes away while the tablet sleeps, so this carries on by itself and the shell that started
-# it may be cut off: read the log afterwards. Android's storage is taken off first (a sleep that never ends is
-# ended with the power key held, which must not find it mounted) and put back afterwards; if a program has a
-# file open there, nothing is tried.
+# it may be cut off: read the log afterwards. Everything is written out first: a sleep that never ends is ended
+# with the power key held.
 LOG=/cache/mainline/sleep-test.log
 LEVEL=${1:-none} STATE=${2:-freeze} SECS=${3:-20}
 if [ "$SLEEP_TEST" != inside ]; then
@@ -29,15 +28,7 @@ ALARM=/sys/class/rtc/rtc0/wakealarm
 if [ $LEVEL = none ] && [ $SECS != 0 ] && ! [ -e $ALARM ]; then
   say "no clock (rk817_rs not loaded?), so no alarm could end the sleep: not sleeping. SECONDS 0 sleeps without one"; exit 1
 fi
-DEV=$(awk '$2 == "/android" { print $1 }' /proc/mounts)
-if [ -n "$DEV" ]; then
-  sync
-  if umount /android 2>/dev/null; then BACK="mount -t f2fs -o rw,noatime $DEV /android"
-  elif mount -o remount,ro /android 2>/dev/null; then BACK="mount -o remount,rw /android"
-  else say "Android's storage is in use and could not be taken off: not sleeping"; exit 1
-  fi
-  say "Android's storage taken off"
-fi
+sync
 echo 1 > /sys/power/pm_debug_messages 2>/dev/null   # the kernel says in its log what each step of the sleep does
 echo $LEVEL > /sys/power/pm_test 2>/dev/null || say "pm_test does not take '$LEVEL'"
 if [ "$(sed 's/.*\[\(.*\)\].*/\1/' /sys/power/pm_test)" = $LEVEL ]; then
@@ -56,7 +47,4 @@ if [ "$(sed 's/.*\[\(.*\)\].*/\1/' /sys/power/pm_test)" = $LEVEL ]; then
   dmesg | grep -E 'PM:|rk817|ebc|rockchip_pm|Freezing|Restarting|brcmf|dwc3|mmc|gpio-keys|wake|Wake' | tail -40 >> $LOG
 fi
 echo none > /sys/power/pm_test
-if [ -n "$BACK" ]; then
-  $BACK && echo 5 > /sys/fs/f2fs/$(basename $DEV)/cp_interval && say "Android's storage is back"
-fi
 say "== done"

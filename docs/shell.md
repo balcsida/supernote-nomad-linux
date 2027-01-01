@@ -38,13 +38,15 @@ Files go over the same network: `dev/to-tablet.sh DIR [NAME]` copies a folder to
 
 | Command | What it does |
 |---|---|
-| `restart`, `restart android`, `restart linux` | Unmounts Android's storage and restarts. With a name, that system is what the menu starts by itself |
+| `restart`, `restart android`, `restart linux` | Ends everything cleanly and restarts. With a name, that system is what the menu starts by itself |
 | `desktop` | Starts the desktop (sway and the home screen). `APP=foot desktop` starts a terminal instead |
 | `screen-driver rust` or `c` | Switches between our screen driver and the PineNote C driver, and restarts the desktop |
 | `ebc-refresh` | One full, flashing redraw of the panel |
 | `iwctl` | Wi-Fi by hand, see the head of `nomad/initramfs/wifi` |
 | `settings get NAME` | Prints a kept setting |
 | `sncloud status` | When the cloud sync last ran |
+| `rc-status -a` | Which services run. `rc-service iwd restart` and the like work as on any Alpine |
+| `apk add NAME` | Installs a package. It stays |
 
 Logs of the running system are in `/tmp` (`desktop.log`, `sway.log`, `wifi.log`, `iwd.log`) and in `dmesg`.
 

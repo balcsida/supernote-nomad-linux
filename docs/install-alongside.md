@@ -165,8 +165,10 @@ through the PC, not for a first start over Wi-Fi.
 
 ## 5. The first start of the desktop
 
-The image holds the kernel, the drivers and our programs. The Wayland compositor (sway) and what it needs are
-Alpine packages, about 110 MB to download, and are fetched on the first start.
+The image holds the kernel, the drivers, our programs and a small Alpine Linux. The first start installs that into a
+folder of its own on Android's data partition, `/data/nomad-linux`, which takes a few seconds and no network. The Wayland
+compositor (sway) and what it needs are Alpine packages, about 110 MB to download, and are fetched then. Installed, all
+of it takes about 310 MB. A factory reset of Android deletes it.
 
 After you choose Linux in the menu, the screen shows the Wi-Fi networks in reach. Tap yours, type the password, and
 when it says "Connected" tap "Download". The home screen appears by itself when it is done. If the download
@@ -178,9 +180,8 @@ Without Wi-Fi the tablet can fetch through the PC over USB. With the PC's addres
 `python3 dev/apk-proxy.py` on the PC (it forwards to Alpine's package mirror and nothing else), then tap
 "Download through the PC".
 
-After the first start the packages are kept on the cache partition as one image
-(`/cache/mainline/desktop.sqfs`), and every later start takes it from there. Wi-Fi networks you joined are kept
-too (`/cache/mainline/iwd`). From then on Settings, Wi-Fi does the same from the screen.
+Later starts need no network. Wi-Fi networks you joined are kept too (`/cache/mainline/iwd`). From then on Settings,
+Wi-Fi does the same from the screen.
 
 WPA2 and WPA3 networks work, company logins (802.1X) do not.
 
@@ -221,15 +222,17 @@ Files that Linux creates there belong to root and lack Android's SELinux label, 
 them. `android-boot-menu.sh` puts that right at every start of Android: everything owned by root under
 `/data/media/0` gets the owner and the label of the folder it lies in.
 
-If the data partition cannot be mounted, the programs fall back to `/cache/mainline/files`.
+If the data partition cannot be mounted, Linux does not start: the screen says so, and the tablet goes back to Android.
 
 ## If the tablet does not come back
 
-- Wait. Without a screen the start-up script restarts into Android by itself after three minutes.
+- Wait. Without a screen, or without a system to start, the tablet restarts into Android by itself after three minutes.
 - Hold the power button until the tablet restarts. If you came through the helper, or the image had already
   erased `misc`, the next start is Android.
 - From Android, read what the Linux side wrote: `/cache/mainline/dmesg.txt` and `/cache/mainline/state.txt`.
-  If they are older than your attempt, the kernel never reached the start-up script.
+  If they are older than your attempt, the kernel never reached the start-up script. `/cache/mainline/install.log` is
+  from the installation at the first start.
+- If Linux starts but its desktop does not, a fresh system may help: [updating.md](updating.md), "Starting over".
 - Put the stock recovery back: [back-to-stock.md](back-to-stock.md).
 
 I have not needed the Rockchip USB download mode and cannot tell you how to reach it on this tablet.

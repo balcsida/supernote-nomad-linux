@@ -48,9 +48,9 @@ The waveform is not needed for the build. The tablet's own copy is read at every
 
 ## What the script downloads
 
-- Alpine's minirootfs 3.25.1 for aarch64 (the base of the initramfs), into `dl/`.
-- Alpine packages for Wi-Fi and Bluetooth (iwd, dbus, BlueZ and what they need) and musl's headers, with pinned
-  versions, into `dl/apk/`.
+- Alpine's minirootfs 3.25.1 for aarch64 (the base of the initramfs and of the installed system), into `dl/`.
+- The Alpine packages that the first start installs without a network (OpenRC, iwd, dbus and what they need) and
+  musl's headers, with pinned versions, into `dl/apk/`.
   Alpine removes old package versions from its mirrors. If a download fails with a 404, take the current
   version numbers from Alpine's package index and change the list in `build.sh`.
 - The Rust crates of the programs, through cargo (`Cargo.lock` files are in the repository).

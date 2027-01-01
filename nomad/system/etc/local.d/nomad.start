@@ -1,0 +1,54 @@
+#!/bin/sh
+# What starts by itself once the system is up: OpenRC's service "local" runs this, and waits for it, so everything that
+# takes time goes to the background. Comes with the boot image, see /etc/inittab.
+export PATH=/usr/local/bin:/sbin:/bin:/usr/sbin:/usr/bin
+L=/cache/mainline
+export NOMAD_STATE=$L/settings
+mkdir -p $L
+echo 1 > /proc/sys/kernel/print-fatal-signals   # the kernel log says where a program crashed
+
+# The desktop. A first start has only the base system and fetches it: over a network that iwd knows (it joins about half
+# a minute after power-on), else the screen asks for one. The screen asks again for as long as there is no desktop.
+# Then one full redraw: the menu's black box otherwise stays on the page as a shadow.
+(if ! command -v sway > /dev/null; then
+   for n in $(seq 15); do timeout 2 iwctl station wlan0 show > /dev/null 2>&1 && break; sleep 1; done
+   if ls $L/iwd 2>/dev/null | grep -qE '\.(psk|open)$'; then
+     for n in $(seq 30); do ip route | grep -q '^default' && break; sleep 1; done
+   fi
+   settings first
+ fi
+ desktop > /tmp/desktop.log 2>&1
+ until command -v sway > /dev/null; do
+   sleep 3; settings first again; desktop >> /tmp/desktop.log 2>&1
+ done
+ echo "nomad: desktop started" > /dev/kmsg; sleep 3; ebc-refresh
+ # A good start: from now on every next one asks again, after a forced restart or an empty battery too. Before
+ # this point the bootloader is left with Android, the way out of an image that does not get here.
+ sleep 30; pgrep -x sway > /dev/null && ask-next-start) &
+
+# Wi-Fi. The file is the switch to keep the radio off.
+[ -e $L/wifi-off ] || [ "$(settings get wifi)" = off ] || wifi > /tmp/wifi.log 2>&1 &
+# Bluetooth the same way, once it was switched on in Settings. Not with the file by-hand (init says what it is for), and
+# not if the last start with it never got to its end.
+[ "$(settings get bluetooth)" != on ] || [ -e $L/by-hand ] || [ -e $L/bluetooth/starting ] || bluetooth > /tmp/bluetooth.log 2>&1 &
+
+# This image got as far as asking, so a restart may come back to it: its checksum is what `restart` here and
+# dev/android-boot-menu.sh on Android's side compare the recovery partition with before they send the bootloader to it.
+for u in /sys/class/block/*/uevent; do grep -q '^PARTNAME=recovery$' "$u" && R=/dev/$(basename "$(dirname "$u")"); done
+[ -n "$R" ] && (sha256sum < $R | cut -c1-64 > $L/boot-menu-image.new && mv $L/boot-menu-image.new $L/boot-menu-image) &
+
+# Sleep: after a short press of the power key, when the cover closes, and after the minutes chosen in Settings
+# (nomad/sleepd). The deep kind; the light one if the file asks for it or the firmware did not take its settings.
+if ! [ -e $L/by-hand ] && ! pidof sleepd > /dev/null; then
+  # With the file ultra-sleep it is the firmware's deepest sleep, "ultra", instead of the ordinary deep one.
+  [ -e $L/light-sleep ] || { echo "nomad: loading rockchip_pm_rs" > /dev/kmsg; modprobe rockchip_pm_rs $([ -e $L/ultra-sleep ] && echo ultra=1); }
+  if [ -d /sys/module/rockchip_pm_rs ]; then
+    echo deep > /sys/power/mem_sleep; sleepd --mem > /tmp/sleepd.log 2>&1 &
+  else
+    sleepd > /tmp/sleepd.log 2>&1 &
+  fi
+fi
+
+# The clock in the power chip gives the time at the start (it is Android's too, and is only read here); the
+# network puts it right whenever that is there.
+(for n in $(seq 120); do ip route | grep -q '^default' && break; sleep 1; done; ntpd -n -q -p pool.ntp.org > /dev/null 2>&1) &

@@ -4,7 +4,7 @@
 # the first block of the misc partition says "boot-recovery"; init wipes that the moment it runs. So it is written
 # only when the recovery partition still holds the image that asked the question at this start: an image that never
 # got that far must not be started again and again. An order that is there already, ours or not, is left alone.
-# init runs this once the desktop is up, so that a forced restart asks too, and `restart` in case it has not yet.
+# local.d/nomad.start runs this once the desktop is up, so that a forced restart asks too, and `restart` in case it has not yet.
 L=/cache/mainline
 for u in /sys/class/block/*/uevent; do
   grep -q '^PARTNAME=misc$' "$u" && M=/dev/$(basename "$(dirname "$u")")

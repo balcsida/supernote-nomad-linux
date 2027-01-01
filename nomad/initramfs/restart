@@ -7,7 +7,7 @@ L=/cache/mainline
 case "$1" in android|linux) echo "$1" > $L/boot-choice ;; esac
 sync
 ask-next-start
-# Android's storage as a clean stop leaves it, if nothing holds a file there; else at least written down whole.
-sync; umount /android 2>/dev/null || mount -o remount,ro /android 2>/dev/null
-mount -o remount,ro /cache 2>/dev/null
+[ -e /run/openrc/softlevel ] && exec reboot   # OpenRC ends everything and leaves the partitions clean
+# before that, in the image's own init: nothing but the log is being written
+sync; umount /android 2>/dev/null; mount -o remount,ro /cache 2>/dev/null
 reboot -f

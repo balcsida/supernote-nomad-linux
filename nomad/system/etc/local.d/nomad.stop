@@ -1,0 +1,4 @@
+#!/bin/sh
+# At a stop the desktop ends first, before OpenRC takes seatd from under it. Comes with the boot image, see /etc/inittab.
+pkill -x sway
+for n in $(seq 30); do pidof sway > /dev/null || break; sleep 0.1; done
