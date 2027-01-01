@@ -2178,10 +2178,11 @@ impl App {
                     Ask::Text(Some(text)) => self.text(*text).map_or(String::new(), |(_, text, _)| text),
                     _ => String::new(),
                 };
-                self.field = Field::new();
+                self.field = if ask == Ask::Page { Field::numbers("") } else { Field::new() };
                 self.field.limit = if matches!(ask, Ask::Text(_) | Ask::Convert) { 2000 } else { 200 };
                 self.field.set(&preset);
                 (self.keyboard, self.picked, self.panel) = (Keyboard::new(), None, Panel::Type(ask));
+                self.keyboard.suit(&self.field);
             }
             Act::Done => {
                 if let Panel::Type(ask) = self.panel.clone() {
