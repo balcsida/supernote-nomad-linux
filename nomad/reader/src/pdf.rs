@@ -67,7 +67,7 @@ fn draw<'a>(page: &'a Page<'a>, cache: &RenderCache<'a>, scale: f32, smooth: boo
     let light = |pixel: &[u8]| ((pixel[0] as u32 * 77 + pixel[1] as u32 * 150 + pixel[2] as u32 * 29) >> 8) as u8;
     let mut grey = Grey { w: picture.width() as usize, h: picture.height() as usize, data: picture.data_as_u8_slice().chunks_exact(4).map(light).collect() };
     if !smooth {
-        grey.sharp();
+        ui::text::sharp(&mut grey.data, grey.w, |_| false);
     }
     grey.four(true);
     grey

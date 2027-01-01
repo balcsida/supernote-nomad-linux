@@ -719,12 +719,12 @@ fn the_look_is_set_on_its_panel_and_kept() {
         style = next;
     }
     assert_eq!(tablet.reader.kept.style, style);
-    // Without font smoothing a page of text is black and white alone; with them it is not.
+    // A page of text is black and white alone until font smoothing is switched on.
     let greys = |tablet: &Tablet| tablet.screen.pixels().iter().filter(|pixel| ![BLACK, WHITE].contains(pixel)).count();
     tablet.tap(700, 400);
-    assert!(tablet.reader.screen == Screen::Page && greys(&tablet) == 0 && tablet.ink() > 10_000);
-    tablet.look(style.with(Set::Smooth, 1));
-    assert!(greys(&tablet) > 10_000);
+    assert!(tablet.reader.screen == Screen::Page && greys(&tablet) > 10_000);
+    tablet.look(style.with(Set::Smooth, 0));
+    assert!(!usual.on(Set::Smooth) && greys(&tablet) == 0 && tablet.ink() > 10_000);
     // It is there again the next time, and in a book that is opened for the first time.
     tablet.look(style);
     tablet.again(UPRIGHT);
@@ -741,7 +741,7 @@ fn the_look_is_set_on_its_panel_and_kept() {
     assert!(usual.with(Set::Sides, 1).step(Set::Sides, false).is_none() && usual.step(Set::Sides, true).unwrap().get(Set::Sides) == 13);
     // What another version or a hand wrote: the old sizes, numbers out of reach, words.
     let folder = tablet.root.join("state/reader");
-    fs::write(folder.join("style.txt"), "half_points=9000\nsides=-4\nlines=wide\nflush=0\nunknown=1\n").unwrap();
+    fs::write(folder.join("style.txt"), "half_points=9000\nsides=-4\nlines=wide\nflush=0\nunknown=1\nsmooth=1\n").unwrap();
     assert_eq!(store::load(&folder, Path::new("/new.epub")).style, sized(48).with(Set::Flush, 0));
     let old = fs::read_dir(&folder).unwrap().map(|entry| entry.unwrap().path()).find(|path| !path.ends_with("style.txt")).unwrap();
     fs::write(old, "place=1 5\nsize=3\n").unwrap();
@@ -1105,19 +1105,20 @@ fn a_books_next_page_is_drawn_before_it_is_asked_for() {
 }
 
 #[test]
-fn a_pdfs_letters_get_hard_edges_when_asked() {
+fn a_pdfs_letters_get_soft_edges_when_asked() {
     let greys = |tablet: &Tablet| tablet.screen.pixels().iter().filter(|pixel| ![BLACK, WHITE].contains(pixel)).count();
     let mut tablet = Tablet::new("trial.pdf", &pdf_file(3, (595, 842)), UPRIGHT);
-    let (soft, ink) = (greys(&tablet), tablet.ink());
+    let (hard, ink) = (greys(&tablet), tablet.ink());
     tablet.tap(700, 900);
     tablet.press(Act::Open(Screen::Look));
     tablet.shot("pdf-look");
     // Its letters' edges are all that can be set.
     assert_eq!(tablet.reader.spots.iter().filter(|spot| matches!(spot.1, Act::Look(_))).count(), 1);
-    tablet.press(Act::Look(Style::default().with(Set::Smooth, 0)));
+    tablet.press(Act::Look(Style::default().with(Set::Smooth, 1)));
     tablet.tap(700, 400);
-    assert!(soft > 5000 && greys(&tablet) == 0 && tablet.ink() > ink / 2, "{soft} greys became {}", greys(&tablet));
-    // The picture on the second page keeps its tones.
+    assert!(hard == 0 && greys(&tablet) > 5000 && ink > tablet.ink() / 2, "{hard} greys became {}", greys(&tablet));
+    tablet.look(Style::default());
+    // The picture on the second page has its tones, whatever the letters' edges are.
     tablet.tap(1300, 900);
     assert!(greys(&tablet) > 10_000);
 }
@@ -1130,11 +1131,12 @@ fn a_pdf_opens_with_its_pages_and_outline() {
     assert_eq!(tablet.reader.title, "Próba – egy kis PDF");
     let contents: Vec<(&str, usize, usize)> = tablet.reader.contents.iter().map(|entry| (entry.title.as_str(), entry.depth, entry.place.0)).collect();
     assert_eq!(contents, [("Első rész", 0, 0), ("The picture", 1, 1), ("Last words", 0, 4)]);
-    // The page is drawn whole, in the middle, at the screen's own resolution, in four greys;
+    // The page is drawn whole, in the middle, at the screen's own resolution, its letters in
+    // black and white;
     // the next one is ready before it is asked for.
     let page = &tablet.reader.pages[&0];
     assert!((1321..=1323).contains(&page.w) && (1871..=1872).contains(&page.h), "{} x {}", page.w, page.h);
-    assert!(page.data.iter().all(|grey| grey % 85 == 0) && page.data.contains(&0) && page.data.contains(&0x55));
+    assert!(page.data.iter().all(|grey| [0, 255].contains(grey)) && page.data.contains(&0));
     assert!(tablet.reader.pages.contains_key(&1) && tablet.ink() > 20_000);
     tablet.shot("pdf");
     // The picture on the second page keeps its tones as a pattern: every grey is there.
@@ -1314,7 +1316,7 @@ fn the_place_and_the_bookmarks_are_remembered() {
     assert_eq!(store::load(&folder, Path::new("/files/Document/other.epub")), Kept::default());
     let files: Vec<PathBuf> = fs::read_dir(&folder).unwrap().map(|entry| entry.unwrap().path()).collect();
     assert!(files.len() == 1 && files[0].extension().is_some_and(|kind| kind == "txt") && files[0].file_stem().is_some_and(|name| name.len() == 16));
-    assert_eq!(fs::read_to_string(&files[0]).unwrap(), "path=/files/Document/a b.epub\nplace=4 1234\nhalf_points=28\nsides=0\nends=0\nlines=145\napart=0\ncolumns=0\nflush=1\ndivide=1\nfaces=1\nsmooth=1\nmark=0 7\nmark=9 0\n");
+    assert_eq!(fs::read_to_string(&files[0]).unwrap(), "path=/files/Document/a b.epub\nplace=4 1234\nhalf_points=28\nsides=0\nends=0\nlines=145\napart=0\ncolumns=0\nflush=1\ndivide=1\nfaces=1\nsmoothing=0\nmark=0 7\nmark=9 0\n");
     fs::remove_dir_all(folder).unwrap();
 }
 

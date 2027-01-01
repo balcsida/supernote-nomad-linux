@@ -1081,7 +1081,14 @@ impl App {
             let page = self.book.open();
             let wanted = (page.paper, page.taken, page.template.clone());
             if self.paper.as_ref().map(|(of, _)| of) != Some(&wanted) {
-                self.paper = self.under(page).map(|paper| (wanted, paper));
+                self.paper = self.under(page).map(|mut paper| {
+                    // A tablet smooths the edges of its ink: here they are hard, as ours are, and only
+                    // the greys of its pens stay. In the file they are left as they are.
+                    if page.paper.is_some() {
+                        ui::text::sharp(&mut paper, PAGE.0 as usize, |grey| [snformat::rle::DARK, snformat::rle::LIGHT].contains(&grey));
+                    }
+                    (wanted, paper)
+                });
             }
             // (Out of `self` for a moment, so that `render` can read the rest of it.)
             self.spare.resize(self.canvas.pixels.len(), WHITE);

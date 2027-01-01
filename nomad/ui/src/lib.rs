@@ -122,13 +122,16 @@ pub struct Canvas<'a> {
     width: i32,
     height: i32,
     damage: Option<Rect>,
+    /// Letters get soft edges in two greys. Off to begin with: greys are for pictures, and the
+    /// panel shows them only in a second pass.
+    pub smooth: bool,
 }
 
 impl<'a> Canvas<'a> {
     /// Panics if `pixels` is not `width * height` long.
     pub fn new(pixels: &'a mut [u32], width: i32, height: i32) -> Self {
         assert_eq!(pixels.len(), (width * height) as usize);
-        Self { pixels, width, height, damage: None }
+        Self { pixels, width, height, damage: None, smooth: false }
     }
 
     pub fn width(&self) -> i32 {
@@ -155,7 +158,11 @@ impl<'a> Canvas<'a> {
         }
         for line in r.y..r.y + r.h {
             let start = (line * self.width + r.x) as usize;
-            self.pixels[start..start + r.w as usize].fill(colour);
+            let row = &mut self.pixels[start..start + r.w as usize];
+            match colour {
+                kit::PALE => row.iter_mut().zip(r.x..).for_each(|(pixel, x)| *pixel = text::ink(colour, x, line)),
+                _ => row.fill(colour),
+            }
         }
         self.damage = Some(self.damage.map_or(r, |old| old.union(r)));
     }

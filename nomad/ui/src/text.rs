@@ -1,16 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Letters and icons, from outlines, in the four greys the panel can show quickly.
+//! Letters and icons, from outlines, in black and white.
 //!
 //! The typeface is Atkinson Hyperlegible Next, regular and bold (SIL Open Font License 1.1, see
 //! `font/AtkinsonHyperlegibleNext-OFL.txt`): made to stay readable at low contrast, with sturdy
 //! strokes that e-ink does not thin out. The icons are Phosphor's (see [`crate::icon`]).
 //!
-//! E-ink: a letter's inside is pure black, which the screen driver shows at once; only the
-//! pixels of its edge are grey, and only the two greys between that the panel's quick four-grey
-//! waveform has (0x55 and 0xaa). So text appears immediately and its edges settle in one short
-//! pass, without the slow sixteen-grey one.
+//! E-ink: the screen driver shows black and white at once and drives greys in a second pass, which
+//! touches only the pixels that are to be grey. So greys are left to pictures, and a screen
+//! without one needs no second pass. A canvas that is set to `smooth` (the reader's "Font
+//! smoothing") gives letters grey edges, and only in the two greys between that the panel's quick
+//! four-grey waveform has (0x55 and 0xaa).
 
-use crate::{icon, Canvas, Rect};
+use crate::{icon, kit::PALE, Canvas, Rect, BLACK, WHITE};
 use fontdue::{Font, FontSettings};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock};
@@ -192,14 +193,45 @@ fn four(shade: u32) -> u32 {
     (shade + 42) / 85 * 85
 }
 
+/// What a pixel that is drawn in `colour` becomes.
+pub(crate) fn ink(colour: u32, x: i32, y: i32) -> u32 {
+    match colour {
+        PALE if (x + y) % 2 == 0 => BLACK,
+        PALE => WHITE,
+        _ => colour & 0xff_ffff,
+    }
+}
+
+/// Gives the letters and lines of a picture (rows of `width` greys) a hard edge: a tone beside
+/// pure white or pure black becomes the nearer of the two. Tones among tones, which is what a
+/// photograph has, stay, and so does every tone that `stays` names. Two rounds, because in the
+/// corner of a letter an edge can be two pixels wide.
+pub fn sharp(greys: &mut [u8], width: usize, stays: impl Fn(u8) -> bool) {
+    for _ in 0..2 {
+        let before = greys.to_vec();
+        let flat = |at: usize| before.get(at).is_some_and(|&v| v <= 8 || v >= 247);
+        for (at, pixel) in greys.iter_mut().enumerate() {
+            if !flat(at) && !stays(*pixel) && (flat(at.wrapping_sub(1)) || flat(at + 1) || flat(at.wrapping_sub(width)) || flat(at + width)) {
+                *pixel = if *pixel < 128 { 0 } else { 255 };
+            }
+        }
+    }
+}
+
 impl Canvas<'_> {
-    /// Lays `colour` over the pixel, `cover` parts of 255; a part-covered pixel becomes one of
-    /// the four quick greys.
+    /// Lays `colour` over the pixel, `cover` parts of 255: all of it from a half on and nothing
+    /// below, or if the canvas is `smooth`, as one of the four quick greys.
     pub(crate) fn blend(&mut self, x: i32, y: i32, colour: u32, cover: u8) {
         if cover == 0 || x < 0 || y < 0 || x >= self.width || y >= self.height {
             return;
         }
         let pixel = &mut self.pixels[(y * self.width + x) as usize];
+        if !self.smooth {
+            if cover >= 128 {
+                *pixel = ink(colour, x, y);
+            }
+            return;
+        }
         let cover = cover as u32;
         let mix = |shift: u32| {
             let (under, over) = (*pixel >> shift & 255, colour >> shift & 255);
@@ -222,11 +254,12 @@ impl Canvas<'_> {
         for (y, line) in (top..self.height).zip(cover.chunks(width)).filter(|(y, _)| *y >= 0) {
             let Some(line) = line.get(from..to.min(line.len())) else { continue };
             let start = (y * self.width + left + from as i32) as usize;
-            for (pixel, &cover) in self.pixels[start..start + line.len()].iter_mut().zip(line) {
+            for ((pixel, &cover), x) in self.pixels[start..start + line.len()].iter_mut().zip(line).zip(left + from as i32..) {
                 let cover = cover as u32;
                 let mix = |shift: u32| four(((*pixel >> shift & 255) * (255 - cover) + (colour >> shift & 255) * cover + 127) / 255);
                 *pixel = match cover {
                     0 => continue,
+                    _ if !self.smooth => if cover < 128 { continue } else { ink(colour, x, y) },
                     255 => colour & 0xff_ffff,
                     _ if grey(colour) && grey(*pixel) => mix(0) * 0x01_0101,
                     _ => mix(16) << 16 | mix(8) << 8 | mix(0),
@@ -360,23 +393,34 @@ mod tests {
     }
 
     #[test]
-    fn only_four_greys_and_black_inside() {
-        let mut image = Image::new(600, 200);
-        let mut canvas = image.canvas();
-        let end = canvas.text("Hamburgefőnstiv", 10, 40, BODY, BLACK);
-        canvas.icon(Rect::new(450, 20, 100, 100), "gear", 64, BLACK);
-        canvas.ring(Rect::new(10, 120, 200, 60), 16, 4, BLACK);
-        assert!(end > 250 && end < 440, "{end}");
-        let mut seen: Vec<u32> = canvas.pixels().to_vec();
-        seen.sort();
-        seen.dedup();
-        assert_eq!(seen, [0, 0x0055_5555, 0x00aa_aaaa, WHITE]);
+    fn black_and_white_unless_smooth() {
+        let draw = |smooth: bool, colour: u32| {
+            let mut image = Image::new(600, 200);
+            let mut canvas = image.canvas();
+            canvas.smooth = smooth;
+            let end = canvas.text("Hamburgefőnstiv", 10, 40, BODY, colour);
+            canvas.icon(Rect::new(450, 20, 100, 100), "gear", 64, colour);
+            canvas.ring(Rect::new(10, 120, 200, 60), 16, 4, colour);
+            assert!(end > 250 && end < 440, "{end}");
+            image
+        };
+        let seen = |image: &Image| image.pixels().iter().copied().collect::<std::collections::BTreeSet<u32>>().into_iter().collect::<Vec<_>>();
+        let black = |image: &Image| image.pixels().iter().filter(|&&pixel| pixel == BLACK).count();
+        let (hard, pale) = (draw(false, BLACK), draw(false, PALE));
+        assert_eq!((seen(&hard), seen(&pale)), (vec![BLACK, WHITE], vec![BLACK, WHITE]));
+        // What is off has half the ink, and never two black pixels side by side.
+        assert!((black(&hard) * 9 / 20..black(&hard) * 11 / 20).contains(&black(&pale)), "{} of {}", black(&pale), black(&hard));
+        assert!(pale.pixels().windows(2).all(|pair| pair != [BLACK, BLACK]));
+        let mut image = draw(true, BLACK);
+        assert_eq!(seen(&image), [0, 0x0055_5555, 0x00aa_aaaa, WHITE]);
+        let canvas = image.canvas();
         // The stem of the H is solid: black pixels outnumber each grey.
         let count = |colour| canvas.pixels().iter().filter(|&&pixel| pixel == colour).count();
         assert!(count(BLACK) > count(0x0055_5555) + count(0x00aa_aaaa));
         // White on black works the same way.
         let mut image = Image::new(200, 100);
         let mut canvas = image.canvas();
+        canvas.smooth = true;
         canvas.fill(Rect::new(0, 0, 200, 100), BLACK);
         canvas.label(Rect::new(0, 0, 200, 100), "On", STRONG, WHITE, Align::Centre);
         assert!(canvas.pixels().contains(&WHITE) && canvas.pixels().iter().all(|pixel| [0, 0x0055_5555, 0x00aa_aaaa, WHITE].contains(pixel)));
@@ -443,10 +487,13 @@ mod tests {
             let (mut slow, mut fast) = (under.clone(), under);
             // What `text` did for each letter before there was `stamp`.
             let mut canvas = Canvas::new(&mut slow, w, h);
+            canvas.smooth = round % 2 == 0;
             for (at, &cover) in cover.iter().enumerate() {
                 canvas.blend(left + (at % width) as i32, top + (at / width) as i32, colour, cover);
             }
-            Canvas::new(&mut fast, w, h).stamp(left, top, width, &cover, colour);
+            let mut canvas = Canvas::new(&mut fast, w, h);
+            canvas.smooth = round % 2 == 0;
+            canvas.stamp(left, top, width, &cover, colour);
             assert_eq!(slow, fast, "{w} x {h}, {width} wide at {left}, {top}, colour {colour:#x}");
         }
     }

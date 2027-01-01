@@ -2493,6 +2493,11 @@ fn writing_goes_into_the_supernote_notebook() {
     let theirs = snformat::Notebook::read(STOCK).unwrap();
     // Opened and left: nothing is written, not even a file of ours.
     let mut app = on_note(&folder, "stock");
+    // The tablet's ink has smoothed edges in the file and hard ones here: greys are left to pens.
+    // (Below 0x10 is black on the panel, from 0xf0 on white.)
+    let soft = |greys: &[u8]| greys.iter().filter(|grey| (0x10..0xf0).contains(*grey) && ![0x9d, 0xc9].contains(*grey)).count();
+    let shown: Vec<u8> = page_shown(&mut app).iter().map(|&pixel| pixel as u8).collect();
+    assert!(soft(&theirs.picture(0).unwrap()) > 1000 && soft(&shown) == 0, "{} of {}", soft(&shown), soft(&theirs.picture(0).unwrap()));
     tap(&mut app, CLOSE);
     assert!(fs::read(&path).unwrap() == STOCK && names(&folder) == ["stock.note"]);
     // Leafed through to the end and one on, which is a new page here; written on and taken

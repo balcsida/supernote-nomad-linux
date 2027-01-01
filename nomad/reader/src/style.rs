@@ -52,7 +52,8 @@ pub const KINDS: [Kind; 10] = [
     switch(Set::Flush, "flush", "Justify text", 1),
     switch(Set::Divide, "divide", "Hyphenation", 1),
     switch(Set::Faces, "faces", "Bold and italics", 1),
-    switch(Set::Smooth, "smooth", "Font smoothing", 1),
+    // (Files with "smooth" are from when it was on for everybody, chosen or not: not read any more.)
+    switch(Set::Smooth, "smoothing", "Font smoothing", 0),
 ];
 
 impl Kind {

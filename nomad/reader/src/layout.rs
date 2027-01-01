@@ -12,7 +12,7 @@
 use crate::{epub::{self, Block, Chapter, Piece}, picture, store::Place, style::{Set, Style}};
 use hypher::Lang;
 use std::borrow::Cow;
-use ui::{Canvas, Face, Rect, Type, BLACK, WHITE};
+use ui::{Canvas, Face, Rect, Type, BLACK};
 
 /// One thing at its place on a page.
 #[derive(Clone, Debug, PartialEq)]
@@ -417,9 +417,10 @@ pub fn said(blocks: &[Block], from: usize, to: usize) -> String {
 }
 
 /// Draws a page into a screen's white `pixels`. `file` gives a picture's file from the book;
-/// without `smooth` letters have no grey edges, which the panel is slower to show.
+/// with `smooth` letters have grey edges, which the panel is slower to show.
 pub fn draw(pixels: &mut [u32], width: i32, sheet: &Sheet, smooth: bool, file: &mut dyn FnMut(&str) -> Option<Vec<u8>>) {
     let mut canvas = Canvas::new(pixels, width, pixels.len() as i32 / width);
+    canvas.smooth = smooth;
     for part in &sheet.parts {
         if let Part::Text { x, y, kind, text, gap, .. } = part {
             let mut pen = *x as f32;
@@ -428,9 +429,6 @@ pub fn draw(pixels: &mut [u32], width: i32, sheet: &Sheet, smooth: bool, file: &
                 pen += (canvas.text(word, at, *y, *kind, BLACK) - at) as f32 + gap;
             }
         }
-    }
-    if !smooth {
-        pixels.iter_mut().for_each(|pixel| *pixel = if *pixel & 255 < 128 { BLACK } else { WHITE });
     }
     for part in &sheet.parts {
         if let Part::Picture { place, name } = part {
