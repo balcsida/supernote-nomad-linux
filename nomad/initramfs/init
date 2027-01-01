@@ -170,10 +170,12 @@ echo "nomad: screen and input are up" > /dev/kmsg
 save "after loading the screen modules" & SAVED=$!
 
 # The question at power-on: Linux or Android (nomad/bootmenu). What was chosen last time starts by itself
-# after 5 s. Without a screen nobody can answer, and the test behaviour below stands.
+# after the time chosen in Settings, or 5 s. Without a screen nobody can answer, and the test behaviour below stands.
 if [ -e /dev/fb0 ] && command -v bootmenu > /dev/null; then
-  OS=$(bootmenu "$(cat $L/boot-choice 2>/dev/null)" 5)
-  [ -n "$L" ] && echo "$OS" > $L/boot-choice
+  WAIT=$(sed -n 's/^boot_wait=//p' $L/settings/settings.txt 2>/dev/null)
+  OS=$(bootmenu "$(cat $L/boot-choice 2>/dev/null)" "${WAIT:-5}")
+  # Without a menu Android starts this once, after "Restart into Android": else nothing would lead back to Linux.
+  [ -n "$L" ] && { [ "$WAIT" = 0 ] && echo linux || echo "$OS"; } > $L/boot-choice
   if [ "$OS" != linux ]; then   # a plain restart: the boot control block was cleared above, so the bootloader starts Android
     wait $SAVED; save "before Android"; umount /cache; reboot -f
   fi

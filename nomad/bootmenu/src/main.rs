@@ -4,8 +4,9 @@
 //!     bootmenu DEFAULT SECONDS     prints `linux` or `android`
 //!
 //! Draws two boxes on the screen and waits for a finger or the pen on one of them; after
-//! SECONDS without, it is DEFAULT. Runs from the first program of the Linux system, before
-//! there is a desktop (`ui::panel`). Whoever calls it starts what was chosen.
+//! SECONDS without, it is DEFAULT. 0 seconds ask nothing and only say what starts. Runs from
+//! the first program of the Linux system, before there is a desktop (`ui::panel`). Whoever
+//! calls it starts what was chosen.
 //!
 //!     bootmenu off                 the picture for a tablet that is switched off
 //!
@@ -103,7 +104,9 @@ fn main() {
     // `sender` stays: without a touchscreen the time still runs.
     let (sender, touches) = mpsc::channel();
     panel::listen(&sender);
-    show(&picture(default, seconds, None));
+    if seconds > 0 {
+        show(&picture(default, seconds, None));
+    }
     let end = Instant::now() + Duration::from_secs(seconds);
     let picked = loop {
         match touches.recv_timeout(end.saturating_duration_since(Instant::now())) {
