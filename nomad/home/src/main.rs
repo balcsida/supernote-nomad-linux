@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
-//! The Nomad's first screen: the person's notebooks and documents as pages of tiles, and the
-//! way to the other programs. A full-screen Wayland program for fingers and the pen's tip.
+//! The Nomad's first screen: the notebooks and documents opened last as pages of tiles, a button
+//! to all of the person's files, and the way to the other programs. A full-screen Wayland program
+//! for fingers and the pen's tip.
 //!
 //! Files and programs it uses:
 //!
@@ -50,8 +51,8 @@ use std::{
     time::{Duration, Instant},
 };
 use thumbs::Thumb;
-use ui::kit::{self, Look, Row, Tail, BAR, EDGE, HEADING, ICON, MARGIN, PALE, RADIUS, ROW, RULE};
-use ui::{when, Align, App, Canvas, Field, Image, Key, Keyboard, Pen, Rect, Swipe, Type, BLACK, BODY, HEAD, SMALL, WHITE};
+use ui::kit::{self, Look, Row, Tail, BAR, EDGE, ICON, MARGIN, PALE, RADIUS, ROW, RULE};
+use ui::{when, Align, App, Canvas, Field, Image, Key, Keyboard, Pen, Rect, Swipe, Type, BLACK, BODY, HEAD, SMALL, TITLE, WHITE};
 
 /// The height of the foot: the pages, where there is more than one. It is kept free on every
 /// screen, so that the tiles stand where they stood on the page before.
@@ -63,12 +64,9 @@ const TEXT: i32 = 134;
 /// White over the first row of tiles, and between rows.
 const TOP: i32 = 40;
 const GAP: i32 = 64;
-/// A tile of the "Recent" row: a small picture with the name beside it.
-const CARD: (i32, i32) = (129, 172);
-/// What that row takes at the top of the first page, with its heading; and under it (or alone,
-/// before anything was opened) the choice of what the tiles are.
-const RECENT: i32 = HEADING + 32 + CARD.1 + 8;
-const CHOICE: i32 = 120;
+/// What the choice of what the tiles are takes at the top of the files' first page: no more,
+/// or a screen that lies has no room for its second row of tiles.
+const CHOICE: i32 = 100;
 const KEYS: i32 = 620;
 /// How long what the tablet's start opened has to stay open before that start has gone well.
 const SETTLED: Duration = Duration::from_secs(10);
@@ -133,10 +131,10 @@ fn tick_box(picture: Rect) -> Rect {
 }
 
 /// Where the mark of the cloud goes on a picture: its bottom right corner, inside the frame
-/// (`folder`: inside a folder's heavier, rounded one); smaller on the `small` pictures of the
-/// "Recent" row. Nowhere, if the picture is so low that it would meet the tick box.
-fn mark_box(picture: Rect, small: bool, folder: bool, ticked: bool) -> Option<Rect> {
-    let (side, inset) = (if small { 44 } else { 60 }, if folder { 10 } else { RULE });
+/// (`folder`: inside a folder's heavier, rounded one). Nowhere, if the picture is so low that it
+/// would meet the tick box.
+fn mark_box(picture: Rect, folder: bool, ticked: bool) -> Option<Rect> {
+    let (side, inset) = (60, if folder { 10 } else { RULE });
     let place = Rect::new(picture.x + picture.w - side - inset, picture.y + picture.h - side - inset, side, side);
     (!ticked || place.y >= tick_box(picture).y + 56 + 8).then_some(place)
 }
@@ -237,11 +235,11 @@ impl Env {
 /// A file `opening` in the state folder keeps a document that cannot be opened from coming back
 /// at every start: it is there from before the program starts until the document was closed in
 /// the usual way, or has been open for `settled`. If the program fails or the tablet restarts
-/// before that, the file stays, and the starts after it show the files until the person opens
-/// something (`Home::launch`).
+/// before that, the file stays, and the starts after it show the first screen until the person
+/// opens something (`Home::launch`).
 // shortcut: a document that stops its program later than `settled` comes back at every start;
-// restarting once more within that time shows the files. Have the programs say that they still
-// answer if that ever happens.
+// restarting once more within that time shows the first screen. Have the programs say that they
+// still answer if that ever happens.
 fn resume(env: &Env, settled: Duration) -> Option<()> {
     let off = env.setting("open_last").as_deref() == Some("off");
     let trying = env.state.join("opening");
@@ -253,7 +251,7 @@ fn resume(env: &Env, settled: Duration) -> Option<()> {
     let file = files::tile(&ui::last::kept(&env.state)?);
     // Only what the files show and a touch could open: nothing outside them or behind a link.
     let inside = files::plain(&env.files, &file) && !file.components().any(|part| part == Component::ParentDir);
-    // And not what is locked: the files are shown, where it has its lock.
+    // And not what is locked: the first screen is shown, where it has its lock.
     let program = env.opener(files::entry(&file).filter(|entry| inside && !shut(entry))?.kind)?;
     fs::write(&trying, "").ok()?;
     // Our own child, not sway's as after a touch: this has to know when it is closed.
@@ -264,7 +262,7 @@ fn resume(env: &Env, settled: Duration) -> Option<()> {
     let (tell, told) = channel();
     thread::spawn(move || tell.send(child.wait().is_ok_and(|ended| ended.success())));
     let closed = told.recv_timeout(settled).unwrap_or_else(|_| {
-        // Open for long enough. The fonts are read now, while nobody waits for the files.
+        // Open for long enough. The fonts are read now, while nobody waits for the first screen.
         let _ = fs::remove_file(&trying);
         ui::text::warm();
         told.recv().unwrap_or(false)
@@ -348,17 +346,17 @@ enum Mode {
 #[derive(Clone, Debug, PartialEq)]
 enum Hit {
     Nothing,
+    /// To the folder that this one is in; from the top one to the first screen.
     Up,
     Plus,
-    /// Show this instead, from the top folder.
+    /// Show this instead: the files from the first screen, or another view of them.
     Go(View),
     Select,
     Sync,
     Settings,
     Planner,
-    /// The tile of this entry; in the "Recent" row.
+    /// The tile of this entry.
     Open(usize),
-    Recent(usize),
     Toggle(usize),
     /// The next page, or the one before.
     Page(bool),
@@ -384,6 +382,8 @@ enum Hit {
 /// What the tiles are.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum View {
+    /// What was opened, the last first: the first screen. The others are the files.
+    Recent,
     /// What is in the folder `dir`.
     Folder,
     /// Every notebook and every e-book, whatever folder it is in; and what has a star. They
@@ -391,8 +391,6 @@ enum View {
     Notes,
     Books,
     Favourites,
-    /// What was opened, the last first: a page of its own behind the "Recent" row.
-    Recent,
 }
 
 pub struct Home {
@@ -405,8 +403,6 @@ pub struct Home {
     dir: PathBuf,
     entries: Vec<Entry>,
     page: usize,
-    /// The last things opened that still exist.
-    recents: Vec<Entry>,
     mode: Mode,
     field: Field,
     keyboard: Keyboard,
@@ -463,11 +459,10 @@ impl Home {
         let mut home = Self {
             kept: Kept::load(&env.state),
             last: None,
-            view: View::Folder,
+            view: View::Recent,
             dir: env.files.clone(),
             entries: Vec::new(),
             page: 0,
-            recents: Vec::new(),
             mode: Mode::Browse,
             field: Field::new(),
             keyboard: Keyboard::new(),
@@ -542,8 +537,8 @@ impl Home {
         self.kept.settle(&self.env.files);
         let files = &self.env.files;
         let there = |paths: &'_ [String]| paths.iter().map(|path| files.join(path)).filter(|path| files::plain(files, path)).filter_map(|path| files::entry(&path)).collect::<Vec<_>>();
+        // What was opened and still is there, if a touch would open it.
         let opened = self.kept.recent.iter().filter_map(|path| there(std::slice::from_ref(path)).pop()).filter(|entry| self.env.opener(entry.kind).is_some());
-        let recents: Vec<Entry> = opened.clone().take(4).collect();
         let known = self.gathered.filter(|at| at.elapsed() < Duration::from_secs(60));
         let entries = match self.view {
             View::Folder => files::list(&self.dir, self.kept.order, self.kept.back),
@@ -554,7 +549,8 @@ impl Home {
                 let mut entries = match self.view {
                     // Unlike books they change when they were open, and one made just now is among the recent ones.
                     View::Notes if known.is_some() => {
-                        let mut paths: Vec<PathBuf> = self.entries.iter().chain(&recents).filter(|entry| entry.kind == Kind::Notebook).map(|entry| files::tile(&entry.path)).collect();
+                        let recent: Vec<Entry> = opened.take(4).collect();
+                        let mut paths: Vec<PathBuf> = self.entries.iter().chain(&recent).filter(|entry| entry.kind == Kind::Notebook).map(|entry| files::tile(&entry.path)).collect();
                         paths.sort();
                         paths.dedup();
                         paths.iter().filter_map(|path| files::entry(path)).collect()
@@ -570,8 +566,8 @@ impl Home {
         if let Mode::Select(chosen) | Mode::Delete(chosen) = &mut self.mode {
             chosen.retain(|path| entries.iter().any(|entry| entry.path == *path));
         }
-        let changed = entries != self.entries || recents != self.recents;
-        (self.entries, self.recents) = (entries, recents);
+        let changed = entries != self.entries;
+        self.entries = entries;
         // What changed here may wait for the cloud now.
         if changed {
             self.mark();
@@ -629,19 +625,15 @@ impl Home {
         path.strip_prefix(&self.env.files).ok()?.to_str().map(String::from)
     }
 
+    /// Whether the files are shown, and no folder of them.
     fn top(&self) -> bool {
         self.view != View::Recent && self.dir == self.env.files
-    }
-
-    fn recent_row(&self) -> bool {
-        self.top() && !self.recents.is_empty()
     }
 
     /// How many tiles the first page holds, how many every other, and how many pages there are.
     fn paging(&self) -> (usize, usize, usize) {
         let (cols, rows) = grid(self.size.0, self.size.1, 0);
-        let above = if self.top() { CHOICE } else { 0 } + if self.recent_row() { RECENT } else { 0 };
-        let first = cols * grid(self.size.0, self.size.1, above).1;
+        let first = cols * grid(self.size.0, self.size.1, if self.top() { CHOICE } else { 0 }).1;
         (first, cols * rows, pages(self.entries.len(), first, cols * rows))
     }
 
@@ -654,10 +646,7 @@ impl Home {
     /// those that are not there.
     fn gather(&mut self) {
         let (first, each, _) = self.paging();
-        let mut seen: Vec<Entry> = self.entries[span(self.page, self.entries.len(), first, each)].to_vec();
-        if self.recent_row() && self.page == 0 {
-            seen.extend(self.recents.iter().take(grid(self.size.0, self.size.1, RECENT).0).cloned());
-        }
+        let seen: Vec<Entry> = self.entries[span(self.page, self.entries.len(), first, each)].to_vec();
         self.pictures.retain(|path, _| seen.iter().any(|entry| entry.path == *path));
         for entry in seen {
             let (Some(program), Some(path)) = (entry.kind.program(), self.below(&entry.path)) else { continue };
@@ -700,7 +689,7 @@ impl Home {
     }
 
     /// Starts the program for the file at `path` and remembers it as the last thing opened.
-    /// The "Recent" row follows at the next look at the folder, when the program covers it.
+    /// The first screen follows at the next look at it, when the program covers it.
     fn launch(&mut self, program: &str, path: &Path, name: &str) {
         if let Err(e) = self.env.start(program, Some(path)) {
             eprintln!("home: {program}: {e}");
@@ -822,8 +811,10 @@ impl Home {
     /// Does what a touch at `at` means.
     fn hit(&mut self, hit: Hit, at: (i32, i32)) {
         match (hit, self.mode.clone()) {
-            // From "Recent" to the top folder, which it was opened from.
-            (Hit::Up, _) => self.enter(View::Folder, self.dir.parent().filter(|_| self.view == View::Folder).map_or(self.env.files.clone(), PathBuf::from)),
+            (Hit::Up, _) => match self.dir.parent().filter(|_| !self.top()) {
+                Some(up) => self.enter(View::Folder, up.into()),
+                None => self.enter(View::Recent, self.env.files.clone()),
+            },
             (Hit::Plus, _) => self.mode = Mode::Menu,
             (Hit::Go(view), _) => self.enter(view, self.env.files.clone()),
             (Hit::Select, _) => self.mode = Mode::Select(Vec::new()),
@@ -837,11 +828,6 @@ impl Home {
             }
             (Hit::Open(index), _) => {
                 if let Some(entry) = self.entries.get(index).cloned() {
-                    self.open(&entry);
-                }
-            }
-            (Hit::Recent(index), _) => {
-                if let Some(entry) = self.recents.get(index).cloned() {
                     self.open(&entry);
                 }
             }
@@ -924,54 +910,46 @@ impl Home {
         }
     }
 
-    /// Draws what stands for `entry` in `room`, at its foot (or its top, for the small ones),
-    /// and says where: its first page if there is a picture of it, a sheet with an icon until
-    /// then, a box for a folder.
-    fn picture(&self, canvas: &mut Canvas, room: Rect, entry: &Entry) -> Rect {
-        let small = room.h < TILE.1;
-        let (w, h) = self.pictures.get(&entry.path).map_or((room.h * 3 / 4, room.h), |(_, thumb)| {
-            let thumb = thumb.fit(room.w, room.h);
-            (thumb.w, thumb.h)
-        });
-        let place = Rect::new(room.x, if small { room.y } else { room.y + room.h - h }, w, h);
-        match self.pictures.get(&entry.path) {
-            Some((_, thumb)) => {
-                thumb.fit(room.w, room.h).draw(canvas, place.x, place.y);
+    /// Draws what stands for `entry` at the foot of the tile's box at (`x`, `y`), and says where:
+    /// its first page if there is a picture of it, a sheet with an icon until then, a box for a
+    /// folder.
+    fn picture(&self, canvas: &mut Canvas, x: i32, y: i32, entry: &Entry) -> Rect {
+        let thumb = self.pictures.get(&entry.path).map(|(_, thumb)| thumb);
+        let (w, h) = thumb.map_or((TILE.1 * 3 / 4, TILE.1), |thumb| (thumb.w, thumb.h));
+        let place = Rect::new(x, y + TILE.1 - h, w, h);
+        match thumb {
+            Some(thumb) => {
+                thumb.draw(canvas, place.x, place.y);
                 canvas.frame(place, RULE, BLACK);
             }
             // A tick box goes into the folder's box, not beside its tab.
             None if entry.kind == Kind::Folder => {
                 let body = folder(canvas, place);
                 if entry.locked {
-                    canvas.icon(body, "lock", if small { ICON } else { 112 }, BLACK);
+                    canvas.icon(body, "lock", 112, BLACK);
                 }
                 return body;
             }
             None => {
                 canvas.frame(place, RULE, BLACK);
-                canvas.icon(place, if entry.locked { "lock" } else { entry.kind.icon() }, if small { ICON } else { 112 }, BLACK);
+                canvas.icon(place, if entry.locked { "lock" } else { entry.kind.icon() }, 112, BLACK);
             }
         }
         place
     }
 
-    /// The small line under a name: what a folder holds, when a file was last changed; and
-    /// before that the kind of what is not a notebook ("PDF · Today 12:34").
-    fn plain(&self, entry: &Entry) -> (&'static str, String) {
-        if entry.kind == Kind::Folder {
-            return ("", if entry.locked { "Locked".into() } else { entry.about.clone() });
-        }
-        (if entry.locked { "Locked" } else { entry.kind.label() }, when::stamp(entry.changed + self.zone, self.now))
-    }
-
-    /// The same for a tile: its size, if they are sorted by that; and for a notebook its folder,
-    /// where notebooks of one name from different folders can stand side by side.
+    /// The small line under a name: what a folder holds, when a file was last changed or, if they
+    /// are sorted by that, its size; and before that the kind of what is not a notebook ("PDF ·
+    /// Today 12:34"), and a notebook's folder, where notebooks of one name from different folders
+    /// can stand side by side.
     fn line(&self, entry: &Entry) -> (String, String) {
-        let (kind, when) = self.plain(entry);
-        let file = entry.kind != Kind::Folder && !entry.locked;
-        let folder = entry.path.parent().filter(|folder| file && kind.is_empty() && self.view != View::Folder && *folder != self.env.files).and_then(Path::file_name);
-        let sized = file && self.kept.order == Order::Size && self.view != View::Recent;
-        (folder.map_or(kind.into(), |name| SMALL.fit(&name.to_string_lossy(), 200)), if sized { files::size(entry.size) } else { when })
+        if entry.kind == Kind::Folder {
+            return (String::new(), if entry.locked { "Locked".into() } else { entry.about.clone() });
+        }
+        let kind = if entry.locked { "Locked" } else { entry.kind.label() };
+        let folder = entry.path.parent().filter(|folder| kind.is_empty() && self.view != View::Folder && *folder != self.env.files).and_then(Path::file_name);
+        let sized = !entry.locked && self.kept.order == Order::Size && self.view != View::Recent;
+        (folder.map_or(kind.into(), |name| SMALL.fit(&name.to_string_lossy(), 200)), if sized { files::size(entry.size) } else { when::stamp(entry.changed + self.zone, self.now) })
     }
 
     /// The name on at most two lines and the small line, from (`x`, `y`) down. Where the room
@@ -991,8 +969,8 @@ impl Home {
     }
 
     /// The mark of the cloud on `entry`'s picture, if it has one and there is room.
-    fn stamp(&self, canvas: &mut Canvas, picture: Rect, entry: &Entry, small: bool, ticked: bool) {
-        let Some((mark, place)) = self.mark_of(entry).zip(mark_box(picture, small, entry.kind == Kind::Folder, ticked)) else { return };
+    fn stamp(&self, canvas: &mut Canvas, picture: Rect, entry: &Entry, ticked: bool) {
+        let Some((mark, place)) = self.mark_of(entry).zip(mark_box(picture, entry.kind == Kind::Folder, ticked)) else { return };
         let icon = match mark {
             Mark::Synced => "cloud-check",
             Mark::Waiting => "cloud-arrow-up",
@@ -1000,14 +978,14 @@ impl Home {
         };
         // White under it: a page's own lines do not run through the mark.
         canvas.fill(place, WHITE);
-        canvas.icon(place, icon, if small { 36 } else { 44 }, BLACK);
+        canvas.icon(place, icon, 44, BLACK);
     }
 
     /// A tile: the picture, under it the name and the small line; with a tick box when
     /// tiles are being chosen.
     fn tile(&self, canvas: &mut Canvas, place: Rect, entry: &Entry, tick: Option<bool>) {
-        let picture = self.picture(canvas, Rect::new(place.x, place.y, TILE.0, TILE.1), entry);
-        self.stamp(canvas, picture, entry, false, tick.is_some());
+        let picture = self.picture(canvas, place.x, place.y, entry);
+        self.stamp(canvas, picture, entry, tick.is_some());
         // The star, in the corner that neither the cloud's mark nor the tick box uses. Among the favourites all have one.
         if self.view != View::Favourites && self.starred(&entry.path) {
             let inset = if entry.kind == Kind::Folder { 10 } else { RULE };
@@ -1026,7 +1004,7 @@ impl Home {
         self.words(canvas, place.x, place.y + TILE.1 + 22, place.w, entry, self.line(entry));
     }
 
-    /// The folder shown, as tiles; over them the panel or the question if one is open.
+    /// What was opened, or the folder shown, as tiles; over them the panel or the question if one is open.
     fn paint_files(&self, canvas: &mut Canvas, hits: &mut Vec<(Rect, Hit)>) {
         let (width, height) = (canvas.width(), canvas.height());
         let chosen = match &self.mode {
@@ -1064,21 +1042,27 @@ impl Home {
                 View::Folder if self.top() => "My files".to_string(),
                 View::Folder => self.dir.file_name().map_or(String::new(), |name| name.to_string_lossy().into_owned()),
             };
-            // Nothing is made among notes, books and favourites, only sorted; what was opened has its own order.
+            let first = self.view == View::Recent;
+            // Nothing is made among notes, books and favourites, only sorted.
             let menu = match (self.view, self.mode == Mode::Menu) {
-                (View::Folder, open) => Some(if open { "!plus" } else { "plus" }),
-                (View::Notes | View::Books | View::Favourites, open) => Some(if open { "!sort-ascending" } else { "sort-ascending" }),
-                (View::Recent, _) => None,
+                (View::Recent | View::Folder, open) => if open { "!plus" } else { "plus" },
+                (_, open) => if open { "!sort-ascending" } else { "sort-ascending" },
             };
             let sync = if self.syncing { "!arrows-clockwise" } else { "arrows-clockwise" };
-            let planner = self.top().then_some("calendar-check");
-            let icons: Vec<&str> = planner.into_iter().chain(menu).chain(["check-square", sync, "gear"]).collect();
-            let bar = kit::bar(canvas, &title, if self.top() { "" } else { "caret-left" }, &icons);
-            if !self.top() {
+            let icons: Vec<&str> = first.then_some("calendar-check").into_iter().chain([menu, "check-square", sync, "gear"]).collect();
+            let bar = kit::bar(canvas, &title, if first { "" } else { "caret-left" }, &icons);
+            if first {
+                // Beside the title: under the bar it would take a row of tiles, and the foot is the pages'.
+                let button = Rect::new(MARGIN + TITLE.width(&title) + 48, 20, BODY.width("My files") + 72, BAR - RULE - 40);
+                kit::button(canvas, button, "My files", Look::Plain);
+                hits.push((Rect::new(button.x - 24, 0, button.w + 48, BAR), Hit::Go(View::Folder)));
+            } else {
                 hits.push((bar.left, Hit::Up));
             }
-            // From the right, where the same three always stand.
-            hits.extend(bar.right.into_iter().rev().zip([Hit::Settings, Hit::Sync, Hit::Select, Hit::Plus, Hit::Planner]));
+            // From the right, where the same three always stand. What was opened has its own order,
+            // and no folders: a notebook is all there is to choose behind the first screen's plus.
+            let plus = if first { Hit::NewNotebook } else { Hit::Plus };
+            hits.extend(bar.right.into_iter().rev().zip([Hit::Settings, Hit::Sync, Hit::Select, plus, Hit::Planner]));
         }
 
         let (cols, _) = grid(width, height, 0);
@@ -1086,49 +1070,32 @@ impl Home {
         // Columns of equal width; what is in one hangs from its left edge, as in a printed table.
         let pitch = (width - 2 * MARGIN) / cols as i32;
         let mut y = BAR;
-        if self.recent_row() && self.page == 0 {
-            let line = Rect::new(0, y, width, HEADING);
-            y = kit::heading(canvas, y, "Recent") + 32;
-            if chosen.is_none() {
-                let all = Rect::new(width - MARGIN - 44, line.y + HEADING - 62, 44, 52);
-                canvas.icon(all, "caret-right", 44, BLACK);
-                canvas.label(Rect::new(all.x - 208, all.y, 200, all.h), "All", SMALL, BLACK, Align::Right);
-                hits.push((line, Hit::Go(View::Recent)));
-            }
-            for (index, entry) in self.recents.iter().take(cols).enumerate() {
-                let place = Rect::new(MARGIN + index as i32 * pitch, y, pitch - 24, CARD.1);
-                let picture = self.picture(canvas, Rect::new(place.x, place.y, CARD.0, CARD.1), entry);
-                self.stamp(canvas, picture, entry, true, false);
-                // The same whatever the tiles under them are: nothing here changes with that.
-                let (kind, when) = self.plain(entry);
-                self.words(canvas, place.x + CARD.0 + 28, place.y + 2, place.w - CARD.0 - 28, entry, (kind.into(), when));
-                // While tiles are being chosen these are only looked at.
-                hits.push((place, if chosen.is_some() { Hit::Nothing } else { Hit::Recent(index) }));
-            }
-            y += CARD.1 + 8;
-        }
         if self.top() && self.page == 0 {
             let views = [(View::Folder, "All files"), (View::Notes, "Notes"), (View::Books, "Books"), (View::Favourites, "Favourites")];
             let at = views.iter().position(|(view, _)| *view == self.view).unwrap_or(0);
-            let parts = kit::choice(canvas, Rect::new(MARGIN, y + 24, width - 2 * MARGIN, CHOICE - 24), &views.map(|(_, name)| name), at, BODY);
+            let parts = kit::choice(canvas, Rect::new(MARGIN, y + 20, width - 2 * MARGIN, 96), &views.map(|(_, name)| name), at, BODY);
             // A finger's breadth high, with the white around it. While tiles are being chosen it stays.
-            hits.extend(parts.into_iter().zip(views).map(|(part, (view, _))| (Rect::new(part.x, y, part.w, CHOICE + 16), if chosen.is_some() { Hit::Nothing } else { Hit::Go(view) })));
+            hits.extend(parts.into_iter().zip(views).map(|(part, (view, _))| (Rect::new(part.x, y, part.w, 136), if chosen.is_some() { Hit::Nothing } else { Hit::Go(view) })));
             y += CHOICE;
         }
-        // No notebook anywhere, or nothing but empty folders, as on the first day: the way to the first notebook, under them.
+        // Nothing opened yet, no notebook anywhere, or nothing but empty folders, as on the first day: the way to the first notebook, under them.
         let shown = span(self.page, self.entries.len(), first, each).len().div_ceil(cols) as i32;
         let room = Rect::new(0, y + shown * (TILE.1 + TEXT + GAP), width, height - FOOT - y - shown * (TILE.1 + TEXT + GAP));
-        if !matches!(self.view, View::Folder | View::Notes) {
+        if matches!(self.view, View::Books | View::Favourites) {
             if self.entries.is_empty() {
                 let (icon, text) = match self.view {
                     View::Books => ("book-open", "No e-books yet. Put them in Document."),
-                    View::Favourites => ("star", "No favourites yet. Select files and touch the star."),
-                    _ => ("clock-counter-clockwise", "Nothing opened yet"),
+                    _ => ("star", "No favourites yet. Select files and touch the star."),
                 };
                 kit::empty(canvas, room, icon, text);
             }
         } else if self.entries.iter().all(|entry| entry.kind == Kind::Folder && entry.about == "Empty") && chosen.is_none() && room.h >= 440 {
-            kit::empty(canvas, room, "notebook", if self.entries.is_empty() && self.view == View::Folder { "Nothing here yet" } else { "No notebooks yet" });
+            let (icon, text) = match self.view {
+                View::Recent => ("clock-counter-clockwise", "Nothing opened yet"),
+                View::Folder if self.entries.is_empty() => ("notebook", "Nothing here yet"),
+                _ => ("notebook", "No notebooks yet"),
+            };
+            kit::empty(canvas, room, icon, text);
             let button = Rect::new((width - 440) / 2, room.y + room.h * 2 / 5 + 140, 440, 112);
             kit::button(canvas, button, "New notebook", Look::Main);
             hits.push((button, Hit::NewNotebook));
@@ -1368,7 +1335,7 @@ impl App for Home {
 
 fn main() {
     let env = Env::real();
-    // First of all: what was opened last is the first thing on the panel, not the files and then it.
+    // First of all: what was opened last is the first thing on the panel, not the first screen and then it.
     // Back from it is the first screen, not the folder it is in.
     resume(&env, SETTLED);
     ui::text::warm();   // the fonts are read while the folder is
