@@ -14,7 +14,7 @@ use ui::{
 pub const NIB: i32 = 5;
 const RUBBER: i32 = 41;
 /// From one ruled line to the next: 11 mm.
-const LINE: i32 = 130;
+pub const LINE: i32 = 130;
 /// How far under the sheet's top the writing begins that was there before.
 const TOP: i32 = 40;
 
