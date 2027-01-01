@@ -14,8 +14,11 @@ for t in git make clang rustc cargo bindgen curl cpio lz4 depmod mkbootimg; do c
 # the next line throws away every change and every untracked file in it.
 [ -d $L/.git ] || die "no kernel source in $L: git clone --depth 1 --branch v7.4 https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git $L"
 # The Wi-Fi chip's firmware is Broadcom's and comes from your own tablet (fw/README.md says how); it is not in this repository.
-for f in bin clm_blob txt; do [ -s fw/brcm/brcmfmac43456-sdio.$f ] || die "fw/brcm/brcmfmac43456-sdio.$f is missing: copy it from your own tablet, see fw/README.md"; done
-[ -s fw/brcm/BCM4345C5.hcd ] || die "fw/brcm/BCM4345C5.hcd (Bluetooth) is missing: copy it from your own tablet, see fw/README.md"
+# NO_FIRMWARE=1 builds without it, for an image that others can download: nomad/add-firmware.sh puts it in later.
+if [ -z "$NO_FIRMWARE" ]; then
+  for f in bin clm_blob txt; do [ -s fw/brcm/brcmfmac43456-sdio.$f ] || die "fw/brcm/brcmfmac43456-sdio.$f is missing: copy it from your own tablet, see fw/README.md"; done
+  [ -s fw/brcm/BCM4345C5.hcd ] || die "fw/brcm/BCM4345C5.hcd (Bluetooth) is missing: copy it from your own tablet, see fw/README.md"
+fi
 DTS=$L/arch/arm64/boot/dts/rockchip
 git -C $L reset -q && git -C $L checkout -q -- . && git -C $L clean -fdq && git -C $L apply "$PWD"/$P/*.patch   # tree = upstream + our patches, every build
 cp nomad/rk3566-supernote-nomad.dts $DTS/
@@ -50,7 +53,8 @@ for p in main/openrc-0.64.3-r1 main/openrc-user-0.64.3-r1 main/busybox-ifupdown-
 done
 # The Wi-Fi chip's own firmware: Broadcom's files from the tablet's vendor partition, see fw/README.md; and that
 # of its Bluetooth half.
-mkdir -p $O/rootfs/lib/firmware/brcm && cp fw/brcm/brcmfmac43456-sdio.* fw/brcm/BCM4345C5.hcd $O/rootfs/lib/firmware/brcm/
+mkdir -p $O/rootfs/lib/firmware/brcm
+[ -n "$NO_FIRMWARE" ] || cp fw/brcm/brcmfmac43456-sdio.* fw/brcm/BCM4345C5.hcd $O/rootfs/lib/firmware/brcm/
 for t in nomad/strip-swipe/strip_swipe nomad/autorotate/autorotate nomad/sleepd/sleepd tools/ebc-refresh tools/i2cxfer tools/evinject; do   # our small tools, no dependencies
   rustc --edition 2021 -O --target aarch64-unknown-linux-musl -C linker=rust-lld -C strip=symbols -o $O/rootfs/usr/local/bin/$(basename $t | tr _ -) $t.rs
 done
