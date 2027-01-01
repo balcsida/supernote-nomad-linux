@@ -147,6 +147,10 @@ struct Window {
     /// Where the pen is, and its tools that are the other end of a pen.
     pen: (f64, f64),
     erasers: Vec<ZwpTabletToolV2>,
+    /// The pen's tip is down, and not its other end.
+    tip: bool,
+    /// The window is the one in front.
+    front: bool,
 }
 
 impl Window {
@@ -169,7 +173,15 @@ impl Window {
 
     /// Hands the compositor the picture, if something changed and it is ready for it.
     fn show(&mut self, qh: &QueueHandle<Self>) {
-        let (Some(picture), false) = (&self.picture, self.waiting) else { return };
+        let Some(picture) = &self.picture else { return };
+        // A window behind another must not have the pen write on that one.
+        self.cleaner.ink(self.stage.ink().filter(|_| self.front), (picture.width, picture.height), self.turns);
+        // The driver is drawing this line itself. Pictures of it that arrive while it does made
+        // the panel drive 0.3 to 0.45 s longer after a line (measured for notes), so they wait
+        // for the tip to be lifted.
+        if self.waiting || self.tip && self.cleaner.inks() {
+            return;
+        }
         if let Some(Rect { x, y, w, h }) = self.damage.take() {
             self.surface.attach(Some(&picture.buffer), 0, 0);
             self.surface.set_buffer_scale(self.scale);
@@ -192,13 +204,17 @@ impl Dispatch<XdgWmBase, ()> for Window {
     }
 }
 
+/// Whether `state` is one of the `states` of a window's `configure` message.
+fn has(states: &[u8], state: xdg_toplevel::State) -> bool {
+    states.chunks_exact(4).any(|s| u32::from_ne_bytes([s[0], s[1], s[2], s[3]]) == state as u32)
+}
+
 /// For a window's `configure` message with its `states`: a program started from this one took
 /// the whole screen, and with it this window's claim to it; when a third closes, sway lays the
 /// rest side by side. The window in front takes the screen back (only that one, or two would
 /// take it from each other for ever).
 pub fn keep_whole_screen(toplevel: &XdgToplevel, states: &[u8]) {
-    let has = |state: xdg_toplevel::State| states.chunks_exact(4).any(|s| u32::from_ne_bytes([s[0], s[1], s[2], s[3]]) == state as u32);
-    if has(xdg_toplevel::State::Activated) && !has(xdg_toplevel::State::Fullscreen) {
+    if has(states, xdg_toplevel::State::Activated) && !has(states, xdg_toplevel::State::Fullscreen) {
         toplevel.set_fullscreen(None);
     }
 }
@@ -210,6 +226,7 @@ impl Dispatch<XdgToplevel, ()> for Window {
                 if width > 0 && height > 0 {
                     window.size = (width, height);
                 }
+                window.front = has(&states, xdg_toplevel::State::Activated);
                 keep_whole_screen(toplevel, &states);
             }
             xdg_toplevel::Event::Close => window.closed = true,
@@ -396,6 +413,11 @@ impl Dispatch<ZwpTabletToolV2, ()> for Window {
             Event::Frame { .. } => return window.show(qh),
             _ => return,
         };
+        match pen {
+            Pen::Down { eraser, .. } => window.tip = !eraser,
+            Pen::Up => window.tip = false,
+            _ => {}
+        }
         window.on(|stage, canvas| stage.pen(canvas, pen));
     }
 }
@@ -469,6 +491,8 @@ pub fn run(app: impl App + 'static, title: &str, id: &str) -> Result<(), Box<dyn
         typed: Typed::default(),
         pen: (0.0, 0.0),
         erasers: Vec::new(),
+        tip: false,
+        front: false,
     };
     // The output's scale and size come in before the window is set up with them.
     queue.roundtrip(&mut window)?;

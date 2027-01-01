@@ -20,7 +20,7 @@
 //! - [`lock`]: which files the Supernote software has locked with a password (`locked`,
 //!   `guards`), and what to say of them; they stay shut in every program.
 //! - [`App`] and [`window::run`]: a full-screen Wayland window for a program that implements
-//!   `App` (`draw`, `touch`, and if it wants them `release`, `typed`, `pen`, `tick`, `screen`, `shown`);
+//!   `App` (`draw`, `touch`, and if it wants them `release`, `typed`, `pen`, `ink`, `tick`, `screen`, `shown`);
 //!   [`swipe`] tells a swipe from a tap. Everything
 //!   but `window` works, and is tested, without a screen.
 //! - [`typed`]: the keys of a real keyboard, by its layout, for a program with a window of its own.
@@ -54,6 +54,8 @@
 pub mod clean;
 mod field;
 pub mod icon;
+#[path = "../../ebc-rs/ink.rs"]
+mod ink;
 mod keyboard;
 pub mod kit;
 // With the C library's own allocator (musl), reading the three fonts on three threads at every
@@ -172,6 +174,13 @@ impl<'a> Canvas<'a> {
 
     pub fn dot(&mut self, x: i32, y: i32, colour: u32) {
         self.fill(Rect::new(x, y, 1, 1), colour);
+    }
+
+    /// The way of the pen's tip from `a` to `b`, `width` thick: to the pixel what the screen
+    /// driver draws for it by itself ([`App::ink`]). Returns the box around it.
+    pub fn ink(&mut self, a: (i32, i32), b: (i32, i32), width: i32, colour: u32) -> Rect {
+        ink::segment(a, b, width, |x, y| self.dot(x, y, colour));
+        Rect::new(a.0.min(b.0), a.1.min(b.1), (a.0 - b.0).abs() + 1, (a.1 - b.1).abs() + 1).inset(-(width / 2))
     }
 
     /// The outline of `rect`, `thick` pixels wide, inside it.
@@ -331,6 +340,13 @@ pub trait App {
         }
     }
 
+    /// Where the pen writes now, if anywhere, and how thick. The screen driver draws that ink the
+    /// moment the pen reports it; the program draws the same from `pen` ([`Canvas::ink`]), which
+    /// is shown when the tip is lifted. Nowhere while the pen erases.
+    fn ink(&self) -> Option<(Rect, i32)> {
+        None
+    }
+
     /// How the screen is turned, in quarter turns to the left from the panel's own picture
     /// (the Nomad upright: 1), and the screen's name for the compositor. `draw` follows.
     fn screen(&mut self, _turns: u8, _output: &str) {}
@@ -376,6 +392,14 @@ mod tests {
         assert_eq!(canvas.pixels().iter().filter(|&&p| p == BLACK).count(), 201);
         canvas.frame(Rect::new(10, 10, 20, 20), 2, BLACK);
         assert_eq!((canvas.pixels()[10 * 100 + 10], canvas.pixels()[12 * 100 + 12], canvas.pixels()[29 * 100 + 29]), (BLACK, WHITE, BLACK));
+    }
+
+    #[test]
+    fn ink_says_where_it_is() {
+        let mut image = Image::new(100, 50);
+        let mut canvas = image.canvas();
+        let part = canvas.ink((20, 30), (60, 10), 5, BLACK);
+        assert_eq!((part, canvas.damage()), (Rect::new(18, 8, 45, 25), Some(part)));
     }
 
     #[test]

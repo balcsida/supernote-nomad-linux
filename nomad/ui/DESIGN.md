@@ -31,6 +31,9 @@ So:
 - **Large black areas leave shadows.** What is chosen is white on black (a row, a key, a tool);
   nothing else is. Never a black screen or a black half.
 - **A hovering pen changes nothing.** Only its tip, pressed, is a touch.
+- **Ink follows the pen at once.** Where a page is written on, `App::ink` says so and the screen driver draws
+  the line itself; the program draws the same one (`Canvas::ink`). A finger there is the hand that holds the
+  pen: it does nothing until half a second after the pen has left.
 - **Touch targets are a centimetre** (118 pixels) or more: `kit::ROW`, `kit::BAR`. The panel
   has 300 dots an inch: 1404 x 1872 upright, 1872 x 1404 lying; both must work.
 - **After a panel or a dark picture goes away** the page under it may show its shadow. The kit's

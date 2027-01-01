@@ -83,6 +83,10 @@ impl App for Stripes {
         self.heard.push(format!("{event:?}"));
     }
 
+    fn ink(&self) -> Option<(Rect, i32)> {
+        Some((Rect::new(0, 200, 1404, 1672), 5))
+    }
+
     fn kept_changed(&mut self) {
         self.heard.push("kept".into());
     }
@@ -245,6 +249,17 @@ fn it_comes_in_one_change_and_what_was_under_it_comes_back_to_the_pixel() {
         }
         assert!(desk.stage.shutter.open() && desk.screen.pixels() == open);
     }
+}
+
+#[test]
+fn the_driver_draws_no_ink_under_the_open_shutter() {
+    let mut desk = Desk::start("planner", 1404, 1872);
+    let ink = desk.stage.app.ink();
+    assert_eq!(desk.stage.ink(), ink);
+    desk.pull();
+    assert_eq!(desk.stage.ink(), None);
+    desk.stage.typed(&mut desk.screen.canvas(), Key::Escape);
+    assert_eq!(desk.stage.ink(), ink);
 }
 
 #[test]
