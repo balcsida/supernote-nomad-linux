@@ -114,12 +114,13 @@ esac
 /// The system's script that installs them, its log included; it stops at the third of four while `hold` is there.
 const UPGRADE: &str = r#"#!/bin/sh
 R=${0%/*}/..
-echo upgrade >> "$R/apk-log"
+echo "upgrade${1:+ $1}" >> "$R/apk-log"
 [ -e "$R/no-network" ] && { echo "ERROR: unable to select packages"; exit 1; }
 printf '(%s/4) Upgrading one\n' 1 2 3 > "$R/var/log/upgrade.log"
 echo upgrade > "$R/sys/power/wake_lock"
 while [ -e "$R/hold" ]; do /bin/sleep 0.01; done
 echo > "$R/sys/power/wake_lock"
+[ $# = 0 ] || { [ -e "$R/old-image" ] || : > "$R/usr/bin/browser"; exit 0; }
 : > "$R/updates"; : > "$R/run/upgraded"
 "#;
 
@@ -1225,7 +1226,7 @@ fn storage_and_system_show_no_identifiers() {
     // Storage has a row of that name.
     tablet.open(Page::System);
     tablet.shot("system");
-    assert_eq!(tablet.labels(), ["Tablet", "System", "Kernel", "Updates", "Licences"]);
+    assert_eq!(tablet.labels(), ["Tablet", "System", "Kernel", "Updates", "Licences", "Install browser"]);
     assert_eq!((tablet.value("Tablet"), tablet.value("System"), tablet.value("Kernel")), ("Supernote Nomad", "Alpine Linux 3.25.0", "Linux 7.4.0"));
     tablet.tap("Licences");
     tablet.shot("licences");
@@ -1287,7 +1288,7 @@ fn updates_are_looked_for_and_installed() {
     fs::write(tablet.root.join("var/log/upgrade.log"), "(9/9) Upgrading of another day\n").unwrap();
     tablet.open(Page::Updates);
     tablet.tap("Update all");
-    assert!(tablet.labels().is_empty() && tablet.app.words().contains("Installing updates"));
+    assert!(tablet.labels().is_empty() && tablet.app.words().contains("Installing"));
     // The bar begins empty, whatever an earlier log says, and goes on with the packages.
     assert!(tablet.app.items.iter().any(|item| matches!(item, Item::Progress(0, 1))));
     tablet.shot("updates-begun");
@@ -1324,6 +1325,39 @@ fn updates_are_looked_for_and_installed() {
     tablet.answer(true);
     assert_eq!(tablet.file("restarts"), "restart\n");
     assert!(updates("").is_empty() && updates("ERROR: Unable to lock database\nx [upgradable from: y]\n").is_empty());
+}
+
+#[test]
+fn the_browser_is_installed_when_asked_for() {
+    let mut tablet = Tablet::new();
+    fs::write(tablet.root.join("iwd/connected"), "Home\n").unwrap();
+    fs::create_dir_all(tablet.root.join("usr/bin")).unwrap();
+    // It is large, so the size is said first, and nothing happens at "Cancel".
+    tablet.open(Page::System);
+    tablet.tap("Install browser");
+    tablet.shot("browser-question");
+    tablet.answer(false);
+    assert!(tablet.app.job.is_none() && tablet.app.page == Page::System);
+    // While updates are being installed it has to wait.
+    fs::write(tablet.root.join("sys/power/wake_lock"), "upgrade\n").unwrap();
+    tablet.tap("Install browser");
+    tablet.answer(true);
+    assert!(tablet.app.said.starts_with("Updates are being installed.") && tablet.app.job.is_none());
+    fs::write(tablet.root.join("sys/power/wake_lock"), "\n").unwrap();
+    // No success without the browser, whatever the script says.
+    fs::write(tablet.root.join("old-image"), "").unwrap();
+    for (said, labels) in [("The browser could not be installed. Try again later.", 6), ("The browser is installed. Its button is on the home screen.", 5)] {
+        tablet.open(Page::System);
+        tablet.tap("Install browser");
+        tablet.answer(true);
+        assert!(tablet.app.page == Page::Updates && tablet.app.words().contains("Installing"));
+        tablet.wait();
+        assert_eq!(tablet.app.said, said);
+        tablet.back();
+        assert_eq!((tablet.app.page.clone(), tablet.labels().len()), (Page::System, labels));
+        let _ = fs::remove_file(tablet.root.join("old-image"));
+    }
+    assert!(tablet.file("apk-log").contains("upgrade nomad-browser\n"));
 }
 
 #[test]

@@ -1,12 +1,13 @@
 #!/bin/sh
 # Installs the newer version of everything that has one, Alpine's packages and our programs:   upgrade
+# Or packages that are not there yet, and nothing else:                                        upgrade PACKAGE...
 #
-# Settings, Updates runs this. It goes on when Settings is left, and the tablet does not go to sleep before it is done
+# Settings runs this, for the updates and for the browser. It goes on when Settings is left, and the tablet does not go to sleep before it is done
 # (sleepd sees the lock; should this be killed, it ends after half an hour).
 LOG=/var/log/upgrade.log
 echo "upgrade 1800000000000" > /sys/power/wake_lock
-apk upgrade > $LOG 2>&1; code=$?
-[ $code != 0 ] || touch /run/upgraded   # for Settings: what runs now is still the old version
+if [ $# = 0 ]; then apk upgrade; else apk add "$@"; fi > $LOG 2>&1; code=$?
+[ $code != 0 ] || [ $# != 0 ] || touch /run/upgraded   # for Settings: what runs now is still the old version
 sync
 echo upgrade > /sys/power/wake_unlock
 cat $LOG
