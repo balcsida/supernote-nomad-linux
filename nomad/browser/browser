@@ -42,7 +42,8 @@ downloads() {
   done
 }
 downloads
-trap 'kill $refresh $keys 2> /dev/null; pkill -9 -u $NAME; downloads' EXIT
+# Mostly there is nobody left to end, which is no reason to stop here (set -e).
+trap '{ kill $refresh $keys; pkill -9 -u $NAME; } 2> /dev/null || :; downloads' EXIT
 
 # A workspace of its own, not the whole screen: the keyboard takes its room from it. The first screen stays in sight
 # until Firefox has something to show.
