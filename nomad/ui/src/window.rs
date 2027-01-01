@@ -20,11 +20,13 @@ use crate::{
 use std::{
     ffi::{c_char, c_int, c_long, c_uint, c_void},
     fs::File,
+    io,
     os::fd::{AsFd, AsRawFd, FromRawFd, OwnedFd},
     path::Path,
     time::{Duration, Instant},
 };
 use wayland_client::{
+    backend::WaylandError,
     delegate_noop, event_created_child,
     globals::{registry_queue_init, GlobalListContents},
     EventQueue,
@@ -506,7 +508,11 @@ pub fn dispatch<S>(queue: &mut EventQueue<S>, state: &mut S, wait: impl FnOnce(&
         // SAFETY: One entry, as said. Waits for the compositor, or until the time is up.
         let ready = unsafe { poll(&mut fd, 1, wait.map_or(-1, |wait| wait.as_millis().min(60_000) as c_int)) };
         if ready > 0 {
-            guard.read()?;
+            match guard.read() {
+                // What came was not for us to hear of, or not yet a whole message.
+                Err(WaylandError::Io(e)) if e.kind() == io::ErrorKind::WouldBlock => {}
+                read => _ = read?,
+            }
         }
     }
     queue.dispatch_pending(state)?;
