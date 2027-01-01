@@ -429,8 +429,8 @@ impl Planner {
         matches!(self.page(), Page::Ink(Text::Todo(_) | Text::Slot(_))) && self.pad.written()
     }
 
-    /// Where the choice of the day goes on this paper: at the right of the line that is written
-    /// on, and on the line under the writing once that reaches so far.
+    /// Where the choice of the day goes on this paper: on the line under the writing, at the
+    /// right, so that writing which goes on there begins beside it and sends it further down.
     fn beside(&self, paper: Rect) -> Option<Rect> {
         let ways = self.pad.ways()?;
         let (left, top, right, bottom) = ways.iter().flatten().fold((f32::MAX, f32::MAX, f32::MIN, f32::MIN), |(l, t, r, b), &(x, y)| (l.min(x), t.min(y), r.max(x), b.max(y)));
@@ -439,7 +439,7 @@ impl Planner {
         }
         let wide = (paper.w - 2 * MARGIN).min(800);
         let x = paper.w - MARGIN - wide;
-        let line = if right as i32 > x - 48 { bottom as i32 / LINE + 1 } else { (top + bottom) as i32 / 2 / LINE };
+        let line = ((top + bottom) as i32 / 2 / LINE).max((bottom as i32 - LINE / 3) / LINE) + 1;
         Some(Rect::new(paper.x + x, paper.y + line.min(paper.h / LINE - 1).max(0) * LINE + 10, wide, 116))
     }
 

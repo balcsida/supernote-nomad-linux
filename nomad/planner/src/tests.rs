@@ -740,9 +740,9 @@ fn a_to_do_is_written_by_hand_and_written_on_again() {
         tablet.pen(&[(200, y), (300, y), (400, y)], false);
         assert_eq!((tablet.black(line), tablet.black(Rect::new(300, y - 10, 1, 20))), (201, thick as usize));
         assert!(tablet.screen.pixels()[..(paper.y * size.0) as usize] == top[..] && tablet.has("Tab(") && tablet.has("Open(Write(Todo"));
-        // The choice of the day stands at the right of the line that is written on.
+        // The choice of the day stands under the line that is written on, at the right.
         let due = |tablet: &Tablet| tablet.app.hits.iter().find(|(_, act)| *act == app::Act::Due(1)).unwrap().0;
-        assert!((due(&tablet).y - paper.y) / 130 == 1 && due(&tablet).x > 500 && due(&tablet).h >= 110, "{:?}", due(&tablet));
+        assert!((due(&tablet).y - paper.y) / 130 == 2 && due(&tablet).x > 500 && due(&tablet).h >= 110, "{:?}", due(&tablet));
         let one = tablet.screen.pixels().to_vec();
         // What is shown line by line is what a page drawn anew shows.
         tablet.app.draw(&mut tablet.screen.canvas());
@@ -755,9 +755,11 @@ fn a_to_do_is_written_by_hand_and_written_on_again() {
         // The pen's other end takes the middle out of the line.
         tablet.pen(&[(300, y)], true);
         assert!(tablet.black(line) < 170 && tablet.black(line) > 150);
-        // Writing that reaches the choice sends it to the next line.
+        // Writing that goes on beside it, on the next line, sends it a line further down.
         tablet.pen(&[(420, y), (size.0 - 300, y)], false);
         assert_eq!((due(&tablet).y - paper.y) / 130, 2);
+        tablet.pen(&[(200, y + 130), (400, y + 130)], false);
+        assert_eq!((due(&tablet).y - paper.y) / 130, 3);
         tablet.pen_press("Due(1)");
         assert_eq!(tablet.app.page(), &Page::Ink(app::Text::Todo(1)));
         // Whatever is touched next, the to-do is kept first.
@@ -1025,8 +1027,8 @@ fn writing_that_cannot_be_kept_stays_on_the_screen() {
     // The pen on a button is a finger, also when it slides onto the paper: nobody draws ink for it.
     let place = tablet.app.hits.iter().find(|(_, act)| *act == app::Act::Due(1)).unwrap().0;
     tablet.app.pen(&mut tablet.screen.canvas(), Pen::Down { x: place.x as f64 + 9.0, y: place.y as f64 + 9.0, eraser: false });
-    tablet.app.pen(&mut tablet.screen.canvas(), Pen::Move { x: 700.0, y: 900.0 });
-    assert_eq!((tablet.app.ink(), tablet.black(Rect::new(690, 890, 20, 20))), (None, 0));
+    tablet.app.pen(&mut tablet.screen.canvas(), Pen::Move { x: 300.0, y: 1100.0 });
+    assert_eq!((tablet.app.ink(), tablet.black(Rect::new(290, 1090, 20, 20))), (None, 0));
     tablet.app.pen(&mut tablet.screen.canvas(), Pen::Up);
     assert!(tablet.app.ink().is_some());
     fs::remove_file(&lists).unwrap();
