@@ -298,13 +298,25 @@ fn ebook(name: &str) -> bool {
     ["epub", "epub3", "mobi", "azw", "azw3", "prc", "pdb", "fb2", "fb3", "htmlz", "cbz", "cbr", "cbt", "djvu", "djv"].contains(&ending) || name.ends_with(".fb2.zip")
 }
 
-/// Every e-book below `root`, whatever folder it is in, unsorted. The folders that Android's
-/// programs and KOReader keep for themselves are not the person's, and what is in a locked one
-/// is not told.
+/// Every e-book below `root`, whatever folder it is in, unsorted.
+pub fn books(root: &Path) -> Vec<Entry> {
+    everywhere(root, ebook)
+}
+
+/// The same for the notebooks, by their paths: two of one name always stand in the same order.
+pub fn notebooks(root: &Path) -> Vec<Entry> {
+    let mut all = everywhere(root, |name| Kind::of(name, false) == Kind::Notebook);
+    all.retain(|entry| tile(&entry.path) == entry.path);
+    all.sort_by(|a, b| a.path.cmp(&b.path));
+    all
+}
+
+/// Every file below `root` whose name is `wanted`. The folders that Android's programs and
+/// KOReader keep for themselves are not the person's, and what is in a locked one is not told.
 // shortcut: goes through all folders each time (20 ms on the PC for 5000 files, several times that
 // on the tablet), so `Home::reread` does it once a minute; remember the folders' times if that is felt.
-pub fn books(root: &Path) -> Vec<Entry> {
-    fn gather(folder: &Path, depth: usize, all: &mut Vec<Entry>) {
+fn everywhere(root: &Path, wanted: fn(&str) -> bool) -> Vec<Entry> {
+    fn gather(folder: &Path, depth: usize, wanted: fn(&str) -> bool, all: &mut Vec<Entry>) {
         for inside in fs::read_dir(folder).into_iter().flatten().flatten() {
             let (Ok(kind), Ok(name)) = (inside.file_type(), inside.file_name().into_string()) else { continue };
             let theirs = name.starts_with('.') || name.ends_with(".sdr") || depth == 0 && ["Android", "koreader"].contains(&name.as_str());
@@ -313,14 +325,14 @@ pub fn books(root: &Path) -> Vec<Entry> {
             }
             let path = inside.path();
             if kind.is_dir() && depth < 8 && !ui::lock::locked(&path) {
-                gather(&path, depth + 1, all);
-            } else if kind.is_file() && ebook(&name) {
+                gather(&path, depth + 1, wanted, all);
+            } else if kind.is_file() && wanted(&name) {
                 all.extend(entry(&path));
             }
         }
     }
     let mut all = Vec::new();
-    gather(root, 0, &mut all);
+    gather(root, 0, wanted, &mut all);
     all
 }
 

@@ -386,8 +386,9 @@ enum Hit {
 enum View {
     /// What is in the folder `dir`.
     Folder,
-    /// Every e-book, whatever folder it is in; and what has a star. They take the place of the
-    /// top folder's tiles.
+    /// Every notebook and every e-book, whatever folder it is in; and what has a star. They
+    /// take the place of the top folder's tiles.
+    Notes,
     Books,
     Favourites,
     /// What was opened, the last first: a page of its own behind the "Recent" row.
@@ -446,7 +447,7 @@ pub struct Home {
     fresh: bool,
     took: Instant,
     pub pace: Duration,
-    /// When the folder was last read, the books gathered (nothing if that is due) and the cloud last asked.
+    /// When the folder was last read, the notebooks or books gathered (nothing if that is due) and the cloud last asked.
     read: Instant,
     gathered: Option<Instant>,
     asked: Option<Instant>,
@@ -518,7 +519,7 @@ impl Home {
         self.reread()
     }
 
-    /// The same for a look in passing, which goes through all folders for the books only once a minute.
+    /// The same for a look in passing, which goes through all folders for the notebooks or books only once a minute.
     fn reread(&mut self) -> bool {
         self.read = Instant::now();
         // The folder shown may have gone: a sync, or it was deleted. A link in its place is not it.
@@ -543,13 +544,25 @@ impl Home {
         let there = |paths: &'_ [String]| paths.iter().map(|path| files.join(path)).filter(|path| files::plain(files, path)).filter_map(|path| files::entry(&path)).collect::<Vec<_>>();
         let opened = self.kept.recent.iter().filter_map(|path| there(std::slice::from_ref(path)).pop()).filter(|entry| self.env.opener(entry.kind).is_some());
         let recents: Vec<Entry> = opened.clone().take(4).collect();
+        let known = self.gathered.filter(|at| at.elapsed() < Duration::from_secs(60));
         let entries = match self.view {
             View::Folder => files::list(&self.dir, self.kept.order, self.kept.back),
             View::Recent => opened.collect(),
-            View::Books if self.gathered.is_some_and(|at| at.elapsed() < Duration::from_secs(60)) => self.entries.clone(),
-            View::Books | View::Favourites => {
-                self.gathered = Some(Instant::now());
-                let mut entries = if self.view == View::Books { files::books(files) } else { there(&self.kept.favourites) };
+            View::Books if known.is_some() => self.entries.clone(),
+            View::Notes | View::Books | View::Favourites => {
+                self.gathered = known.or(Some(Instant::now()));
+                let mut entries = match self.view {
+                    // Unlike books they change when they were open, and one made just now is among the recent ones.
+                    View::Notes if known.is_some() => {
+                        let mut paths: Vec<PathBuf> = self.entries.iter().chain(&recents).filter(|entry| entry.kind == Kind::Notebook).map(|entry| files::tile(&entry.path)).collect();
+                        paths.sort();
+                        paths.dedup();
+                        paths.iter().filter_map(|path| files::entry(path)).collect()
+                    }
+                    View::Notes => files::notebooks(files),
+                    View::Books => files::books(files),
+                    _ => there(&self.kept.favourites),
+                };
                 files::sort(&mut entries, self.kept.order, self.kept.back);
                 entries
             }
@@ -1045,15 +1058,16 @@ impl Home {
         } else {
             let title = match self.view {
                 View::Recent => "Recent".to_string(),
+                View::Notes => "Notes".to_string(),
                 View::Books => "Books".to_string(),
                 View::Favourites => "Favourites".to_string(),
                 View::Folder if self.top() => "My files".to_string(),
                 View::Folder => self.dir.file_name().map_or(String::new(), |name| name.to_string_lossy().into_owned()),
             };
-            // Nothing is made among books and favourites, only sorted; what was opened has its own order.
+            // Nothing is made among notes, books and favourites, only sorted; what was opened has its own order.
             let menu = match (self.view, self.mode == Mode::Menu) {
                 (View::Folder, open) => Some(if open { "!plus" } else { "plus" }),
-                (View::Books | View::Favourites, open) => Some(if open { "!sort-ascending" } else { "sort-ascending" }),
+                (View::Notes | View::Books | View::Favourites, open) => Some(if open { "!sort-ascending" } else { "sort-ascending" }),
                 (View::Recent, _) => None,
             };
             let sync = if self.syncing { "!arrows-clockwise" } else { "arrows-clockwise" };
@@ -1094,17 +1108,17 @@ impl Home {
             y += CARD.1 + 8;
         }
         if self.top() && self.page == 0 {
-            let views = [(View::Folder, "All files"), (View::Books, "Books"), (View::Favourites, "Favourites")];
+            let views = [(View::Folder, "All files"), (View::Notes, "Notes"), (View::Books, "Books"), (View::Favourites, "Favourites")];
             let at = views.iter().position(|(view, _)| *view == self.view).unwrap_or(0);
             let parts = kit::choice(canvas, Rect::new(MARGIN, y + 24, width - 2 * MARGIN, CHOICE - 24), &views.map(|(_, name)| name), at, BODY);
             // A finger's breadth high, with the white around it. While tiles are being chosen it stays.
             hits.extend(parts.into_iter().zip(views).map(|(part, (view, _))| (Rect::new(part.x, y, part.w, CHOICE + 16), if chosen.is_some() { Hit::Nothing } else { Hit::Go(view) })));
             y += CHOICE;
         }
-        // Nothing but empty folders, as on the first day: the way to the first notebook, under them.
+        // No notebook anywhere, or nothing but empty folders, as on the first day: the way to the first notebook, under them.
         let shown = span(self.page, self.entries.len(), first, each).len().div_ceil(cols) as i32;
         let room = Rect::new(0, y + shown * (TILE.1 + TEXT + GAP), width, height - FOOT - y - shown * (TILE.1 + TEXT + GAP));
-        if self.view != View::Folder {
+        if !matches!(self.view, View::Folder | View::Notes) {
             if self.entries.is_empty() {
                 let (icon, text) = match self.view {
                     View::Books => ("book-open", "No e-books yet. Put them in Document."),
@@ -1114,7 +1128,7 @@ impl Home {
                 kit::empty(canvas, room, icon, text);
             }
         } else if self.entries.iter().all(|entry| entry.kind == Kind::Folder && entry.about == "Empty") && chosen.is_none() && room.h >= 440 {
-            kit::empty(canvas, room, "notebook", if self.entries.is_empty() { "Nothing here yet" } else { "No notebooks yet" });
+            kit::empty(canvas, room, "notebook", if self.entries.is_empty() && self.view == View::Folder { "Nothing here yet" } else { "No notebooks yet" });
             let button = Rect::new((width - 440) / 2, room.y + room.h * 2 / 5 + 140, 440, 112);
             kit::button(canvas, button, "New notebook", Look::Main);
             hits.push((button, Hit::NewNotebook));
