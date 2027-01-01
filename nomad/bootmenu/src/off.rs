@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
-//! The end of a shutdown, when everything else has stopped: with a charger plugged in, the battery's
-//! level for as long as it is; then the picture that stays on the screen while the tablet is off.
+//! The end of a shutdown, when everything else has stopped, and the start of a tablet that is off and
+//! is plugged in: the battery's level for as long as the charger is in; then the picture that stays on
+//! the screen while the tablet is off.
 
 use std::io::Read as _;
 use std::process::Command;
@@ -24,7 +25,7 @@ fn supply(file: &str) -> Option<String> {
 }
 
 /// The battery's level in percent and its state, while a charger is plugged in.
-fn charging() -> Option<(String, String)> {
+pub fn charging() -> Option<(String, String)> {
     (supply("charger/online")? == "1").then(|| Some((supply("battery/capacity")?, supply("battery/status")?)))?
 }
 

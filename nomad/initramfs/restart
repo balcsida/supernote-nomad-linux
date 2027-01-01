@@ -3,9 +3,10 @@
 #
 # With a system named, that one is what the boot menu starts by itself this time. When the menu comes at all:
 # see ask-next-start.
+# Switched off, it leaves a file for /etc/inittab (/run/off) and one for the next start (the image's init).
 L=/cache/mainline
 HOW=reboot
-case "$1" in android|linux) echo "$1" > $L/boot-choice ;; off) HOW=poweroff; touch /run/off 2>/dev/null ;; esac
+case "$1" in android|linux) echo "$1" > $L/boot-choice ;; off) HOW=poweroff; touch /run/off $L/switched-off 2>/dev/null ;; esac
 sync
 ask-next-start
 [ -e /run/openrc/softlevel ] && exec $HOW   # OpenRC ends everything and leaves the partitions clean

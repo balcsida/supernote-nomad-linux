@@ -169,6 +169,15 @@ fi
 echo "nomad: screen and input are up" > /dev/kmsg
 save "after loading the screen modules" & SAVED=$!
 
+# Switched off by "restart off", and started not by the power key but by a charger (the power chip's ON_SOURCE, 0xf5, says
+# 40): the battery's level until the charger is pulled, then off again. The power key held meanwhile goes on with the start.
+# The chip says 40 after a restart too, but then the last kernel's log is still in memory.
+if [ -e $L/switched-off ] && [ "$(i2cxfer /dev/i2c-0 20 f5 1)" = 40 ] && mount -t pstore pstore /sys/fs/pstore &&
+   [ ! -e /sys/fs/pstore/console-ramoops-0 ] && bootmenu plugged; then
+  ebc-refresh; wait $SAVED; umount /cache; poweroff -f
+fi
+rm -f $L/switched-off
+
 # The question at power-on: Linux or Android (nomad/bootmenu). What was chosen last time starts by itself
 # after the time chosen in Settings, or 5 s. Without a screen nobody can answer, and the test behaviour below stands.
 if [ -e /dev/fb0 ] && command -v bootmenu > /dev/null; then

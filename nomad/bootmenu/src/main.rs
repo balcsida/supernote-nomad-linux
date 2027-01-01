@@ -13,6 +13,10 @@
 //! The screen keeps its last picture without power, so that is one that says how to switch the tablet
 //! on again. With a charger plugged in the battery's level is shown first, until it is pulled. Exit
 //! code 3: the power key was held meanwhile, the tablet is to start again.
+//!
+//!     bootmenu plugged             the same for a tablet that a charger has started (the image's init)
+//!
+//! Exit code 0: the charger was pulled, the tablet is to go off. Anything else: it is to start.
 
 #[cfg(test)]
 use std::fs;
@@ -85,6 +89,9 @@ fn main() {
     let arguments: Vec<String> = env::args().skip(1).collect();
     if arguments.first().map(String::as_str) == Some("off") {
         process::exit(if off::run() { 3 } else { 0 });
+    }
+    if arguments.first().map(String::as_str) == Some("plugged") {
+        process::exit(if off::charging().is_some() && !off::run() { 0 } else { 1 });
     }
     let default = if arguments.first().map(String::as_str) == Some("linux") { Os::Linux } else { Os::Android };
     let seconds = arguments.get(1).and_then(|seconds| seconds.parse().ok()).unwrap_or(10);
