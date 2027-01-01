@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! The Nomad's settings: Wi-Fi, Bluetooth keyboards, the screen, date and time, the cloud, storage, the battery, power.
+//! The Nomad's settings: Wi-Fi, Bluetooth, the screen, date and time, the cloud, storage, the battery, power.
 //! A full-screen Wayland program for fingers and the pen's tip, made of `ui::kit`'s parts to
 //! the rules in `ui/DESIGN.md`.
 //!
@@ -108,10 +108,10 @@ enum Page {
     Password(String),
     Hidden,
     Bluetooth,
-    /// A paired keyboard: its ID and its name.
+    /// A paired device: its ID and its name.
     Paired(String, String),
-    /// A keyboard that wants a code typed: its name and the code.
-    Pairing(String, String),
+    /// A device that wants a code typed, or (`true`) compared with the one it shows: its name and the code.
+    Pairing(String, String, bool),
     Display,
     /// What the swipes along the strips beside the screen do, and the choice for one of them
     /// in one program (`ui::strips`).
@@ -144,7 +144,7 @@ impl Page {
             Page::Network(name) | Page::Password(name) => name.clone(),
             Page::Hidden => "Hidden network".into(),
             Page::Bluetooth => "Bluetooth".into(),
-            Page::Paired(_, name) | Page::Pairing(name, _) => name.clone(),
+            Page::Paired(_, name) | Page::Pairing(name, ..) => name.clone(),
             Page::Display => "Display".into(),
             Page::Strips => "Side strips".into(),
             Page::Strip(_, swipe) => swipe_words(*swipe).2.into(),
@@ -202,13 +202,15 @@ enum Act {
     Forget(String),
     ShowSecret,
     BluetoothPower,
-    /// Looks for keyboards; and what is done with one, by its ID and name.
+    /// Looks for devices; and what is done with one, by its ID and name.
     Search,
     Pair(String, String),
     Reach(String, String),
     Release(String),
     Unpair(String, String),
     StopPairing,
+    /// The other device shows the same code.
+    Same,
     /// The layout of a keyboard's keys.
     Layout(&'static str),
     /// The day a week starts with in the planner.
@@ -406,8 +408,8 @@ enum Doing {
     /// `true` turns it on.
     Bluetooth(bool),
     Search,
-    /// With the keyboard's name.
-    Pair(String),
+    /// With the device's name, and whether its code was compared already.
+    Pair(String, bool),
     Reach(String),
     Clock,
     /// With the account that was typed.
@@ -430,8 +432,8 @@ struct Facts {
     /// The networks in the air, and the ones iwd knows.
     air: Option<Vec<wifi::Network>>,
     known: Option<Vec<String>>,
-    /// The keyboards that are paired or in reach; none with Bluetooth off.
-    keyboards: Option<Vec<bluetooth::Keyboard>>,
+    /// The Bluetooth devices that are paired or in reach; none with Bluetooth off.
+    devices: Option<Vec<bluetooth::Device>>,
     /// What `sncloud status` says.
     status: Option<String>,
     /// The clock now (see `clock`), and at the last sync that went well, with its second.
@@ -457,7 +459,7 @@ impl Facts {
     fn take(&mut self, new: Facts) {
         (self.station, self.air, self.known, self.status) = (new.station.or(self.station.take()), new.air.or(self.air.take()), new.known.or(self.known.take()), new.status.or(self.status.take()));
         (self.now, self.last, self.disk, self.used, self.battery) = (new.now.or(self.now.take()), new.last.or(self.last.take()), new.disk.or(self.disk), new.used.or(self.used), new.battery.or(self.battery));
-        self.keyboards = new.keyboards.or(self.keyboards.take());
+        self.devices = new.devices.or(self.devices.take());
         (self.updates, self.upgrading, self.upgraded) = (new.updates.or(self.updates.take()), new.upgrading.or(self.upgrading), new.upgraded.or(self.upgraded));
         self.progress = new.progress.or(self.progress);
     }
@@ -894,6 +896,15 @@ fn bluetooth_power(sys: &System, store: &mut Store, on: bool) -> bool {
     store.set("bluetooth", if on && output.ok { "on" } else { "off" }).is_ok() && output.ok
 }
 
+/// How a paired device stands, in a word or two.
+fn standing(device: &bluetooth::Device) -> &'static str {
+    match (device.stays(), device.connected) {
+        (false, _) => "Paired",
+        (true, true) => "Connected",
+        (true, false) => "Not connected",
+    }
+}
+
 /// The clock in a zone (its rule), as `date` gives it: the day as 2026-12-25, the time as
 /// 14:30, and the day in words. `at` is in seconds since 1970; now without it.
 fn clock(sys: &System, zone: &str, at: Option<u64>) -> (String, String, String) {
@@ -933,7 +944,7 @@ fn gather(sys: &System, store: &Store, page: &Page) -> Facts {
         let station = matches!(page, Page::Wifi | Page::Network(_)).then(|| scope.spawn(|| station(sys).unwrap_or_default()));
         let air = (*page == Page::Wifi && radio).then(|| scope.spawn(|| wifi::networks(&sys.run("iwctl", &["station", "wlan0", "get-networks", "rssi-dbms"]).text)));
         let known = (*page == Page::Wifi && radio).then(|| scope.spawn(|| wifi::known(&sys.run("iwctl", &["known-networks", "list"]).text)));
-        let keyboards = matches!(page, Page::Bluetooth | Page::Paired(..)).then(|| scope.spawn(|| if sys.exists(RADIO) { bluetooth::keyboards(&sys.run("settings", &["bluetooth", "list"]).text) } else { Vec::new() }));
+        let devices = matches!(page, Page::Bluetooth | Page::Paired(..)).then(|| scope.spawn(|| if sys.exists(RADIO) { bluetooth::devices(&sys.run("settings", &["bluetooth", "list"]).text) } else { Vec::new() }));
         // The cloud's own page says when the last sync was: one more question, after the first.
         let cloud = || {
             let status = status(sys, store);
@@ -955,7 +966,7 @@ fn gather(sys: &System, store: &Store, page: &Page) -> Facts {
             thread?.join().ok()
         }
         let (status, last) = said(cloud).unzip();
-        Facts { station: said(station), air: said(air), known: said(known), keyboards: said(keyboards), status, last: last.flatten().or(said(checked).flatten()), now: said(now), disk: said(disk).flatten(), used: said(used), battery, updates: said(updates), upgrading: Some(upgrading(sys)), upgraded: Some(sys.exists(UPGRADED)), progress: (*page == Page::Updates).then(|| installed(sys)) }
+        Facts { station: said(station), air: said(air), known: said(known), devices: said(devices), status, last: last.flatten().or(said(checked).flatten()), now: said(now), disk: said(disk).flatten(), used: said(used), battery, updates: said(updates), upgrading: Some(upgrading(sys)), upgraded: Some(sys.exists(UPGRADED)), progress: (*page == Page::Updates).then(|| installed(sys)) }
     })
 }
 
@@ -1229,11 +1240,16 @@ impl Settings {
             ],
             Page::Bluetooth => self.bluetooth_items(),
             Page::Paired(id, name) => {
-                let connected = self.keyboards().iter().any(|keyboard| keyboard.id == id && keyboard.connected);
-                let reach = if connected { ("Disconnect", Act::Release(id.clone()), false) } else { ("Connect", Act::Reach(id.clone(), name.clone()), true) };
-                vec![info("State", if connected { "Connected" } else { "Not connected" }), Item::Buttons(vec![reach, ("Forget", Act::Unpair(id, name), false)])]
+                let device = self.devices().iter().find(|device| device.id == id);
+                let mut buttons = vec![("Forget", Act::Unpair(id.clone(), name.clone()), false)];
+                if device.is_none_or(bluetooth::Device::stays) {
+                    let connected = device.is_some_and(|device| device.connected);
+                    buttons.insert(0, if connected { ("Disconnect", Act::Release(id), false) } else { ("Connect", Act::Reach(id, name), true) });
+                }
+                vec![info("State", device.map_or("Not connected", standing)), Item::Buttons(buttons)]
             }
-            Page::Pairing(_, code) => vec![Item::Note("Type this code on the keyboard, then press Enter there."), Item::Code(code), Item::Buttons(vec![("Cancel", Act::StopPairing, false)])],
+            Page::Pairing(_, code, true) => vec![Item::Note("Check that the other device shows the same code."), Item::Code(code), Item::Buttons(vec![("Cancel", Act::StopPairing, false), ("Pair", Act::Same, true)])],
+            Page::Pairing(_, code, false) => vec![Item::Note("Type this code on the keyboard, then press Enter there."), Item::Code(code), Item::Buttons(vec![("Cancel", Act::StopPairing, false)])],
             Page::Display => {
                 let setting = |file: &str| self.sys.read(&format!("{EBC}/{file}")).and_then(|value| value.parse::<u32>().ok());
                 let mut items = vec![
@@ -1532,8 +1548,8 @@ impl Settings {
         items
     }
 
-    fn keyboards(&self) -> &[bluetooth::Keyboard] {
-        self.facts.keyboards.as_deref().unwrap_or_default()
+    fn devices(&self) -> &[bluetooth::Device] {
+        self.facts.devices.as_deref().unwrap_or_default()
     }
 
     fn bluetooth_items(&self) -> Vec<Item> {
@@ -1544,16 +1560,16 @@ impl Settings {
             return items;
         }
         // As with the networks: nothing is said of them before it is known.
-        let Some(keyboards) = &self.facts.keyboards else { return items };
-        items.extend(keyboards.iter().filter(|keyboard| keyboard.paired).map(|keyboard| go("keyboard", &keyboard.name, if keyboard.connected { "Connected" } else { "Not connected" }, Page::Paired(keyboard.id.clone(), keyboard.name.clone()))));
-        if keyboards.is_empty() {
-            items.push(Item::Empty("keyboard", "No keyboards yet"));
-        } else if keyboards.iter().any(|keyboard| !keyboard.paired) {
+        let Some(devices) = &self.facts.devices else { return items };
+        items.extend(devices.iter().filter(|device| device.paired).map(|device| go(device.icon, &device.name, standing(device), Page::Paired(device.id.clone(), device.name.clone()))));
+        if devices.is_empty() {
+            items.push(Item::Empty("bluetooth", "No devices yet"));
+        } else if devices.iter().any(|device| !device.paired) {
             items.push(Item::Heading("In reach"));
         }
-        items.extend(keyboards.iter().filter(|keyboard| !keyboard.paired).map(|keyboard| tap("keyboard", &keyboard.name, "", Tail::None, Act::Pair(keyboard.id.clone(), keyboard.name.clone()))));
+        items.extend(devices.iter().filter(|device| !device.paired).map(|device| tap(device.icon, &device.name, "", Tail::None, Act::Pair(device.id.clone(), device.name.clone()))));
         items.extend([
-            Item::Note("To add a keyboard, switch on its pairing mode and search."),
+            Item::Note("To add a device, switch on its pairing mode and search. On a phone or computer, open its Bluetooth settings."),
             Item::Buttons(vec![("Search", Act::Search, true)]),
         ]);
         items
@@ -1569,7 +1585,7 @@ impl Settings {
     fn sure(act: &Act) -> Option<(String, String, &'static str)> {
         let (title, text, yes) = match act {
             Act::Forget(name) => ("Forget this network?", format!("The tablet will not join “{name}” by itself any more. To join it again you need its password."), "Forget"),
-            Act::Unpair(_, name) => ("Forget this keyboard?", format!("“{name}” will not connect any more. To use it again you have to pair it."), "Forget"),
+            Act::Unpair(_, name) => ("Forget this device?", format!("“{name}” will not connect any more. To use it again you have to pair it."), "Forget"),
             Act::Logout => ("Log out?", "Your files stay on this tablet. They stop syncing until you log in again.".into(), "Log out"),
             Act::Restart(false) => ("Restart the tablet?", "It switches off and starts again.".into(), "Restart"),
             Act::Reading(false) => ("Log out?", "Your place in books stays on this tablet. Other devices no longer learn of it.".into(), "Log out"),
@@ -1587,10 +1603,10 @@ impl Settings {
             Some((Doing::WifiOn, _)) => "Turning Wi-Fi on…".into(),
             Some((Doing::Bluetooth(true), _)) => "Turning Bluetooth on…".into(),
             Some((Doing::Bluetooth(false), _)) => "Turning Bluetooth off…".into(),
-            Some((Doing::Search, _)) => "Looking for keyboards…".into(),
+            Some((Doing::Search, _)) => "Looking for devices…".into(),
             // The page with the code says what to do.
-            Some((Doing::Pair(_), _)) if matches!(self.page, Page::Pairing(..)) => String::new(),
-            Some((Doing::Pair(name), _)) => format!("Pairing with {name}…"),
+            Some((Doing::Pair(..), _)) if matches!(self.page, Page::Pairing(..)) => String::new(),
+            Some((Doing::Pair(name, _), _)) => format!("Pairing with {name}…"),
             Some((Doing::Reach(name), _)) => format!("Connecting to {name}…"),
             Some((Doing::Clock, _)) => "Setting the clock…".into(),
             // While the code is typed nothing is going on.
@@ -1735,8 +1751,8 @@ impl Settings {
                 self.took(Doing::Bluetooth(on), started);
             }
             Act::Search => self.bluetooth(&["search"], 40, Doing::Search),
-            // Time to find the keyboard's keys: BlueZ gives up by itself after a minute without an answer.
-            Act::Pair(id, name) => self.bluetooth(&["pair", &id], 120, Doing::Pair(name)),
+            // Time to find the keys of a keyboard, or to compare a code: BlueZ gives up by itself after a minute without an answer.
+            Act::Pair(id, name) => self.bluetooth(&["pair", &id], 120, Doing::Pair(name, false)),
             Act::Reach(id, name) => self.bluetooth(&["connect", &id], 30, Doing::Reach(name)),
             Act::Release(id) => {
                 let left = self.sys.run("settings", &["bluetooth", "disconnect", &id]);
@@ -1751,13 +1767,20 @@ impl Settings {
                 let forgot = self.sys.run("settings", &["bluetooth", "forget", &id]);
                 if !forgot.ok {
                     log("not forgotten", &forgot);
-                    self.said = "The keyboard could not be forgotten. Try again.".into();
+                    self.said = "The device could not be forgotten. Try again.".into();
                 }
                 self.look(&Page::Bluetooth);
                 return self.open(Page::Bluetooth);
             }
             Act::StopPairing => {
                 self.leave();
+                return self.open(Page::Bluetooth);
+            }
+            Act::Same => {
+                if let Some((Doing::Pair(_, compared), job)) = &mut self.job {
+                    *compared = true;
+                    job.send("yes");
+                }
                 return self.open(Page::Bluetooth);
             }
             Act::Layout(name) => {
@@ -1993,14 +2016,14 @@ impl Settings {
             // What it found is on the page.
             (Doing::Search, true) => String::new(),
             (Doing::Search, false) => "The search did not start. Try again.".into(),
-            (Doing::Pair(name), ok) => {
+            (Doing::Pair(name, _), ok) => {
                 if matches!(self.page, Page::Pairing(..)) {
                     self.open(Page::Bluetooth);
                 }
                 if ok { format!("Paired with {name}.") } else { format!("Could not pair with {name}. Switch on its pairing mode and try again.") }
             }
             (Doing::Reach(_), true) => String::new(),
-            (Doing::Reach(name), false) => format!("Could not connect to {name}. Press a key on it and try again."),
+            (Doing::Reach(name), false) => format!("Could not connect to {name}. Check that it is on and nearby, then try again."),
             (Doing::Clock, true) => "The clock is set.".into(),
             (Doing::Clock, false) => NO_CONNECTION.into(),
             (Doing::Login(account), true) => {
@@ -2125,7 +2148,7 @@ impl Settings {
 
     /// What does not go on without its page: a login that waits for its code, a search, a pairing.
     fn leave(&mut self) {
-        if matches!(self.job, Some((Doing::Login(_) | Doing::Search | Doing::Pair(_), _))) {
+        if matches!(self.job, Some((Doing::Login(_) | Doing::Search | Doing::Pair(..), _))) {
             self.job.take().into_iter().for_each(|(_, job)| job.stop());
         }
     }
@@ -2409,7 +2432,7 @@ impl App for Settings {
             _ if self.job.is_some() => Some(Duration::from_millis(300)),
             Page::Wifi if self.looks > 0 => Some(Duration::from_secs(4)),
             Page::Wifi if self.radio => Some(Duration::from_secs(15)),
-            // A keyboard comes and goes by itself.
+            // A device comes and goes by itself.
             Page::Bluetooth | Page::Paired(..) if self.sys.exists(RADIO) => Some(Duration::from_secs(15)),
             Page::Time | Page::Battery => Some(Duration::from_secs(20)),
             // Installed by a script that an earlier run of this program has started.
@@ -2438,17 +2461,17 @@ impl App for Settings {
                     // A pairing may say a code to type, and another one when it begins anew; a search says
                     // the whole list whenever that changes.
                     match &doing {
-                        Doing::Pair(name) => {
-                            let page = bluetooth::code(&so_far).map(|code| Page::Pairing(name.clone(), code.to_string()));
+                        Doing::Pair(name, compared) => {
+                            let page = bluetooth::code(&so_far).filter(|(_, compare)| !(*compare && *compared)).map(|(code, compare)| Page::Pairing(name.clone(), code.to_string(), compare));
                             if let Some(page) = page.filter(|page| *page != self.page) {
                                 self.open(page);
                                 new = true;
                             }
                         }
                         Doing::Search if so_far.contains("end\n") => {
-                            let found = Some(bluetooth::keyboards(&so_far));
-                            if found != self.facts.keyboards {
-                                self.facts.keyboards = found;
+                            let found = Some(bluetooth::devices(&so_far));
+                            if found != self.facts.devices {
+                                self.facts.devices = found;
                                 new = true;
                             }
                         }
