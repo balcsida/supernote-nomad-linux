@@ -64,7 +64,7 @@ The programs have their own, longer lists next to the stock software's features:
 | Wi-Fi, WPA3 | works | with a change to the driver; tested against one access point, not while roaming; after a deep sleep it logs in from scratch |
 | Wi-Fi, company logins (802.1X) | not working | there is no page for it |
 | Bluetooth, pairing | works | tried with an Android phone. Settings finds and pairs every kind of device. After a deep sleep Bluetooth is started again |
-| Bluetooth keyboards, mice, page turners | connects, turning pages not tried | an Android phone with an app that acts as a keyboard connects. An arrow shows where a mouse is while it moves, a click is a tap, the wheel turns pages |
+| Bluetooth keyboards, mice, page turners | page turner works, mouse not tried | an Android phone turns pages with an app that acts as a keyboard. An arrow shows where a mouse is while it moves, a click is a tap, the wheel turns pages |
 | Bluetooth headphones and speakers | not tried with a device | through BlueALSA; none of our programs plays sound yet |
 | Files over Bluetooth, to and from a phone | not tried with a phone | tried on a PC with BlueZ's own file program. Each file is asked about before it comes. iPhones do not offer this |
 | USB | device mode only | shell and network to the PC; no host mode, no file transfer mode |
