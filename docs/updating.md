@@ -1,4 +1,62 @@
-# Updating to a newer image
+# Updating
+
+Two things are updated in different ways:
+
+- The system and the programs are packages. Under Linux, Settings, About, Updates finds newer ones and installs
+  them.
+- The kernel, its modules, the chips' firmware and the scripts around them are the image in `recovery`. A newer one
+  is built on a PC and flashed.
+
+## Packages
+
+"Check for updates" asks Alpine's servers and this project's [releases](https://github.com/balcsida/supernote-nomad-linux/releases),
+"Update all" installs everything that is newer. The tablet stays awake until it is done, and you can go on using it.
+What already runs is still the old version, so restart afterwards.
+
+The same in a shell ([shell.md](shell.md)):
+
+```sh
+apk update
+upgrade
+```
+
+`upgrade` is `apk upgrade` that also keeps the tablet awake. What it did is in `/var/log/upgrade.log`.
+
+The programs are `nomad-home`, `nomad-notes`, `nomad-reader`, `nomad-planner` and `nomad-settings`. An image brings
+those of its own build and installs them at its first start, unless there are newer ones already. So:
+
+- A program you remove with `apk del` comes back with the next image.
+- After flashing an older image the newer programs stay. To get those of the image back, run
+  `apk del nomad-home nomad-notes nomad-reader nomad-planner nomad-settings`, delete `/var/lib/nomad-apps.adb` and
+  restart. Images from before 2027-01-02 bring their own programs in `/usr/local/bin` and use those.
+
+`apk` upgrades nothing while it cannot reach one of its servers. If ours is the one that is gone, this still gets you
+Alpine's updates: `apk upgrade --repositories-file /etc/apk/repositories`.
+
+### Publishing the programs
+
+Build the image first, from a commit that is pushed. Then:
+
+```sh
+sh dev/release.sh
+```
+
+It signs the packages of that build and makes a GitHub release of them, which every tablet finds from then on. It
+needs `gh`, logged in, and the private key (`~/.config/supernote-nomad-linux/packages.key`, or `KEY=FILE`). The public
+half is in the image, `nomad/system/etc/apk/keys/supernote-nomad-linux.pub`. If you build your own images, make a
+key of your own, replace that file, and put your own repository into `nomad/system/etc/apk/repositories.d/nomad.list`:
+
+```sh
+openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:4096 -out packages.key
+openssl pkey -in packages.key -pubout -out nomad/system/etc/apk/keys/supernote-nomad-linux.pub
+```
+
+Keep a copy of the private key. Without it the tablets need a new image before they take updates again.
+
+Every release holds all five packages, because the tablets only look at the newest one. A package does not know which
+image it needs. When a program needs something new from the kernel's side, flash the image before you publish it.
+
+## A newer image
 
 Build the new image ([building.md](building.md)), then flash it the same way as the first one:
 
@@ -28,16 +86,6 @@ has proven itself. That is on purpose. Do erase a waiting `boot-recovery` first,
 the boot loader is sent into an image that has never run.
 
 Keep the image you are replacing until the new one has started.
-
-## Alpine's packages
-
-The installed system is updated like any Alpine, in a shell ([shell.md](shell.md)):
-
-```sh
-apk update && apk upgrade
-```
-
-The kernel is not one of its packages, it comes with the image.
 
 ## Starting over with a fresh system
 

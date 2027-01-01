@@ -87,6 +87,12 @@ const TILT: &str = "/tmp/autorotate";
 /// Left by `sleepd` while it runs: only then does anything read `auto_sleep`.
 const SLEEPD: &str = "/tmp/sleepd";
 const CHARGER: &str = "/sys/class/power_supply/rk817-charger";
+/// The names of what keeps the tablet awake: `upgrade` is among them while it runs, whoever started it.
+const AWAKE: &str = "/sys/power/wake_lock";
+/// What the packages of our own programs begin with.
+const OURS: &str = "nomad-";
+/// Left by `upgrade` when it has installed something; gone with the next start.
+const UPGRADED: &str = "/run/upgraded";
 /// How long the system's script for Bluetooth gets: the chip's firmware goes through a slow port.
 const BLUETOOTH: Duration = Duration::from_secs(40);
 const NO_CONNECTION: &str = "No connection. Turn on Wi-Fi and try again.";
@@ -123,6 +129,7 @@ enum Page {
     Battery,
     Power,
     About,
+    Updates,
     Licences,
 }
 
@@ -152,6 +159,7 @@ impl Page {
             Page::Battery => "Battery".into(),
             Page::Power => "Power".into(),
             Page::About => "About".into(),
+            Page::Updates => "Updates".into(),
             Page::Licences => "Licences".into(),
         }
     }
@@ -165,7 +173,7 @@ impl Page {
             Page::Login | Page::Folders | Page::Changes | Page::Reading => Page::Cloud,
             Page::Code => Page::Login,
             Page::ReadingLogin | Page::ReadingServer => Page::Reading,
-            Page::Licences => Page::About,
+            Page::Updates | Page::Licences => Page::About,
             Page::Strip(..) => Page::Strips,
             _ => return None,
         })
@@ -241,6 +249,9 @@ enum Act {
     Download,
     /// The tablet's start opens what was opened last, or the files: read by `home`.
     OpenLast(bool),
+    /// Asks the servers what is new, and installs all of it.
+    CheckUpdates,
+    Upgrade,
 }
 
 /// One thing on a page, from the top down.
@@ -394,6 +405,8 @@ enum Doing {
     Reading(bool),
     /// A sync; `true` for one that only asks.
     Cloud(bool),
+    CheckUpdates,
+    Upgrade,
 }
 
 /// What only the system can say, as last heard. `None` is what nobody has answered yet: a
@@ -418,6 +431,11 @@ struct Facts {
     used: Option<[u64; 3]>,
     /// What the power chip says of the battery (see `battery`).
     battery: Option<(Option<u64>, &'static str, Option<u64>, Option<u64>)>,
+    /// The packages with a newer version (see `updates`); whether they are being installed now, and whether some
+    /// were since the last start.
+    updates: Option<Vec<(String, String)>>,
+    upgrading: Option<bool>,
+    upgraded: Option<bool>,
 }
 
 impl Facts {
@@ -426,6 +444,7 @@ impl Facts {
         (self.station, self.air, self.known, self.status) = (new.station.or(self.station.take()), new.air.or(self.air.take()), new.known.or(self.known.take()), new.status.or(self.status.take()));
         (self.now, self.last, self.disk, self.used, self.battery) = (new.now.or(self.now.take()), new.last.or(self.last.take()), new.disk.or(self.disk), new.used.or(self.used), new.battery.or(self.battery));
         self.keyboards = new.keyboards.or(self.keyboards.take());
+        (self.updates, self.upgrading, self.upgraded) = (new.updates.or(self.updates.take()), new.upgrading.or(self.upgrading), new.upgraded.or(self.upgraded));
     }
 }
 
@@ -564,6 +583,25 @@ fn weight(folder: &Path, depth: u32) -> u64 {
         _ => 0,
     };
     fs::read_dir(folder).into_iter().flatten().flatten().map(inside).sum()
+}
+
+/// The packages that `apk list --upgradable` names, each with its new version. Our own programs come first; their
+/// packages are called "nomad-" and the program's name.
+fn updates(said: &str) -> Vec<(String, String)> {
+    let package = |line: &str| {
+        let (package, _) = line.split_once(' ').filter(|(_, rest)| rest.contains("[upgradable from: "))?;
+        // The version begins at the last "-" with a digit behind it.
+        let (at, _) = package.match_indices('-').rfind(|(at, _)| package[at + 1..].starts_with(|next: char| next.is_ascii_digit()))?;
+        Some((package[..at].to_string(), package[at + 1..].to_string()))
+    };
+    let mut found: Vec<_> = said.lines().filter_map(package).collect();
+    found.sort_by_key(|(name, _)| !name.starts_with(OURS));
+    found
+}
+
+/// Whether updates are being installed right now.
+fn upgrading(sys: &System) -> bool {
+    sys.read(AWAKE).is_some_and(|names| names.split_whitespace().any(|name| name == "upgrade"))
 }
 
 /// The numbers in what was typed, with `between` between them: the keyboard's first keys have
@@ -870,7 +908,10 @@ fn gather(sys: &System, store: &Store, page: &Page) -> Facts {
             (status, last)
         };
         let cloud = (*page == Page::Cloud).then(|| scope.spawn(cloud));
-        let now = matches!(page, Page::Time | Page::Cloud).then(|| scope.spawn(|| clock(sys, zone, None)));
+        let checked = (*page == Page::Updates).then(|| scope.spawn(|| store.get("updates_checked").parse().ok().map(|at| (at, clock(sys, zone, Some(at))))));
+        // From what the last look at the servers left here: no network is asked for a page.
+        let updates = (*page == Page::Updates).then(|| scope.spawn(|| updates(&sys.run("apk", &["--no-network", "list", "--upgradable"]).text)));
+        let now = matches!(page, Page::Time | Page::Cloud | Page::Updates).then(|| scope.spawn(|| clock(sys, zone, None)));
         let disk = (*page == Page::Storage).then(|| scope.spawn(|| disk(&sys.run("df", &["-k", "/"]))));
         let used = (*page == Page::Storage).then(|| scope.spawn(|| [sys.files.join("Note"), sys.files.join("Document"), sys.file("/android/nomad-linux")].map(|folder| weight(&folder, 8))));
         // A few small files, read here while the programs above answer; the list at the left
@@ -881,7 +922,7 @@ fn gather(sys: &System, store: &Store, page: &Page) -> Facts {
             thread?.join().ok()
         }
         let (status, last) = said(cloud).unzip();
-        Facts { station: said(station), air: said(air), known: said(known), keyboards: said(keyboards), status, last: last.flatten(), now: said(now), disk: said(disk).flatten(), used: said(used), battery }
+        Facts { station: said(station), air: said(air), known: said(known), keyboards: said(keyboards), status, last: last.flatten().or(said(checked).flatten()), now: said(now), disk: said(disk).flatten(), used: said(used), battery, updates: said(updates), upgrading: Some(upgrading(sys)), upgraded: Some(sys.exists(UPGRADED)) }
     })
 }
 
@@ -1001,7 +1042,7 @@ impl Settings {
 
     /// Asks the system what the page shows, on a thread of its own; `hear` takes the answer.
     fn ask_system(&mut self) {
-        if !matches!(self.page, Page::Wifi | Page::Network(_) | Page::Bluetooth | Page::Paired(..) | Page::Time | Page::Cloud | Page::Storage | Page::Battery) {
+        if !matches!(self.page, Page::Wifi | Page::Network(_) | Page::Bluetooth | Page::Paired(..) | Page::Time | Page::Cloud | Page::Storage | Page::Battery | Page::Updates) {
             return;
         }
         (self.question, self.waiting) = (self.question + 1, self.waiting + 1);
@@ -1357,8 +1398,40 @@ impl Settings {
                     info("Tablet", read("/proc/device-tree/model", "")),
                     info("System", read("/etc/alpine-release", "Alpine Linux ")),
                     info("Kernel", read("/proc/sys/kernel/osrelease", "Linux ")),
+                    go("", "Updates", "", Page::Updates),
                     go("", "Licences", "", Page::Licences),
                 ]
+            }
+            Page::Updates if self.facts.upgrading == Some(true) || matches!(self.job, Some((Doing::Upgrade, _))) => vec![
+                Item::Empty("download-simple", "Installing updates"),
+                Item::Note("Leave the tablet on and Wi-Fi connected. You can keep using the tablet."),
+            ],
+            Page::Updates => {
+                let found = self.facts.updates.as_deref().unwrap_or_default();
+                let checked = match (self.store.get("updates_checked").parse::<u64>(), &self.facts.now, &self.facts.last) {
+                    (Err(_), ..) => "Never".into(),
+                    (Ok(at), Some((today, ..)), Some((of, last))) if *of == at => when(today, last),
+                    _ => String::new(),
+                };
+                let mut items = vec![info("Last checked", checked)];
+                if self.facts.upgraded == Some(true) {
+                    items.extend([Item::Note("Updates were installed. Restart the tablet to use them."), Item::Buttons(vec![("Restart", Act::Restart(false), true)])]);
+                }
+                let check = ("Check for updates", Act::CheckUpdates, found.is_empty() && self.facts.upgraded != Some(true));
+                items.push(Item::Buttons(if found.is_empty() { vec![check] } else { vec![("Update all", Act::Upgrade, true), check] }));
+                // Nothing is said of them before it is known.
+                if self.facts.updates.is_some() && found.is_empty() {
+                    items.push(Item::Empty("check-circle", "No updates"));
+                }
+                for (heading, ours) in [("Programs", true), ("System", false)] {
+                    let mut rows = found.iter().filter(|(name, _)| name.starts_with(OURS) == ours).peekable();
+                    items.extend(rows.peek().is_some().then_some(Item::Heading(heading)));
+                    items.extend(rows.map(|(name, version)| match name.strip_prefix(OURS) {
+                        Some(program) => info(&(program[..1].to_uppercase() + &program[1..]), version),
+                        None => info(name, version),
+                    }));
+                }
+                items
             }
             Page::Licences => vec![
                 info("Atkinson Hyperlegible Next", "SIL Open Font License 1.1"),
@@ -1479,6 +1552,9 @@ impl Settings {
             Some((Doing::Logout | Doing::Reading(false), _)) => "Logging out…".into(),
             Some((Doing::Cloud(true), _)) => "Checking…".into(),
             Some((Doing::Cloud(false), _)) => "Syncing…".into(),
+            Some((Doing::CheckUpdates, _)) => "Checking for updates…".into(),
+            // The page says it.
+            Some((Doing::Upgrade, _)) => String::new(),
             None => String::new(),
         }
     }
@@ -1542,7 +1618,7 @@ impl Settings {
         if matches!(act, Act::BluetoothPower | Act::Pair(..) | Act::Reach(..)) && matches!(self.job, Some((Doing::Search, _))) {
             self.leave();
         }
-        let starts = matches!(act, Act::BluetoothPower | Act::Search | Act::Pair(..) | Act::Reach(..) | Act::WifiPower | Act::Connect(_) | Act::JoinTyped | Act::JoinHidden | Act::NetworkTime | Act::Login | Act::Logout | Act::Reading(_) | Act::Cloud(_));
+        let starts = matches!(act, Act::BluetoothPower | Act::Search | Act::Pair(..) | Act::Reach(..) | Act::WifiPower | Act::Connect(_) | Act::JoinTyped | Act::JoinHidden | Act::NetworkTime | Act::Login | Act::Logout | Act::Reading(_) | Act::Cloud(_) | Act::CheckUpdates | Act::Upgrade);
         if starts && self.job.is_some() {
             self.said = "Still busy. Try again in a moment.".into();
             return;
@@ -1720,6 +1796,17 @@ impl Settings {
                 None => self.said = "Write the date like 2026-12-25 and the time like 14:30.".into(),
             },
             Act::Download => self.running = false,
+            Act::CheckUpdates => {
+                let started = self.sys.start("apk", &["update"], &[], &[], Duration::from_secs(120));
+                self.took(Doing::CheckUpdates, started);
+            }
+            Act::Upgrade => {
+                // A script of its own, which goes on when this program is left.
+                let started = self.sys.start("upgrade", &[], &[], &[], Duration::from_secs(1800));
+                self.took(Doing::Upgrade, started);
+            }
+            // A restart in the middle would leave half of them.
+            Act::Restart(_) if upgrading(&self.sys) => self.said = "Updates are being installed. Try again in a moment.".into(),
             Act::Restart(android) => {
                 let out = self.sys.run("restart", if android { &["android"] } else { &[] });
                 if !out.ok {
@@ -1898,6 +1985,16 @@ impl Settings {
             }
             // The reader says what is wrong in whole sentences; anything else is not for people.
             (Doing::Reading(true), false) => output.text.lines().last().filter(|said| said.ends_with('.')).unwrap_or("Could not log in. Try again later.").to_string(),
+            (Doing::CheckUpdates, true) => {
+                let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |now| now.as_secs());
+                self.keep("updates_checked", &now.to_string());
+                String::new()
+            }
+            // What it installed is used after a restart, as the page says.
+            (Doing::Upgrade, true) => String::new(),
+            (Doing::CheckUpdates | Doing::Upgrade, false) if !online(&self.sys) => NO_CONNECTION.into(),
+            (Doing::CheckUpdates, false) => "Could not check for updates. Try again later.".into(),
+            (Doing::Upgrade, false) => "The updates could not be installed. Try again later.".into(),
             (Doing::Cloud(true), true) => {
                 // "download Note/Work/Plan.note": what it would do, and the file's name. Folders
                 // made or removed along the way are not listed.
@@ -2264,6 +2361,8 @@ impl App for Settings {
             // A keyboard comes and goes by itself.
             Page::Bluetooth | Page::Paired(..) if self.sys.exists(RADIO) => Some(Duration::from_secs(15)),
             Page::Time | Page::Battery => Some(Duration::from_secs(20)),
+            // Installed by a script that an earlier run of this program has started.
+            Page::Updates if self.facts.upgrading == Some(true) => Some(Duration::from_secs(5)),
             Page::Cloud => Some(Duration::from_secs(60)),
             _ => None,
         }

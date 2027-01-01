@@ -99,6 +99,34 @@ case "$2" in
 esac
 "#;
 
+/// Alpine's package program as far as the page with the updates asks it: what it knows is in `updates`, and a look
+/// at the servers brings what is in `updates-out`, or fails as it does without a network.
+const APK: &str = r#"#!/bin/sh
+R=${0%/*}/..
+echo "apk $*" >> "$R/apk-log"
+case "$*" in
+"--no-network list --upgradable") [ ! -e "$R/updates" ] || /bin/cat "$R/updates" ;;
+update) [ -e "$R/no-network" ] && { echo "WARNING: updating and opening https://cdn.alpinelinux.org/v3.25/main: network error"; exit 1; }; /bin/cp "$R/updates-out" "$R/updates" ;;
+*) exit 2 ;;
+esac
+"#;
+
+/// The system's script that installs them.
+const UPGRADE: &str = r#"#!/bin/sh
+R=${0%/*}/..
+echo upgrade >> "$R/apk-log"
+[ -e "$R/no-network" ] && { echo "ERROR: unable to select packages"; exit 1; }
+: > "$R/updates"; : > "$R/run/upgraded"
+"#;
+
+/// What apk 3 says of packages that have a newer version.
+const UPGRADABLE: &str = "WARNING: opening from cache https://example.org/packages.adb: No such file or directory
+busybox-1.38.0-r13 aarch64 {busybox} (GPL-2.0-only) [upgradable from: busybox-1.38.0-r9]
+libncursesw-6.6_p20261114-r0 aarch64 {ncurses} (X11) [upgradable from: libncursesw-6.5_p20251123-r0]
+nomad-home-2027.01.02.0930 aarch64 {nomad} (Apache-2.0) [upgradable from: nomad-home-2027.01.01.1710]
+nomad-reader-2027.01.02.0930 aarch64 {nomad} (Apache-2.0) [upgradable from: nomad-reader-2027.01.01.1710]
+";
+
 /// The system's script that starts Wi-Fi: here the driver's network device appears.
 const WIFI: &str = "#!/bin/sh\nR=${0%/*}/..\n/bin/mkdir -p \"$R/sys/class/net/wlan0\"\n: > \"$R/iwd/started\"\n";
 
@@ -212,7 +240,7 @@ fn pages() -> Vec<Page> {
     let home = || "Home".to_string();
     vec![
         Page::Wifi, Page::Network(home()), Page::Password(home()), Page::Hidden, Page::Bluetooth, Page::Paired("dev_01".into(), LONG.into()), Page::Pairing(LONG.into(), "012345".into()), Page::Display, Page::Strips, Page::Strip("notes", Strip::LeftDown), Page::Strip("reader", Strip::RightDown), Page::Time, Page::Zones, Page::ByHand,
-        Page::Cloud, Page::Folders, Page::Changes, Page::Login, Page::Code, Page::Reading, Page::ReadingLogin, Page::ReadingServer, Page::Storage, Page::Battery, Page::Power, Page::About, Page::Licences,
+        Page::Cloud, Page::Folders, Page::Changes, Page::Login, Page::Code, Page::Reading, Page::ReadingLogin, Page::ReadingServer, Page::Storage, Page::Battery, Page::Power, Page::About, Page::Updates, Page::Licences,
     ]
 }
 
@@ -245,14 +273,14 @@ impl Tablet {
         let root = std::env::temp_dir().join(format!("settings-test-{}-{}", std::process::id(), NUMBER.fetch_add(1, Ordering::Relaxed)));
         let _ = fs::remove_dir_all(&root);
         let folders = [
-            "bin", "run", "bt", "iwd/known", "iwd/pass", "sys/devices/platform/fdec0000.ebc", "sys/class/net/wlan0", "proc/sys/kernel", "proc/device-tree", "etc",
+            "bin", "run", "bt", "iwd/known", "iwd/pass", "sys/devices/platform/fdec0000.ebc", "sys/class/net/wlan0", "sys/power", "proc/sys/kernel", "proc/device-tree", "etc",
             "sys/class/power_supply/rk817-battery", "sys/class/power_supply/rk817-charger",
             "cache/mainline/settings", "cache/mainline/files/Note/Work", "cache/mainline/files/Document", "android/nomad-linux/usr/lib",
         ];
         for folder in folders {
             fs::create_dir_all(root.join(folder)).unwrap();
         }
-        for (name, script) in [("iwctl", IWCTL), ("date", DATE), ("ntpd", NTPD), ("swaymsg", SWAYMSG), ("restart", RESTART), ("df", DF), ("wifi", WIFI), ("bluetooth", BLUETOOTH), ("settings", KEYBOARDS), ("sncloud", SNCLOUD), ("reader", READER)] {
+        for (name, script) in [("iwctl", IWCTL), ("date", DATE), ("ntpd", NTPD), ("swaymsg", SWAYMSG), ("restart", RESTART), ("df", DF), ("wifi", WIFI), ("bluetooth", BLUETOOTH), ("settings", KEYBOARDS), ("sncloud", SNCLOUD), ("reader", READER), ("apk", APK), ("upgrade", UPGRADE)] {
             fs::write(root.join("bin").join(name), script).unwrap();
             fs::set_permissions(root.join("bin").join(name), fs::Permissions::from_mode(0o755)).unwrap();
         }
@@ -283,6 +311,8 @@ impl Tablet {
             ("proc/device-tree/model", "Supernote Nomad\0"),
             ("proc/sys/kernel/osrelease", "7.4.0\n"),
             ("etc/alpine-release", "3.25.0\n"),
+            ("updates", UPGRADABLE),
+            ("updates-out", UPGRADABLE),
             ("cache/mainline/files/Note/Work/Plan.note", "0123456789"),
             ("cache/mainline/files/Document/Paper.pdf", "%PDF"),
         ] {
@@ -1123,7 +1153,7 @@ fn storage_and_about_show_no_identifiers() {
     tablet.back();
     tablet.tap("About");
     tablet.shot("about");
-    assert_eq!(tablet.labels(), ["Tablet", "System", "Kernel", "Licences"]);
+    assert_eq!(tablet.labels(), ["Tablet", "System", "Kernel", "Updates", "Licences"]);
     assert_eq!((tablet.value("Tablet"), tablet.value("System"), tablet.value("Kernel")), ("Supernote Nomad", "Alpine Linux 3.25.0", "Linux 7.4.0"));
     tablet.tap("Licences");
     tablet.shot("licences");
@@ -1138,6 +1168,71 @@ fn storage_and_about_show_no_identifiers() {
     }
     assert_eq!(tablet.files_with("SN1234"), ["proc/device-tree/serial-number"]);
     assert_eq!(tablet.files_with("aa:bb"), ["sys/class/net/wlan0/address"]);
+}
+
+#[test]
+fn updates_are_looked_for_and_installed() {
+    let mut tablet = Tablet::new();
+    fs::write(tablet.root.join("iwd/connected"), "Home\n").unwrap();
+    fs::write(tablet.root.join("updates"), "").unwrap();
+    // Nobody has looked yet: the page says so, and asks no server by itself.
+    tablet.tap("About");
+    tablet.tap("Updates");
+    assert!(tablet.value("Last checked") == "Never" && tablet.app.words().contains("No updates"));
+    assert_eq!((tablet.labels(), tablet.file("apk-log").as_str()), (vec!["Last checked", "Check for updates"], "apk --no-network list --upgradable\n"));
+    tablet.shot("updates-none");
+    // Found: our own programs first and under their own names, then the system's packages.
+    tablet.tap("Check for updates");
+    assert_eq!(tablet.app.message(), "Checking for updates…");
+    tablet.wait();
+    assert_eq!(tablet.labels(), ["Last checked", "Update all", "Check for updates", "Home", "Reader", "busybox", "libncursesw"]);
+    assert_eq!((tablet.value("Reader"), tablet.value("busybox"), tablet.value("libncursesw")), ("2027.01.02.0930", "1.38.0-r13", "6.6_p20261114-r0"));
+    assert!(tablet.app.store.get("updates_checked").parse::<u64>().unwrap() > 1_798_000_000 && tablet.app.said.is_empty());
+    tablet.app.store.set("updates_checked", "1798205400").unwrap();
+    tablet.open(Page::Updates);
+    assert_eq!(tablet.value("Last checked"), "Today 13:30");
+    tablet.shot("updates");
+    // Without a network neither of the two goes, and both say so; what is known stays.
+    fs::write(tablet.root.join("no-network"), "").unwrap();
+    fs::remove_file(tablet.root.join("iwd/connected")).unwrap();
+    for button in ["Check for updates", "Update all"] {
+        tablet.tap(button);
+        tablet.wait();
+        assert_eq!((tablet.app.said.as_str(), tablet.labels().len()), (NO_CONNECTION, 7), "{button}");
+    }
+    assert_eq!(tablet.app.store.get("updates_checked"), "1798205400");
+    // With one, a server may still be out of reach.
+    fs::write(tablet.root.join("iwd/connected"), "Home\n").unwrap();
+    tablet.tap("Check for updates");
+    tablet.wait();
+    assert_eq!(tablet.app.said, "Could not check for updates. Try again later.");
+    tablet.tap("Update all");
+    tablet.wait();
+    assert_eq!(tablet.app.said, "The updates could not be installed. Try again later.");
+    // Installed: nothing is left to do but a restart, which is asked about as on its own page.
+    fs::remove_file(tablet.root.join("no-network")).unwrap();
+    tablet.tap("Update all");
+    assert!(tablet.labels().is_empty() && tablet.app.words().contains("Installing updates"));
+    tablet.shot("updates-installing");
+    tablet.wait();
+    assert_eq!(tablet.labels(), ["Last checked", "Restart", "Check for updates"]);
+    tablet.shot("updates-installed");
+    // Another run of this program finds them being installed: no buttons, no restart in the middle, and a look now
+    // and then until it is over.
+    fs::write(tablet.root.join("sys/power/wake_lock"), "other upgrade\n").unwrap();
+    tablet.open(Page::Updates);
+    assert!(tablet.labels().is_empty() && tablet.app.wait() == Some(Duration::from_secs(5)));
+    tablet.tap("Power");
+    tablet.tap("Restart");
+    tablet.answer(true);
+    assert!(tablet.app.said == "Updates are being installed. Try again in a moment." && !tablet.root.join("restarts").exists());
+    tablet.open(Page::Updates);
+    fs::write(tablet.root.join("sys/power/wake_lock"), "\n").unwrap();
+    tablet.tick();
+    tablet.tap("Restart");
+    tablet.answer(true);
+    assert_eq!(tablet.file("restarts"), "restart\n");
+    assert!(updates("").is_empty() && updates("ERROR: Unable to lock database\nx [upgradable from: y]\n").is_empty());
 }
 
 #[test]
@@ -1595,7 +1690,7 @@ fn no_page_shows_a_path_or_what_a_program_said() {
     // No slash at all: every path has one, and so has a zone's name in the database.
     let plain = |tablet: &Tablet, at: &str| {
         let words = tablet.app.words();
-        let raw = ["/", root.as_str(), "sncloud", "iwctl", "ntpd", "swaymsg", "Operation failed", "E0019", "listed 6", "bad address", "os error", "settings.txt", ".png", "cache", "sync_", "ebc", "driver"];
+        let raw = ["/", root.as_str(), "sncloud", "iwctl", "ntpd", "swaymsg", "Operation failed", "E0019", "listed 6", "bad address", "os error", "settings.txt", ".png", "cache", "sync_", "ebc", "driver", "apk", "nomad-"];
         assert!(raw.iter().all(|raw| !words.contains(raw)), "{at}: {words}");
     };
     // Every page as it opens.
@@ -1772,7 +1867,7 @@ fn pages_are_drawn_before_the_system_answers() {
     assert_eq!((tablet.app.waiting, draws(&mut tablet).0), (1, 0));
 
     // The pages behind it: drawn first, filled in after, once.
-    for (page, label, value) in [(Page::Cloud, "Last sync", "Never"), (Page::Storage, "Free", "1.4 GB of 1.9 GB"), (Page::Battery, "Health", "92 %"), (Page::About, "Kernel", "Linux 7.4.0"), (Page::Time, "Time zone", "UTC"), (Page::Wifi, "Cafe Corner 2", "")] {
+    for (page, label, value) in [(Page::Cloud, "Last sync", "Never"), (Page::Storage, "Free", "1.4 GB of 1.9 GB"), (Page::Battery, "Health", "92 %"), (Page::About, "Kernel", "Linux 7.4.0"), (Page::Updates, "Reader", "2027.01.02.0930"), (Page::Time, "Time zone", "UTC"), (Page::Wifi, "Cafe Corner 2", "")] {
         let started = Instant::now();
         tablet.app.open(page.clone());
         let mut canvas = tablet.screen.canvas();

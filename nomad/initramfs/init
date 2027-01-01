@@ -62,8 +62,9 @@ await() {
 }
 
 # The system: Alpine Linux in a folder of its own on Android's data partition (/data/nomad-linux there), run by OpenRC. What
-# is installed in it with apk stays. The kernel's modules, the chips' firmware and our own programs are not in it: they
-# belong together and come with this image, which shows them there. /install-system puts it there at the first start.
+# is installed in it with apk stays, our own programs among it. The kernel's modules, the chips' firmware and the scripts
+# that need them are not in it: they belong together and come with this image, which shows them there. /install-system
+# puts it there at the first start.
 SYSTEM=/android/nomad-linux
 # Ends everything that was started here and goes on as the system's own init. If that cannot be run, the kernel gives
 # up and restarts the tablet, with Android.

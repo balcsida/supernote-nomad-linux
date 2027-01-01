@@ -5,6 +5,9 @@
 # recovery partition, one line (barebox/build.sh makes the lines).
 crumb 11 l
 if [ -e /dev/mmc0 ]; then crumb 12 M; else crumb 12 m; fi
+# The order that got us here goes before anything else is tried: whatever fails or hangs from now on, the next start
+# is Android's. With the boot menu on, Linux writes it again once its desktop is up (nomad/initramfs/ask-next-start).
+memcpy -s /env/data/no-order -d /dev/mmc0.misc 0 0 2048
 if [ -e /dev/mmc0.recovery ]; then crumb 13 R; else crumb 13 r; fi
 if addpart /dev/mmc0.recovery "512@127M(mark)"; then crumb 14 K; else crumb 14 k; fi
 if memcpy -s /env/data/mark-started -d /dev/mmc0.recovery.mark 0 0 64; then crumb 15 W; else crumb 15 w; fi

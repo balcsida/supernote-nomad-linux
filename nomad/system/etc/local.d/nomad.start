@@ -7,6 +7,13 @@ export NOMAD_STATE=$L/settings
 mkdir -p $L
 echo 1 > /proc/sys/kernel/print-fatal-signals   # the kernel log says where a program crashed
 
+# Our programs are packages. The image brings those of its own build, for a system that has none or older ones; newer
+# ones, from an update, stay. Looked at once for each image; one that was taken out by hand is back with the next.
+A=/usr/local/share/apps HAVE=/var/lib/nomad-apps.adb
+cmp -s $A/packages.adb $HAVE ||
+  { apk add --upgrade --no-network --allow-untrusted --repositories-file /dev/null --repository $A/packages.adb \
+    $(cd $A && ls nomad-*.apk | sed 's/-[0-9].*//') > $L/apps.log 2>&1 && cp $A/packages.adb $HAVE; }
+
 # The desktop. A first start has only the base system and fetches it: over a network that iwd knows (it joins about half
 # a minute after power-on), else the screen asks for one. The screen asks again for as long as there is no desktop.
 # Then one full redraw: the menu's black box otherwise stays on the page as a shadow.
