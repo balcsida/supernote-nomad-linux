@@ -64,7 +64,7 @@ The backup is the whole partition, so the two checksums must be equal.
 - `/cache/mainline` holds the Linux side's settings, its logs, the Wi-Fi passwords typed under Linux and the
   cloud login. Before the shared storage existed it also held notebooks (`/cache/mainline/files`). Look
   before you delete it.
-- `/data/linux` is the installed Linux system, about 310 MB. Your own files in it (`root/`) go with it.
+- `/data/nomad-linux` is the installed Linux system, about 310 MB. Your own files in it (`root/`) go with it.
 - `/data/local/tmp/reboot-recovery`, which `dev/cycle.sh` put there.
 - Notebooks and documents written under Linux are ordinary files in the tablet's storage and stay.
 

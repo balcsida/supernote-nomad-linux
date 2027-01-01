@@ -61,10 +61,10 @@ await() {
   until eval "$1" 2>/dev/null; do n=$((n + 1)); [ $n -gt $((${2:-30} * 5)) ] && { echo "nomad: gave up waiting for: $1" > /dev/kmsg; return 1; }; sleep 0.02; done
 }
 
-# The system: Alpine Linux in a folder of its own on Android's data partition (/data/linux there), run by OpenRC. What
+# The system: Alpine Linux in a folder of its own on Android's data partition (/data/nomad-linux there), run by OpenRC. What
 # is installed in it with apk stays. The kernel's modules, the chips' firmware and our own programs are not in it: they
 # belong together and come with this image, which shows them there. /install-system puts it there at the first start.
-SYSTEM=/android/linux
+SYSTEM=/android/nomad-linux
 # Ends everything that was started here and goes on as the system's own init. If that cannot be run, the kernel gives
 # up and restarts the tablet, with Android.
 start_system() {

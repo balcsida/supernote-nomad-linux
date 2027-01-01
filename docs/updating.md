@@ -45,7 +45,7 @@ Delete the folder in Android, as root, and the next start of Linux installs a ne
 Wi-Fi networks are elsewhere and stay:
 
 ```sh
-adb shell "su -c 'rm -rf /data/linux'"
+adb shell "su -c 'rm -rf /data/nomad-linux'"
 ```
 
 ## From an image before 2027

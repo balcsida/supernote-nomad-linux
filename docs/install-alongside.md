@@ -166,7 +166,7 @@ through the PC, not for a first start over Wi-Fi.
 ## 5. The first start of the desktop
 
 The image holds the kernel, the drivers, our programs and a small Alpine Linux. The first start installs that into a
-folder of its own on Android's data partition, `/data/linux`, which takes a few seconds and no network. The Wayland
+folder of its own on Android's data partition, `/data/nomad-linux`, which takes a few seconds and no network. The Wayland
 compositor (sway) and what it needs are Alpine packages, about 110 MB to download, and are fetched then. Installed, all
 of it takes about 310 MB. A factory reset of Android deletes it.
 

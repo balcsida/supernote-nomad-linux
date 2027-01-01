@@ -19,7 +19,7 @@
    - shows the boot menu (`bootmenu`), which draws straight to the frame buffer.
 5. "Android": a plain restart. `misc` is empty, so the boot loader starts Android.
 6. "Linux": init mounts Android's `userdata` partition at `/android` and hands over to the system that is installed
-   there, in the folder `linux` (`/data/linux` in Android). At the first start there is none: `install-system` copies
+   there, in the folder `nomad-linux` (`/data/nomad-linux` in Android). At the first start there is none: `install-system` copies
    Alpine's base out of the image and adds OpenRC and iwd, without a network. Without a system to start, the tablet
    goes back to Android after three minutes.
 7. The installed system is an ordinary Alpine Linux, run by OpenRC. What starts by itself is in
@@ -105,5 +105,5 @@ They find each other through a few fixed things:
 | `waveform` partition | The panel's waveform, read at every start, never written |
 | `/cache/mainline/` | `settings/`, `iwd/` (Wi-Fi networks with passwords), `bluetooth/` (paired keyboards with their keys), `dmesg.txt`, `state.txt` and `install.log` (logs), `boot-choice`, `boot-menu-on`, `boot-menu-image`, `light-sleep` and `ultra-sleep` (which sleep to use) |
 | `/android/media/0/` | Notebooks and documents, shared with Android (`/data/media/0` there) |
-| `/android/linux/` | The installed system, which sees itself as `/` (`/data/linux` in Android). About 310 MB |
+| `/android/nomad-linux/` | The installed system, which sees itself as `/` (`/data/nomad-linux` in Android). About 310 MB |
 | memory | The image's own files: modules, firmware, our programs; `/tmp` and `/run` |
