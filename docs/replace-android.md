@@ -36,7 +36,6 @@ These work today only because Android runs now and then, or because flashing goe
 
 ## What is not there yet and would hurt
 
-- Power off. It is written (hold the power key, "Shut down") but not tried yet.
 - A lock screen.
 - System updates from Ratta, and all of Ratta's apps, would be gone for good unless you restore your backups.
 

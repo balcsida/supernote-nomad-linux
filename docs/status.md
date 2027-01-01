@@ -17,9 +17,10 @@ The programs have their own, longer lists next to the stock software's features:
 | Deep sleep | works | since 26 December 2026. Longest so far about 99 minutes. Measured once, over 5 minutes: about 39 mA. Light sleep is the fallback: create `/cache/mainline/light-sleep` |
 | Deepest sleep ("ultra") | works, off by default | create `/cache/mainline/ultra-sleep` and restart. Measured once, over 5 minutes: about 13 mA |
 | Light sleep on the charger | works | with a charger plugged in the tablet sleeps lightly. Pulling it out wakes the tablet, and about two seconds later it goes into the deep sleep. After the one real pull looked at, Wi-Fi hung at the login for 71 s, with a weak signal (-72 dBm). With a good one (-48 dBm) it was back in about 2 s after each of 6 light and deep sleeps in a row, ended by the clock's alarm |
-| Power off from Linux | not on the tablet yet | hold the power key for a second and a half, then "Shut down"; `restart off` in a shell. Written after the kernel's C driver for the power chip, never tried. Not known: whether Wi-Fi is there in the first start afterwards ([hardware.md](hardware.md)), and what the tablet does with a charger plugged in |
+| Power off from Linux | works | hold the power key for a second and a half, then "Shut down"; `restart off` in a shell. With the charger plugged in it stays off. Wi-Fi was there in the one start after it that was looked at |
+| Picture while switched off | not on the tablet yet | points at the power button and says how full the battery was at shutdown; that number does not change while it is off |
 | Power key, cover sensor | works | both put it to sleep and wake it. Pressing the key again within about a second only calls the sleep off |
-| Power menu: shut down, restart | not on the tablet yet | hold the power key for a second and a half. Needs the desktop: before it is up nothing happens |
+| Power menu: shut down, restart | works | hold the power key for a second and a half. Needs the desktop: before it is up nothing happens |
 | Clock | works | the power chip's clock, shared with Android; corrected from the network |
 | Lock screen | not done | notebooks locked in the stock software stay locked: they do not open here, and there is no password prompt |
 | Replacing Android altogether | not tested | [replace-android.md](replace-android.md) |

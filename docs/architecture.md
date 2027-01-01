@@ -86,7 +86,7 @@ All of them are Rust, full-screen Wayland clients, built for `aarch64-unknown-li
 | `recognise` | `nomad/recognise` | Library that reads handwriting, used by `notes` |
 | `settings` | `nomad/settings` | Wi-Fi, Bluetooth, display, date and time, side strips, battery, storage, cloud, power |
 | `sncloud` | `nomad/sncloud` | Command-line sync with Supernote Cloud; `settings` runs it |
-| `bootmenu` | `nomad/bootmenu` | The question at power-on |
+| `bootmenu` | `nomad/bootmenu` | The question at power-on, and the picture that stays on the screen while the tablet is off |
 | `strip-swipe`, `autorotate` | `nomad/strip-swipe`, `nomad/autorotate` | Single-file tools: swipes on the side strips become key presses (F13 to F16) for the program in front; the screen turns with the tablet |
 
 `sleepd` (`nomad/sleepd`) puts the tablet to sleep: the power key, the cover, or some minutes without use. Held for a
