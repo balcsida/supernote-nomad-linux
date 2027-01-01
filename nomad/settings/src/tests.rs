@@ -738,7 +738,7 @@ fn bluetooth_is_off_until_it_is_switched_on_and_has_started() {
     tablet.tap("Bluetooth");
     tablet.wait();
     assert_eq!((tablet.app.said.as_str(), tablet.app.store.get("bluetooth"), tablet.row("Bluetooth").2, tablet.icon("Bluetooth")), ("", "on", Tail::Switch(true), "bluetooth"));
-    assert_eq!(tablet.labels(), ["Bluetooth", "Search", "English (US)", "Hungarian"]);
+    assert_eq!(tablet.labels(), ["Bluetooth", "Search"]);
     tablet.shot("bluetooth-none");
     // Off again, by the switch and by the command.
     tablet.tap("Bluetooth");
@@ -768,7 +768,7 @@ fn a_keyboard_is_found_paired_left_and_forgotten() {
         panic!("it never came: {what}, but {:?}", tablet.app.words());
     };
     until(&mut tablet, "the keyboards", &|tablet| tablet.labels().contains(&"Desk keyboard"));
-    assert_eq!(tablet.labels(), ["Bluetooth", "Desk keyboard", LONG, "Search", "English (US)", "Hungarian"]);
+    assert_eq!(tablet.labels(), ["Bluetooth", "Desk keyboard", LONG, "Search"]);
     tablet.shot("bluetooth-found");
     // The same list again draws nothing.
     let mut canvas = tablet.screen.canvas();
@@ -838,7 +838,7 @@ fn a_keyboard_is_found_paired_left_and_forgotten() {
     assert!(!tablet.file("bt/log").contains("forget"));
     tablet.tap("Forget");
     tablet.answer(true);
-    assert_eq!((&tablet.app.page, tablet.labels()), (&Page::Bluetooth, vec!["Bluetooth", "Search", "English (US)", "Hungarian"]));
+    assert_eq!((&tablet.app.page, tablet.labels()), (&Page::Bluetooth, vec!["Bluetooth", "Search"]));
     assert_eq!(tablet.file("bt/log").lines().last(), Some("list"));
     assert!(tablet.file("bt/log").contains("forget dev_01\n"));
 }
@@ -847,8 +847,7 @@ fn a_keyboard_is_found_paired_left_and_forgotten() {
 fn the_layout_holds_at_once_and_at_the_next_start() {
     let mut tablet = Tablet::new();
     assert!(sway(&tablet.app.store).ends_with("\ninput type:keyboard xkb_layout us\n"));
-    fs::create_dir_all(tablet.root.join("sys/class/bluetooth/hci0")).unwrap();
-    tablet.tap("Bluetooth");
+    tablet.tap("Display");
     assert_eq!(tablet.chosen("Layout"), "English (US)");
     tablet.tap("Hungarian");
     assert_eq!((tablet.chosen("Layout"), tablet.file("sway").as_str()), ("Hungarian", "input type:keyboard xkb_layout hu\n"));
@@ -930,7 +929,7 @@ fn display_settings_reach_the_driver_and_the_next_start() {
     // Another screen driver: its settings are not offered, and nothing is said about it.
     fs::remove_dir_all(&ebc).unwrap();
     tablet.open(Page::Display);
-    assert_eq!(tablet.labels(), ["Portrait", "Landscape", "Refresh the screen", "Blank page", "The page, marked “Sleeping”", "Your picture"]);
+    assert_eq!(tablet.labels(), ["Portrait", "Landscape", "Refresh the screen", "Blank page", "The page, marked “Sleeping”", "Your picture", "English (US)", "Hungarian"]);
 
     // The switch for turning with the tablet is there only while the sensor's program runs, off
     // until it is touched, and kept as the line that program reads.
@@ -1046,11 +1045,12 @@ fn date_and_time() {
     assert!(tablet.app.said.starts_with("Write the date like") && tablet.file("clock-set").is_empty() && tablet.app.page == Page::ByHand);
     tablet.shot("time-by-hand-wrong");
     (0..10).for_each(|_| tablet.press(Key::Backspace));
-    tablet.type_text("2027-01-02");
+    // A full stop between the numbers will do.
+    tablet.type_text("2027.01.02");
     tablet.press(Key::Enter);
     (0..5).for_each(|_| tablet.press(Key::Backspace));
-    // A full stop between the numbers will do: it is on the keyboard's first set of keys.
-    tablet.type_text("03.04");
+    // The keyboard went along to the time, whose sign is another.
+    tablet.type_text("03:04");
     tablet.shot("time-by-hand");
     tablet.press(Key::Enter);
     assert_eq!((tablet.app.said.as_str(), tablet.file("clock-set").as_str(), tablet.app.page.clone()), ("The clock is set.", "CET-1CEST,M3.5.0,M10.5.0/3|2027-01-02 03:04:00\n", Page::Time));

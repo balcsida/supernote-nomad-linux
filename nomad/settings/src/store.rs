@@ -4,7 +4,8 @@
 //!
 //!     wifi=on|off                  whether Wi-Fi is started at boot
 //!     bluetooth=on|off             whether Bluetooth is started at boot; kept as on only once it has started
-//!     keyboard_layout=us|hu        the layout of a keyboard's keys, as xkb calls it
+//!     keyboard_layout=us|hu        the layout of the keys, as xkb calls it: of real keyboards, and
+//!                                  of the one on the screen (`ui::LAYOUTS`)
 //!     rotation=portrait|landscape  how sway turns the screen
 //!     redraw_delay=FRAMES          the screen driver's pause before greys (12.8 ms each)
 //!     dither=0|1|2                 the screen driver's grey pattern

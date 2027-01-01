@@ -45,7 +45,7 @@ use store::Store;
 use system::{Job, Output, System, PANEL};
 use ui::kit::{self, Look, Tail, MARGIN};
 use ui::strips::{self, Does};
-use ui::{Align, App, Canvas, Field, Image, Key, Keyboard, Pen, Rect, Strip, Swipe, BLACK, BODY, HEAD, SMALL, STRONG, TITLE, WHITE};
+use ui::{Align, App, Canvas, Field, Image, Key, Keyboard, Pen, Rect, Strip, Swipe, BLACK, BODY, HEAD, LAYOUTS, SMALL, STRONG, TITLE, WHITE};
 
 /// Heights: the keyboard, a field or a choice, a line of buttons, the foot of a list in sheets.
 const KEYS: i32 = 620;
@@ -75,8 +75,6 @@ const AUTO: &str = "/run/nomad-sync.pid";
 const WLAN: &str = "/sys/class/net/wlan0";
 /// The Bluetooth radio, the same way.
 const RADIO: &str = "/sys/class/bluetooth/hci0";
-/// The layouts offered for a keyboard, as xkb calls them.
-const LAYOUTS: [(&str, &str); 2] = [("English (US)", "us"), ("Hungarian", "hu")];
 /// The days a week can start with, as the planner reads them.
 const WEEKS: [(&str, &str); 3] = [("Monday", "monday"), ("Sunday", "sunday"), ("Saturday", "saturday")];
 /// The power chip's battery and charger, as the kernel shows every power supply: a folder of
@@ -631,8 +629,8 @@ fn installed(sys: &System) -> (i32, i32) {
     upgrading(sys).then(|| progress(&sys.read(UPGRADES)?)).flatten().unwrap_or((0, 1))
 }
 
-/// The numbers in what was typed, with `between` between them: the keyboard's first keys have
-/// a full stop and a space, and "2026.12.25" is as good as "2026-12-25".
+/// The numbers in what was typed, with `between` between them: "2026.12.25" is as good as
+/// "2026-12-25".
 fn numbers(typed: &str, between: &str) -> String {
     typed.split(|letter: char| !letter.is_ascii_digit()).filter(|number| !number.is_empty()).collect::<Vec<_>>().join(between)
 }
@@ -972,7 +970,7 @@ fn auto_sync(sys: &System, store: &Store) -> io::Result<Option<Child>> {
 
 /// The kept layout of a keyboard, one of those that are offered.
 fn layout(store: &Store) -> &'static str {
-    LAYOUTS.iter().find(|(_, layout)| *layout == store.get("keyboard_layout")).unwrap_or(&LAYOUTS[0]).1
+    LAYOUTS.iter().find(|(_, layout, _)| *layout == store.get("keyboard_layout")).unwrap_or(&LAYOUTS[0]).1
 }
 
 /// The lines for sway's configuration that the kept settings ask for.
@@ -1131,7 +1129,7 @@ impl Settings {
         self.fields = match &page {
             Page::Password(_) => vec![limited(Field::secret(), 64)],
             Page::Hidden => vec![limited(Field::new(), 32), limited(Field::secret(), 64)],
-            Page::ByHand => vec![limited(Field::new(), 10), limited(Field::new(), 5)],
+            Page::ByHand => vec![limited(Field::numbers("-."), 10), limited(Field::numbers(":."), 5)],
             Page::Login | Page::ReadingLogin => vec![Field::new(), Field::secret()],
             Page::ReadingServer => {
                 let mut server = Field::new();
@@ -1262,6 +1260,9 @@ impl Settings {
                 if picture == "file" || self.store.folder().join("sleep.png").exists() {
                     items.push(tick("Your picture", "file"));
                 }
+                // For the keyboard on the screen and for real ones.
+                let now = LAYOUTS.iter().position(|(_, name, _)| *name == layout(&self.store)).unwrap_or(0);
+                items.extend([Item::Heading("Keyboard"), Item::Choice("Layout", LAYOUTS.map(|(name, layout, _)| (name, Act::Layout(layout))).to_vec(), now)]);
                 items
             }
             Page::Strips => {
@@ -1534,8 +1535,6 @@ impl Settings {
         items.extend([
             Item::Note("To add a keyboard, switch on its pairing mode and search."),
             Item::Buttons(vec![("Search", Act::Search, true)]),
-            Item::Heading("Typing"),
-            Item::Choice("Layout", LAYOUTS.map(|(name, layout)| (name, Act::Layout(layout))).to_vec(), LAYOUTS.iter().position(|(_, name)| *name == layout(&self.store)).unwrap_or(0)),
         ]);
         items
     }
@@ -2281,6 +2280,10 @@ impl Settings {
     fn render(&mut self, canvas: &mut Canvas) {
         if self.image.size() != (canvas.width(), canvas.height()) {
             self.image = Image::new(canvas.width(), canvas.height());
+        }
+        // Typing may have gone to another field.
+        if let Some(field) = self.fields.get(self.focus) {
+            self.keyboard.suit(field);
         }
         let mut image = std::mem::replace(&mut self.image, Image::new(1, 1));
         self.hot = self.paint(&mut image.canvas());
