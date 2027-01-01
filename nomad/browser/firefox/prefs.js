@@ -48,6 +48,10 @@ pref("ui.-moz-buttonactivetext", "#ffffff");
 pref("ui.-moz-menuhover", "#000000");
 pref("ui.-moz-menuhovertext", "#ffffff");
 
+// The ad blocker works from the next start on, also for who used the browser before it came with it. Else Firefox looks
+// for new add-ons after the start, and has them one start later.
+pref("extensions.startupScanScopes", 4);
+
 // Nothing moves by itself, and a page comes in one change.
 pref("ui.prefersReducedMotion", 1);
 pref("image.animation_mode", "none");

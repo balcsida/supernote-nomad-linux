@@ -88,6 +88,10 @@ PAGE = """<!doctype html><meta name=viewport content="width=device-width"><title
 <header>Site <i class=icon></i><i class=sign></i><i class=fade>fade</i></header><form onsubmit="document.title = 'Sent'; return false"><input id=text><input id=secret type=password><button>Send</button></form>""" + "".join(f"<p>Paragraph {n} of a long page, to see what a turn does with it." for n in range(200))
 open("/tmp/page.html", "w").write(PAGE); os.chmod("/tmp/page.html", 0o644)
 
+# A profile from before the ad blocker came with the browser; the second start below has it.
+BLOCKER = "/usr/lib/firefox-esr/browser/extensions/uBlock0@raymondhill.net.xpi"
+os.rename(BLOCKER, "/tmp/blocker")
+
 # Its way in: a workspace of its own, a user of its own.
 firefox, mouse = Firefox("file:///tmp/page.html"), Mouse()
 is_("it has a workspace of its own", until(lambda: workspace() == "browser"))
@@ -102,7 +106,6 @@ is_("the bar has a Close button, at its left", firefox.window("return document.q
 is_("pages get black on white", firefox.page("const s = getComputedStyle(document.body); return [s.color, s.backgroundColor, matchMedia('(forced-colors: active)').matches]"), ["rgb(0, 0, 0)", "rgb(255, 255, 255)", True])
 
 is_("icons that are cut out with a mask are black, a fade is not", firefox.page("const c = (s, p) => getComputedStyle(document.querySelector(s), p).backgroundColor; return [c('.icon'), c('.sign', '::before'), c('.fade')]"), ["rgb(0, 0, 0)", "rgb(0, 0, 0)", "rgb(255, 255, 255)"])
-is_("the ad blocker is on", until(lambda: firefox.window("return WebExtensionPolicy.getByID('uBlock0@raymondhill.net')?.active")))
 
 # What keeps Firefox from scrolling with a real finger, which there is none of here. Its own menus do scroll.
 is_("a finger scrolls no page by itself", (firefox.page("return getComputedStyle(document.querySelector('p')).touchAction"), firefox.window("return getComputedStyle(document.documentElement).touchAction")), ("pinch-zoom", "auto"))
@@ -151,9 +154,13 @@ is_("the download is among the files", out("cat /cache/files/Download/paper.txt"
 
 # Opened again, by someone who meant harm: links in its folders, which root must not follow.
 out("rm -r /home/browser/Downloads; ln -s /etc /home/browser/Downloads; ln -s /etc/passwd /home/browser/.config/gtk-3.0; chown -h browser /home/browser/Downloads /home/browser/.config/gtk-3.0")
-before = out("ls -lR /etc | sha256sum")
+before = out("ls -lR /etc | sha256sum"); os.rename("/tmp/blocker", BLOCKER)
 firefox = Firefox()
 is_("the page that was open is there again", until(lambda: "page.html" in firefox.window("return gBrowser.selectedBrowser.currentURI.spec"), 10))
+is_("the ad blocker is on at once, in a profile without it", until(lambda: firefox.window("return WebExtensionPolicy.getByID('uBlock0@raymondhill.net')?.active")))
+firefox.window("""ChromeUtils.importESModule("resource://gre/modules/NativeManifests.sys.mjs").NativeManifests.lookupManifest("storage", "uBlock0@raymondhill.net",
+    { extension: { id: "uBlock0@raymondhill.net" }, url: "", envType: "addon_parent", manifestVersion: 2, logError() {}, preprocessors: {} }).then(found => window.found = JSON.stringify(found?.manifest.data), e => window.found = String(e))""")
+is_("it gets its settings", json.loads(until(lambda: firefox.window("return window.found"))), json.load(open("/nomad/browser/firefox/ublock.json"))["data"])
 firefox.window("document.getElementById('nomad-close').click()"); firefox.process.wait(15)
 is_("root follows no links that Firefox's user made", (out("ls -lR /etc | sha256sum"), os.listdir("/cache/files/Download")), (before, ["paper.txt"]))
 sys.exit(bool(failed))
