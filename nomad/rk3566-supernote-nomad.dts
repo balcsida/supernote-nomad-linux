@@ -63,6 +63,37 @@
 		};
 	};
 
+	/*
+	 * The three lights, on while their line is high (the vendor tree's "gpio-leds"). All are green; the
+	 * third is the brighter one and has no job yet. The names in "linux,default-trigger" are the kernel's
+	 * for our battery driver's two supplies (nomad/pmic-rs): charging lights two, a cable alone, with the
+	 * battery full or held at the charge limit, lights one. Without the vendor's "retain-state-suspended"
+	 * they go dark in sleep: lit they would cost more than the sleep itself, and a cable pulled meanwhile
+	 * would go unnoticed. The boot loader wants a "label" on each.
+	 */
+	leds {
+		compatible = "gpio-leds";
+		pinctrl-names = "default";
+		pinctrl-0 = <&led_pins>;
+
+		led-charging {
+			label = "green:charging";
+			gpios = <&gpio2 RK_PC0 GPIO_ACTIVE_HIGH>;
+			linux,default-trigger = "rk817-battery-charging";
+		};
+
+		led-power {
+			label = "green:power";
+			gpios = <&gpio2 RK_PB7 GPIO_ACTIVE_HIGH>;
+			linux,default-trigger = "rk817-charger-online";
+		};
+
+		led-status {
+			label = "green:status";
+			gpios = <&gpio2 RK_PC1 GPIO_ACTIVE_HIGH>;
+		};
+	};
+
 	/* Always-on rails, on since the bootloader; fixed descriptions until the RK817 node exists. */
 	vcc_3v3: regulator-vcc-3v3 {
 		compatible = "regulator-fixed";
@@ -537,6 +568,14 @@
 	hall {
 		hall_pin: hall-pin {
 			rockchip,pins = <0 RK_PA0 RK_FUNC_GPIO &pcfg_pull_up>;
+		};
+	};
+
+	lights {
+		led_pins: led-pins {
+			rockchip,pins = <2 RK_PB7 RK_FUNC_GPIO &pcfg_pull_none>,
+					<2 RK_PC0 RK_FUNC_GPIO &pcfg_pull_none>,
+					<2 RK_PC1 RK_FUNC_GPIO &pcfg_pull_none>;
 		};
 	};
 
