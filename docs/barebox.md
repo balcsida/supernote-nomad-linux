@@ -64,8 +64,19 @@ the boot menu off (it moves `/cache/mainline/boot-menu-on` to `boot-menu-on.tria
 start of the partition, checks all of it by reading it back, and restarts into `recovery` once.
 
 The boot menu is off on purpose. With it on, the first good start would write `boot-recovery` again, and from
-then on barebox would be started at every power-on. If it then hangs even once, there is no way out without
-opening the tablet. Leave it off until barebox has run for a while.
+then on barebox would be started at every power-on. Keep it off until you have seen barebox start Linux.
+
+After that you can have the menu back, under Linux as root:
+
+```sh
+mv /cache/mainline/boot-menu-on.trial /cache/mainline/boot-menu-on
+```
+
+barebox's start-up script erases `boot-recovery` before it does anything else, and Linux writes it again half a minute
+after its desktop is up. So if barebox cannot start the kernel, or the kernel hangs, the next start is Android's, as
+without barebox. One risk stays: if barebox hangs before its script runs (before the letter `l` in the table below),
+the order is still there and every start ends in the same hang. The only way out is then to open the tablet. I have
+not seen this happen.
 
 What can happen:
 
