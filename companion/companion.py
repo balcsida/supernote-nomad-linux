@@ -14,7 +14,7 @@
 
 The to-dos are somebody's handwriting: they go from the tablet to DIR and nowhere else.
 """
-import argparse, collections, functools, hashlib, http.server, io, os, re, select, socket, subprocess, sys, tarfile, tempfile, termios, threading, time
+import argparse, base64, collections, functools, hashlib, http.server, io, os, re, select, socket, subprocess, sys, tarfile, tempfile, termios, threading, time
 
 here = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(here, "..", "nomad", "recognise", "tools"))
@@ -36,6 +36,7 @@ def find():
 def shell(port, command, limit=30):
     """Runs shell text on the tablet's serial shell (docs/shell.md): what it printed, and its exit status."""
     # Nothing here may block on the tablet: the shell would be stuck until the cable is pulled. Give commands a timeout.
+    # In brackets, so that a `cd` or an `exit` in it is not the shell's own.
     tag = "x%d" % os.getpid()
     fd = os.open(port, os.O_RDWR | os.O_NOCTTY | os.O_NONBLOCK)
     try:
@@ -44,7 +45,7 @@ def shell(port, command, limit=30):
         a[2] = termios.CS8 | termios.CREAD | termios.CLOCAL
         termios.tcsetattr(fd, termios.TCSANOW, a)
         # The marks are typed in two pieces, so the echo of the typed line does not hold them.
-        out = ("\necho B''EGIN%s; { %s\n} 2>&1; echo E''ND%s $?\n" % (tag, command, tag)).encode()
+        out = ("\necho B''EGIN%s; ( %s\n) 2>&1; echo E''ND%s $?\n" % (tag, command, tag)).encode()
         begin, end = ("BEGIN%s" % tag).encode(), ("END%s " % tag).encode()
         got, sent, start = b"", 0, time.time()
         while time.time() - start < limit:
@@ -141,13 +142,14 @@ def main():
 
     elif args.command == "fetch":
         port, card = find()
-        os.makedirs(args.dir, exist_ok=True)
         with tempfile.TemporaryDirectory() as tmp, Link(card, tmp) as link:
-            must(port, "test -d {0} || {{ echo 'no folder {0}'; false; }}".format(quote(args.source)))
-            must(port, "mkdir -p /tmp/companion && timeout 60 tar c -f /tmp/companion/todos.tar -C %s . && timeout 60 wget -q -T 10 -O /dev/null --post-file /tmp/companion/todos.tar %s/todos.tar; s=$?; rm -f /tmp/companion/todos.tar; test $s = 0"
+            if shell(port, "test -d %s" % quote(args.source))[1]: sys.exit("The tablet has no folder %s." % args.source)
+            # As base64: busybox wget posts a file only up to its first zero byte.
+            must(port, "mkdir -p /tmp/companion && timeout 60 tar c -C %s . | base64 > /tmp/companion/todos.tar && timeout 60 wget -q -T 10 -O /dev/null --post-file /tmp/companion/todos.tar %s/todos.tar; s=$?; rm -f /tmp/companion/todos.tar; test $s = 0"
                  % (quote(args.source), quote(link.url)), 150)
-            with tarfile.open(os.path.join(tmp, "todos.tar")) as tar:
+            with tarfile.open(fileobj=io.BytesIO(base64.b64decode(open(os.path.join(tmp, "todos.tar"), "rb").read()))) as tar:
                 names = [m.name for m in tar.getmembers() if m.isfile()]
+                os.makedirs(args.dir, exist_ok=True)
                 tar.extractall(args.dir, filter="data")
         print("%d files from the tablet's %s are in %s." % (len(names), args.source, args.dir))
 
@@ -170,7 +172,7 @@ def main():
         sums = "".join("%s  %s\n" % (hashlib.sha256(open(os.path.join(args.model, name), "rb").read()).hexdigest(), name) for name in FILES)
         with Link(card, os.path.abspath(args.model)) as link:
             # Whole into a folder beside, checked, and only then in the place of the old one, which stays as .old.
-            must(port, "rm -rf {0}.new && mkdir -p {0}.new && cd {0}.new && for f in {1}; do timeout 120 wget -q -T 10 -O $f {2}/$f || exit 1; done && printf '{3}' | sha256sum -c -s"
+            must(port, "rm -rf {0}.new && mkdir -p {0}.new && cd {0}.new && {{ for f in {1}; do timeout 120 wget -q -T 10 -O $f {2}/$f || break; done; printf '{3}' | sha256sum -c -s; }}"
                  .format(to, " ".join(FILES), quote(link.url), sums.replace("\n", "\\n")), 400)
         must(port, "rm -rf {0}.old; if test -e {0}; then mv {0} {0}.old; fi && mv {0}.new {0} && sync".format(to), 60)
         print("The model is on the tablet in %s%s." % (READER if args.install else args.to, ", the one before it beside it as .old" if args.install else ""))
@@ -183,7 +185,7 @@ def main():
         with tempfile.TemporaryDirectory() as tmp, Link(card, tmp) as link:
             open(os.path.join(tmp, "ink"), "w").write(ink + "\n")
             for name, folder in (("the tablet's ", READER), ("the trial's  ", args.trial)):
-                said, status = shell(port, "test -f {0}/model.onnx || {{ echo '(no model in {0})'; exit; }}; timeout 20 wget -q -T 10 -O - {1}/ink | NOMAD_READER={0} timeout 60 notes read".format(quote(folder), quote(link.url)), 90)
+                said, status = shell(port, "if test -f {0}/model.onnx; then timeout 20 wget -q -T 10 -O - {1}/ink | NOMAD_READER={0} timeout 60 notes read; else echo '(no model in {0})'; fi".format(quote(folder), quote(link.url)), 90)
                 print("%s  %s" % (name, said.strip() if status == 0 else "failed (%d): %s" % (status, said.strip())))
 
 
