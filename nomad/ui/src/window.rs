@@ -3,7 +3,7 @@
 //! compositor, fingers, the pen, and the turning of the screen. Lifted from the notes app.
 //!
 //! The compositor gets a new picture only when the program drew something, and then only the
-//! box that was drawn on. No pointer picture is ever set.
+//! box that was drawn on. A pointer is seen only while a mouse moves ([`crate::mouse`]).
 //!
 //! Fingers and the pen go by way of a [`Stage`], which lays the shutter over the program
 //! ([`crate::shutter`]) and is tested without a window.
@@ -12,13 +12,14 @@
 
 use crate::{
     clean::Cleaner,
+    mouse::{self, Mouse},
     shutter::{Shutter, Stage, Tablet},
     strips::{self, Does},
     typed::Typed,
     App, Canvas, Pen, Rect,
 };
 use std::{
-    ffi::{c_char, c_int, c_long, c_uint, c_void},
+    ffi::{c_char, c_int, c_long, c_uint, c_void, CStr},
     fs::File,
     os::fd::{AsFd, AsRawFd, FromRawFd, OwnedFd},
     path::Path,
@@ -33,6 +34,7 @@ use wayland_client::{
         wl_callback::{self, WlCallback},
         wl_compositor::WlCompositor,
         wl_output::{self, Transform, WlOutput},
+        wl_pointer::{self, WlPointer},
         wl_registry::WlRegistry,
         wl_keyboard::{self, WlKeyboard},
         wl_seat::{self, WlSeat},
@@ -72,6 +74,14 @@ extern "C" {
     fn poll(fds: *mut PollFd, count: std::ffi::c_ulong, timeout: c_int) -> c_int;
 }
 
+/// An empty file in memory, to share with the compositor.
+pub(crate) fn memory(name: &CStr) -> Option<File> {
+    // SAFETY: A plain call into the C library; what it opened is ours alone.
+    let fd = unsafe { memfd_create(name.as_ptr(), 0) };
+    // SAFETY: As above, once it is known to be one.
+    (fd >= 0).then(|| File::from(unsafe { OwnedFd::from_raw_fd(fd) }))
+}
+
 /// The picture the compositor shows: memory shared with it, 32 bits per pixel.
 struct Picture {
     pixels: *mut u32,
@@ -83,21 +93,15 @@ struct Picture {
 impl Picture {
     fn new(shm: &WlShm, qh: &QueueHandle<Window>, width: i32, height: i32) -> Option<Self> {
         let bytes = (width * height * 4) as usize;
-        // SAFETY: Plain calls into the C library; the results are checked. The mapping stays
+        let file = memory(c"ui")?;
+        file.set_len(bytes as u64).ok()?;
+        // SAFETY: A plain call into the C library; the result is checked. The mapping stays
         // until `drop`.
-        let (file, pixels) = unsafe {
-            let fd = memfd_create(c"ui".as_ptr(), 0);
-            if fd < 0 {
-                return None;
-            }
-            let file = File::from(OwnedFd::from_raw_fd(fd));
-            file.set_len(bytes as u64).ok()?;
-            let pixels = mmap(std::ptr::null_mut(), bytes, 3, 1, fd, 0); // read and write, shared
-            if pixels as isize == -1 {
-                return None;
-            }
-            (file, pixels.cast::<u32>())
-        };
+        let pixels = unsafe { mmap(std::ptr::null_mut(), bytes, 3, 1, file.as_raw_fd(), 0) }; // read and write, shared
+        if pixels as isize == -1 {
+            return None;
+        }
+        let pixels = pixels.cast::<u32>();
         let pool = shm.create_pool(file.as_fd(), bytes as i32, qh, ());
         let buffer = pool.create_buffer(0, width, height, width * 4, wl_shm::Format::Xrgb8888, qh, ());
         pool.destroy();
@@ -140,8 +144,9 @@ struct Window {
     closed: bool,
     /// The program's name for the compositor, and for the settings of its side strips.
     id: String,
-    /// The seat's touch screen and keyboard have been asked for.
-    taken: (bool, bool),
+    /// The seat's touch screen, keyboard and pointer have been asked for.
+    taken: (bool, bool, bool),
+    mouse: Mouse,
     /// What is typed on a real keyboard.
     typed: Typed,
     /// Where the pen is, and its tools that are the other end of a pen.
@@ -302,14 +307,17 @@ impl Dispatch<WlSeat, ()> for Window {
         if let wl_seat::Event::Capabilities { capabilities: WEnum::Value(capabilities) } = event {
             // This comes again whenever a device joins or leaves: each kind is taken once, or
             // every touch would arrive twice, and again after the last device of it was gone.
-            let (touch, keyboard) = (capabilities.contains(wl_seat::Capability::Touch), capabilities.contains(wl_seat::Capability::Keyboard));
+            let (touch, keyboard, pointer) = (capabilities.contains(wl_seat::Capability::Touch), capabilities.contains(wl_seat::Capability::Keyboard), capabilities.contains(wl_seat::Capability::Pointer));
             if touch && !window.taken.0 {
                 seat.get_touch(qh, ());
             }
             if keyboard && !window.taken.1 {
                 seat.get_keyboard(qh, ());
             }
-            window.taken = (touch, keyboard);
+            if pointer && !window.taken.2 {
+                seat.get_pointer(qh, ());
+            }
+            window.taken = (touch, keyboard, pointer);
         }
     }
 }
@@ -358,6 +366,20 @@ impl Dispatch<WlTouch, ()> for Window {
             wl_touch::Event::Cancel => window.stage.cancel(),
             _ => {}
         }
+        window.show(qh);
+    }
+}
+
+impl Dispatch<WlPointer, ()> for Window {
+    fn event(window: &mut Self, pointer: &WlPointer, event: wl_pointer::Event, _: &(), _: &Connection, qh: &QueueHandle<Self>) {
+        let Some(does) = window.mouse.event(pointer, &event, window.scale, qh) else { return };
+        window.on(|stage, canvas| match does {
+            mouse::Does::Down(at) => stage.down(canvas, mouse::FINGER, at),
+            mouse::Does::Motion(at) => stage.motion(canvas, mouse::FINGER, at),
+            mouse::Does::Up => stage.up(canvas, mouse::FINGER),
+            mouse::Does::Cancel => stage.cancel(),
+            mouse::Does::Key(key) => stage.typed(canvas, key),
+        });
         window.show(qh);
     }
 }
@@ -448,9 +470,11 @@ pub fn run(app: impl App + 'static, title: &str, id: &str) -> Result<(), Box<dyn
     toplevel.set_app_id(id.into());
     toplevel.set_fullscreen(None);
 
+    let shm: WlShm = globals.bind(&qh, 1..=1, ())?;
     let mut window = Window {
         stage: Stage::new(Box::new(app), Shutter::new(Tablet::real(), id)),
-        shm: globals.bind(&qh, 1..=1, ())?,
+        mouse: Mouse::new(compositor, shm.clone()),
+        shm,
         surface,
         scale: 1,
         size: (0, 0),
@@ -465,7 +489,7 @@ pub fn run(app: impl App + 'static, title: &str, id: &str) -> Result<(), Box<dyn
         again: false,
         closed: false,
         id: id.into(),
-        taken: (false, false),
+        taken: (false, false, false),
         typed: Typed::default(),
         pen: (0.0, 0.0),
         erasers: Vec::new(),
