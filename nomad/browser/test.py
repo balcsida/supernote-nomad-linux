@@ -99,6 +99,9 @@ is_("every default holds", [name for name, value in defaults if firefox.window(L
 is_("the bar has a Close button, at its left", firefox.window("return document.querySelector('#nav-bar-customization-target').firstElementChild.id"), "nomad-close")
 is_("pages get black on white", firefox.page("const s = getComputedStyle(document.body); return [s.color, s.backgroundColor, matchMedia('(forced-colors: active)').matches]"), ["rgb(0, 0, 0)", "rgb(255, 255, 255)", True])
 
+# What keeps Firefox from scrolling with a real finger, which there is none of here. Its own menus do scroll.
+is_("a finger scrolls no page by itself", (firefox.page("return getComputedStyle(document.querySelector('p')).touchAction"), firefox.window("return getComputedStyle(document.documentElement).touchAction")), ("pinch-zoom", "auto"))
+
 # A swipe and a strip turn a page, in one change, and what was at the edge stays in sight.
 firefox.page("window.scrolls = 0; addEventListener('scroll', () => window.scrolls++)")
 firefox.swipe(700, 300)

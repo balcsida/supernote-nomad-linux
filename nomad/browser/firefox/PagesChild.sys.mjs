@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Pages are turned, not scrolled: on e-ink a page that follows the finger is a smear of half-drawn pictures. A swipe
-// moves what lies under the finger by one screen, in one change.
+// moves what lies under the finger by one screen, in one change. touch.css keeps Firefox from scrolling as well.
 
 /// How far a finger has to go to have swiped, in the page's pixels: half a centimetre.
 const SWIPE = 30;
@@ -14,14 +14,13 @@ export class NomadPagesChild extends JSWindowActorChild {
     const touch = event.changedTouches[0];
     switch (event.type) {
       case "touchstart":
-        // A second finger zooms, and a page that is zoomed in is moved about: Firefox's own ways. The page may have
-        // its own, too.
+        // A second finger zooms, and two move a page that is zoomed in: Firefox's own ways. The page may have its own,
+        // too.
         this.#from = event.touches.length == 1 && !event.defaultPrevented && !this.#pages(event.composedTarget)
           ? { x: touch.screenX, y: touch.screenY, target: event.composedTarget } : null;
         break;
       case "touchmove":
         if (event.defaultPrevented) this.#from = null;
-        if (this.#from) event.preventDefault();
         break;
       case "touchend":
         if (this.#from) this.#swiped(touch.screenX - this.#from.x, touch.screenY - this.#from.y, this.#from.target);

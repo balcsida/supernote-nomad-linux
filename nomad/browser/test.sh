@@ -18,7 +18,7 @@ apk add -q sway foot grim jq firefox-esr font-dejavu mesa-dri-gallium python3 > 
 E=/usr/lib/firefox-esr F=/nomad/browser/firefox
 [ -e /shots/keyboard ] || { apk add -q cargo > /dev/null && cargo build -q --release --locked --manifest-path /nomad/keyboard/Cargo.toml --target-dir /tmp/target && cp /tmp/target/release/keyboard /shots/; }
 install -m 755 /nomad/browser/browser /shots/keyboard /usr/bin/
-mkdir -p /usr/share/nomad-browser && cp $F/chrome.manifest $F/*.mjs $F/browser.css /usr/share/nomad-browser/
+mkdir -p /usr/share/nomad-browser && cp $F/chrome.manifest $F/*.mjs $F/*.css /usr/share/nomad-browser/
 cp $F/nomad.cfg $E/; cp $F/prefs.js $E/browser/defaults/preferences/nomad.js
 echo 'pref("remote.prefs.recommended", false);' > $E/browser/defaults/preferences/zz-test.js # else the test protocol changes settings
 # The tablet's folders, and a stand-in for the screen driver's program.

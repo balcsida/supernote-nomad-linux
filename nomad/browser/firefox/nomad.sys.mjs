@@ -32,14 +32,17 @@ ChromeUtils.registerWindowActor("NomadPages", {
     esModuleURI: "chrome://nomad/content/PagesChild.sys.mjs",
     // After the page's own listeners, so that what a page does with a finger itself stays the page's.
     events: {
-      touchstart: { mozSystemGroup: true, passive: false },
-      touchmove: { mozSystemGroup: true, passive: false },
+      touchstart: { mozSystemGroup: true },
+      touchmove: { mozSystemGroup: true },
       touchend: { mozSystemGroup: true },
       touchcancel: { mozSystemGroup: true },
     },
   },
   allFrames: true,
 });
+
+const sheets = Cc["@mozilla.org/content/style-sheet-service;1"].getService(Ci.nsIStyleSheetService);
+sheets.loadAndRegisterSheet(Services.io.newURI("chrome://nomad/content/touch.css"), sheets.AGENT_SHEET);
 
 CustomizableUI.createWidget({
   id: "nomad-close",
