@@ -47,6 +47,7 @@ Files go over the same network: `dev/to-tablet.sh DIR [NAME]` copies a folder to
 | `sncloud status` | When the cloud sync last ran |
 | `rc-status -a` | Which services run. `rc-service iwd restart` and the like work as on any Alpine |
 | `apk add NAME` | Installs a package. It stays |
+| `apk update`, then `upgrade` | Installs updates, like Settings, About, Updates ([updating.md](updating.md)) |
 
 Logs of the running system are in `/tmp` (`desktop.log`, `sway.log`, `wifi.log`, `iwd.log`) and in `dmesg`.
 

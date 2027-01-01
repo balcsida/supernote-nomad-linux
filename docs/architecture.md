@@ -38,9 +38,14 @@ after a desktop that is still there, and in `restart` in case it has not run yet
 
 ## What belongs to the image and what to the installed system
 
-The kernel's modules, the chips' firmware and our programs stay in the image, in memory. The installed system sees
-them at `/lib/modules`, `/usr/local` and, for the firmware, two folders in `/lib/firmware`. So they always fit the kernel that runs, and flashing a
-new image updates all of them at once. `/usr/local` and `/lib/modules` are read-only for that reason.
+The kernel's modules, the chips' firmware, our scripts and the small tools that talk to the drivers stay in the image,
+in memory. The installed system sees them at `/lib/modules`, `/usr/local` and, for the firmware, two folders in
+`/lib/firmware`. So they always fit the kernel that runs, and flashing a new image updates all of them at once.
+`/usr/local` and `/lib/modules` are read-only for that reason.
+
+The programs with a screen are Alpine packages (`nomad-home` and so on, files in `/usr/bin`). The image carries the
+packages of its own build in `/usr/local/share/apps`, and `/etc/local.d/nomad.start` installs them once per image, if
+there are none or older ones. Newer ones come from this project's GitHub releases ([updating.md](updating.md)).
 
 Everything else is on the data partition and stays: packages you install with `apk`, your files in `/root`, your
 changes in `/etc`. The exceptions are the files of ours in `nomad/system`, which the image copies over at every start,
@@ -48,7 +53,8 @@ and what `desktop` writes (sway's, GTK's and the fonts' settings).
 
 OpenRC starts only what `install-system` put into its runlevels. Alpine's usual boot services are left out on purpose:
 they would load every driver the device tree names, untested ones too. At a restart it ends all programs and makes
-both partitions read-only before the tablet goes down.
+both partitions read-only before the tablet goes down. After an update of BusyBox or musl it cannot do that for the data
+partition, because init itself still has the old files open. So `/etc/inittab` lets the kernel do it as the last step.
 
 ## The kernel side
 
@@ -66,8 +72,8 @@ The C screen driver is still built and can be switched to (`screen-driver c`) fo
 
 ## The programs
 
-All of them are Rust, full-screen Wayland clients, built for `aarch64-unknown-linux-musl` as static files and
-copied into the initramfs.
+All of them are Rust, full-screen Wayland clients, built for `aarch64-unknown-linux-musl` as static files. `home`,
+`notes`, `reader`, `planner` and `settings` (with `sncloud`) are packages, the rest is copied into the initramfs.
 
 | Program | Where | What it is |
 |---|---|---|
@@ -103,7 +109,7 @@ They find each other through a few fixed things:
 | `recovery` partition | The image: kernel, device tree, initramfs |
 | `misc` partition, first 2048 bytes | The boot loader's "start recovery" switch |
 | `waveform` partition | The panel's waveform, read at every start, never written |
-| `/cache/mainline/` | `settings/`, `iwd/` (Wi-Fi networks with passwords), `bluetooth/` (paired keyboards with their keys), `dmesg.txt`, `state.txt` and `install.log` (logs), `boot-choice`, `boot-menu-on`, `boot-menu-image`, `light-sleep` and `ultra-sleep` (which sleep to use) |
+| `/cache/mainline/` | `settings/`, `iwd/` (Wi-Fi networks with passwords), `bluetooth/` (paired keyboards with their keys), `dmesg.txt`, `state.txt`, `install.log` and `apps.log` (logs), `boot-choice`, `boot-menu-on`, `boot-menu-image`, `light-sleep` and `ultra-sleep` (which sleep to use) |
 | `/android/media/0/` | Notebooks and documents, shared with Android (`/data/media/0` there) |
 | `/android/nomad-linux/` | The installed system, which sees itself as `/` (`/data/nomad-linux` in Android). About 310 MB |
-| memory | The image's own files: modules, firmware, our programs; `/tmp` and `/run` |
+| memory | The image's own files: modules, firmware, our scripts and tools; `/tmp` and `/run` |

@@ -53,6 +53,8 @@ The waveform is not needed for the build. The tablet's own copy is read at every
   musl's headers, with pinned versions, into `dl/apk/`.
   Alpine removes old package versions from its mirrors. If a download fails with a 404, take the current
   version numbers from Alpine's package index and change the list in `build.sh`.
+- Alpine's package program as one static file, into `dl/`. It makes the packages of our programs, which are packed into
+  the image ([updating.md](updating.md)).
 - The Rust crates of the programs, through cargo (`Cargo.lock` files are in the repository).
 
 ## Build
@@ -63,7 +65,7 @@ sh nomad/build.sh
 
 The first run takes a while because it builds the whole kernel. At the end it prints the image's size and
 stops with "image too large" if the image is 65,000,000 bytes or more. The boot loader may load only as many
-bytes as the stock recovery image had, so the image has to stay below that. Mine is about 58 MB.
+bytes as the stock recovery image had, so the image has to stay below that. Mine is about 55 MB.
 
 The folders it makes (`build-7.4/`, `out-7.4/`, `dl/`, the crates' `target/`) are in `.gitignore`.
 
