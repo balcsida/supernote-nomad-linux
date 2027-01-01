@@ -63,7 +63,7 @@ The programs have their own, longer lists next to the stock software's features:
 
 | | State | Notes |
 |---|---|---|
-| Home screen with notebooks and documents | works | |
+| Home screen with the recent files, and all files behind a button | works | |
 | Notes: pens, erasers, lasso, layers, templates, pages, undo, export to PNG and PDF | works | details in its PARITY list |
 | Notes: open Supernote `.note` files | works | |
 | Notes: write a notebook of ours as a `.note` | works | the stock notes app opened one, wrote on it and erased parts of our lines |

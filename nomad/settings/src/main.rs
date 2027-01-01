@@ -249,7 +249,7 @@ enum Act {
     Koreader(bool),
     /// The first start: on to the download of the desktop.
     Download,
-    /// The tablet's start opens what was opened last, or the files: read by `home`.
+    /// The tablet's start opens what was opened last, or the home screen: read by `home`.
     OpenLast(bool),
     /// Asks the servers what is new, and installs all of it.
     CheckUpdates,

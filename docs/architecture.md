@@ -78,7 +78,7 @@ All of them are Rust, full-screen Wayland clients, built for `aarch64-unknown-li
 | Program | Where | What it is |
 |---|---|---|
 | `ui` | `nomad/ui` | The shared crate: canvas, typeface and icons, on-screen keyboard, the parts screens are made of, the window. The rules for how things look are in `nomad/ui/DESIGN.md` |
-| `home` | `nomad/home` | The first screen: notebooks and documents as tiles, and the way to the others |
+| `home` | `nomad/home` | The first screen: the notebooks and documents opened last, and the way to all files and to the others |
 | `notes` | `nomad/notes` | The notebook. Its own format is `.notes`; it opens Supernote `.note` files and writes them through `snformat` |
 | `snformat` | `nomad/snformat` | Library that reads and writes `.note` files |
 | `reader` | `nomad/reader` | PDF and EPUB |
