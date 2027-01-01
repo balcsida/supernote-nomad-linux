@@ -1774,7 +1774,15 @@ impl App for Planner {
                 self.pen = Some((at, at));
                 self.touch(canvas, at);
             }
-            (Pen::Move { x, y }, Some((from, _))) => self.pen = Some((from, (x as i32, y as i32))),
+            (Pen::Move { x, y }, Some((from, last))) => {
+                let to = (x as i32, y as i32);
+                // What the driver draws on a to-do is in our picture too, or it would stay on
+                // the screen when the to-do has gone from there.
+                if self.row(from).is_some() {
+                    canvas.ink(last, to, NIB, BLACK);
+                }
+                self.pen = Some((from, to));
+            }
             (Pen::Up, Some((from, to))) => {
                 self.pen = None;
                 // What the pen draws on a to-do: a tick or a cross in its box, or a line through

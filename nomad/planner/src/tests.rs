@@ -1034,11 +1034,20 @@ fn the_pen_ticks_crosses_and_strikes_out() {
     // A line through the words; a short stroke on them is nothing, and no touch either.
     let row = place(&tablet, "Open(Todo(");
     tablet.pen(&[(row.x + 300, row.y + 60), (row.x + 340, row.y + 70)], false);
+    assert!(tablet.black(Rect::new(row.x + 300, row.y + 50, 41, 30)) > 40);
+    let clean = |tablet: &mut Tablet| {
+        let now = tablet.screen.pixels().to_vec();
+        tablet.app.draw(&mut tablet.screen.canvas());
+        tablet.screen.pixels() == now
+    };
     rest(&mut tablet);
-    assert_eq!((open(&tablet), tablet.app.page()), (2, &Page::Todos));
+    assert!(open(&tablet) == 2 && tablet.app.page() == &Page::Todos && clean(&mut tablet));
     tablet.pen(&[(row.x + 200, row.y + 60), (row.x + 700, row.y + 75)], false);
+    // The line is in the picture while it waits, and goes with the to-do.
+    let line = Rect::new(row.x + 440, row.y + 55, 20, 30);
+    assert!(tablet.black(line) >= 20);
     rest(&mut tablet);
-    assert_eq!((open(&tablet), tablet.app.page()), (1, &Page::Todos));
+    assert!(open(&tablet) == 1 && tablet.app.page() == &Page::Todos && clean(&mut tablet));
     // The pen's tap is still a finger's.
     tablet.pen_press("Open(Todo(");
     assert!(matches!(tablet.app.page(), Page::Todo(_)));
