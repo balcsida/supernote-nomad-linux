@@ -16,7 +16,7 @@ The programs have their own, longer lists next to the stock software's features:
 | Restart into either system from Linux | works | Settings, Power |
 | Deep sleep | works | since 26 December 2026. Longest so far about 99 minutes. Measured once, over 5 minutes: about 39 mA. Light sleep is the fallback: create `/cache/mainline/light-sleep` |
 | Deepest sleep ("ultra") | works, off by default | create `/cache/mainline/ultra-sleep` and restart. Measured once, over 5 minutes: about 13 mA |
-| Light sleep on the charger | works | with a charger plugged in the tablet sleeps lightly. Pulling it out wakes the tablet, and about two seconds later it goes into the deep sleep. In the one real pull looked at so far Wi-Fi hung after the waking that followed: its login failed, and it came back only when `iwd` started anew, 71 s later |
+| Light sleep on the charger | works | with a charger plugged in the tablet sleeps lightly. Pulling it out wakes the tablet, and about two seconds later it goes into the deep sleep. After the one real pull looked at, Wi-Fi hung at the login for 71 s, with a weak signal (-72 dBm). With a good one (-48 dBm) it was back in about 2 s after each of 6 light and deep sleeps in a row, ended by the clock's alarm |
 | Power off from Linux | not working | restart into Android and power off there |
 | Power key, cover sensor | works | both put it to sleep and wake it. Pressing the key again within about a second only calls the sleep off |
 | Clock | works | the power chip's clock, shared with Android; corrected from the network |
