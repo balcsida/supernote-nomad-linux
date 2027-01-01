@@ -73,6 +73,9 @@ pref("browser.startup.homepage_override.mstone", "ignore");
 pref("datareporting.policy.dataSubmissionEnabled", false);
 pref("datareporting.policy.firstRunURL", "");
 pref("browser.newtabpage.activity-stream.showSponsored", false);
+// Mozilla switches things on in running Firefoxes, such as a button for its VPN. Not here.
+pref("nimbus.rollouts.enabled", false);
+pref("app.normandy.enabled", false);
 // The address bar right above searches too.
 pref("browser.newtabpage.activity-stream.showSearch", false);
 pref("browser.toolbars.bookmarks.visibility", "never");

@@ -26,6 +26,9 @@
 .tabbrowser-tab { min-height: 59px !important; }
 .titlebar-buttonbox-container, .titlebar-spacer { display: none !important; }
 
+/* The line at the foot says what is being fetched, anew with every file: a flash each time. */
+#statuspanel { display: none !important; }
+
 /* Menus and lists. */
 #appMenu-new-window-button2 { display: none !important; }
 menupopup > :is(menuitem, menu), .subviewbutton, .panel-subview-footer-button { min-height: 50px !important; }
