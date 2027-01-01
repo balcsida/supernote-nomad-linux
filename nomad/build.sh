@@ -76,7 +76,9 @@ rustc --edition 2021 -O --target aarch64-unknown-linux-musl -C linker=rust-lld -
 mkdir -p dl/musl-dev && tar xzf $MUSL -C dl/musl-dev usr/include 2>/dev/null
 export CC_aarch64_unknown_linux_musl=clang AR_aarch64_unknown_linux_musl=llvm-ar
 export CFLAGS_aarch64_unknown_linux_musl="--target=aarch64-linux-musl -nostdlibinc -isystem $PWD/dl/musl-dev/usr/include"
-(cd nomad/bootmenu && cargo build -q --release --target aarch64-unknown-linux-musl)   # Linux or Android, asked at power-on
+# Side by side: the last step of each program takes one core alone for a long time.
+printf '%s\n' bootmenu home notes reader planner settings sncloud | xargs -P 0 -I @ sh -c 'cd nomad/@ && exec cargo build -q --release --target aarch64-unknown-linux-musl'
+# Linux or Android, asked at power-on
 cp nomad/bootmenu/target/aarch64-unknown-linux-musl/release/bootmenu $O/rootfs/usr/local/bin/
 # The programs with a screen are packages, so that a tablet can have newer ones without a new image (dev/release.sh,
 # docs/updating.md). The image has those of its own build with it, and local.d/nomad.start installs them where there
@@ -85,10 +87,9 @@ cp nomad/bootmenu/target/aarch64-unknown-linux-musl/release/bootmenu $O/rootfs/u
 # request and cannot do without.
 APPS=$O/rootfs/usr/local/share/apps V=$(date -u +%Y.%m.%d.%H%M)
 mkdir -p $APPS
-pack() {   # pack DESCRIPTION PROGRAM...: builds them and makes the package nomad-(the first one's name)
+pack() {   # pack DESCRIPTION PROGRAM...: makes the package nomad-(the first one's name)
   rm -rf $O/pack && mkdir -p $O/pack/usr/bin; about=$1 name=$2; shift
   for app; do
-    (cd nomad/$app && cargo build -q --release --target aarch64-unknown-linux-musl)
     cp nomad/$app/target/aarch64-unknown-linux-musl/release/$app $O/pack/usr/bin/
   done
   # unshare: as root in name only, whose the files then are. deflate: Alpine's own apk reads no zstd here
