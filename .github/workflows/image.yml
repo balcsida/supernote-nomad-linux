@@ -3,7 +3,7 @@
 name: image
 on:
   push:
-    paths: [nomad/**, tools/**, .github/workflows/image.yml]
+    paths: [nomad/**, '!nomad/**.md', '!nomad/add-firmware.sh', tools/**, .github/workflows/image.yml]
   workflow_dispatch:
 permissions:
   contents: read
