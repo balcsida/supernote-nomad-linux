@@ -63,9 +63,9 @@ rustc --edition 2021 -O --target aarch64-unknown-linux-musl -C linker=rust-lld -
 # Two things our programs use are C: mimalloc (every program's allocator, in nomad/ui) and libdeflate (under
 # oxipng, in notes). There is no gcc for the tablet here, but clang builds for any target once it has the C
 # library's headers: Alpine's musl-dev, as the programs are linked against musl. Pinned, and checked.
-f=dl/apk/musl-dev-1.2.6-r7.apk
-[ -s $f ] || curl -fsS -o $f https://dl-cdn.alpinelinux.org/alpine/v3.25/main/aarch64/musl-dev-1.2.6-r7.apk
-echo "65ae46cabebe8c72e99a81ffcdff53529b4850877dc362e4571f4879e9693cd7  $f" | sha256sum -c --quiet
+f=dl/apk/musl-dev-1.2.6-r9.apk
+[ -s $f ] || curl -fsS -o $f https://dl-cdn.alpinelinux.org/alpine/v3.25/main/aarch64/musl-dev-1.2.6-r9.apk
+echo "27fa499db0309fe7e44be2e60491fcd70b4011b52c4ec3dc92714c7e043c511c  $f" | sha256sum -c --quiet
 mkdir -p dl/musl-dev && tar xzf $f -C dl/musl-dev usr/include 2>/dev/null
 export CC_aarch64_unknown_linux_musl=clang AR_aarch64_unknown_linux_musl=llvm-ar
 export CFLAGS_aarch64_unknown_linux_musl="--target=aarch64-linux-musl -nostdlibinc -isystem $PWD/dl/musl-dev/usr/include"
