@@ -56,8 +56,11 @@ pub(crate) const PLUG_OUT: u8 = 1 << 1;
 /// (what the C drivers leave after rk805-pwrkey, rtc-rk808 and rk817_charger have asked for
 /// their lines)...
 pub(crate) const MASK_AWAKE: [u8; 3] = [!(PWRON_FALL | PWRON_RISE | RTC_ALARM), !(PLUG_IN | PLUG_OUT), 0xff];
-/// ...and while it sleeps: a charger plugged in or pulled does not wake the tablet.
+/// ...and while it sleeps: a charger plugged in or pulled does not wake the tablet...
 pub(crate) const MASK_ASLEEP: [u8; 3] = [MASK_AWAKE[0], 0xff, 0xff];
+/// ...except that pulling it ends the light sleep, which is the one for a tablet on the charger:
+/// `sleepd` then goes on to the deep one.
+pub(crate) const MASK_ASLEEP_LIGHT: [u8; 3] = [MASK_AWAKE[0], !PLUG_OUT, 0xff];
 
 /// What one read of the interrupt registers says.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
@@ -148,6 +151,7 @@ mod tests {
     fn the_masks_let_through_what_is_handled() {
         assert_eq!(MASK_AWAKE, [0xdc, 0xfc, 0xff]);
         assert_eq!(MASK_ASLEEP, [0xdc, 0xff, 0xff]);
+        assert_eq!(MASK_ASLEEP_LIGHT, [0xdc, 0xfd, 0xff]);
     }
 
     #[test]
@@ -172,6 +176,9 @@ mod tests {
         // Asleep the charger is masked too.
         let e = events([0, MASK_ASLEEP[0], PLUG_OUT, MASK_ASLEEP[1], 0, MASK_ASLEEP[2]], false);
         assert_eq!(e, Events::default());
+        // In the light sleep only pulling it counts.
+        let light = |sts1: u8| events([0, MASK_ASLEEP_LIGHT[0], sts1, MASK_ASLEEP_LIGHT[1], 0, MASK_ASLEEP_LIGHT[2]], false).plug;
+        assert!(light(PLUG_OUT) && !light(PLUG_IN));
     }
 
     #[test]
