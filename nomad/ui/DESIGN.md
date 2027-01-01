@@ -21,7 +21,8 @@ So:
   gradients, no dimmed background behind a panel. The one exception is a book's text when the
   reader's "Font smoothing" is switched on.
 - **Nothing moves.** No animation, no blinking cursor, no spinner, no progress bar that creeps.
-  Work that takes time says so in words ("Syncing…") and is replaced by the result.
+  Work that takes time says so in words ("Syncing…") and is replaced by the result. Where its steps can be
+  counted, a bar may go on with each step that is done (Settings, "Updates").
 - **Change as little as possible.** Draw the whole screen into an `Image` and hand it over with
   `Canvas::update`: only what differs reaches the panel. Do not redraw on a timer unless what
   is shown changed (a clock changes once a minute, not once a second).

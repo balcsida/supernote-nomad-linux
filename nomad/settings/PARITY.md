@@ -68,12 +68,12 @@ State: **done**, **partly**, **not done** with the reason.
 | Restart | restart with a question first | **done**: "Restart" (`restart`) and "Restart into Android" (`restart android`), each after a question |
 | What a start opens | not looked up | **done**, ours: "Continue where I left off" under "At start", on unless switched off (`open_last=`); the home screen reads it when the tablet starts and opens the notebook or document that `notes` or `reader` opened last, in place of the files |
 
-## Storage, about, system
+## Storage, system
 
 | Setting | What the Supernote does | State here |
 |---|---|---|
 | Storage (?) | a review says device information is shown under System | **done**: free and total of `/cache`; what notebooks, documents and the system's packages take |
-| Version | shows the software version, checks for and installs updates | **done**: tablet name, system and kernel version, the licences of font, icons and programs; "Updates" looks for newer packages of the system and of our programs and installs them. The kernel comes with the image, which is built on a PC |
+| Version | shows the software version, checks for and installs updates | **done**: tablet name, system and kernel version, the licences of font, icons and programs; "Updates" looks for newer packages of the system and of our programs and installs them, with a progress bar. The kernel comes with the image, which is built on a PC |
 | Serial number, certificates | shows regulatory pictures | **not done** on purpose: no identifiers of the device are shown or kept |
 | Backup and restore | saves and restores digests and stickers | **not done**: no such data here |
 | Factory reset | wipes data and the account | **not done**: would mean deleting `/cache/mainline`; too dangerous for a row in a list for now |

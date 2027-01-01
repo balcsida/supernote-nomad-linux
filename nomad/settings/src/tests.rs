@@ -111,11 +111,15 @@ update) [ -e "$R/no-network" ] && { echo "WARNING: updating and opening https://
 esac
 "#;
 
-/// The system's script that installs them.
+/// The system's script that installs them, its log included; it stops at the third of four while `hold` is there.
 const UPGRADE: &str = r#"#!/bin/sh
 R=${0%/*}/..
 echo upgrade >> "$R/apk-log"
 [ -e "$R/no-network" ] && { echo "ERROR: unable to select packages"; exit 1; }
+printf '(%s/4) Upgrading one\n' 1 2 3 > "$R/var/log/upgrade.log"
+echo upgrade > "$R/sys/power/wake_lock"
+while [ -e "$R/hold" ]; do /bin/sleep 0.01; done
+echo > "$R/sys/power/wake_lock"
 : > "$R/updates"; : > "$R/run/upgraded"
 "#;
 
@@ -240,7 +244,7 @@ fn pages() -> Vec<Page> {
     let home = || "Home".to_string();
     vec![
         Page::Wifi, Page::Network(home()), Page::Password(home()), Page::Hidden, Page::Bluetooth, Page::Paired("dev_01".into(), LONG.into()), Page::Pairing(LONG.into(), "012345".into()), Page::Display, Page::Strips, Page::Strip("notes", Strip::LeftDown), Page::Strip("reader", Strip::RightDown), Page::Time, Page::Zones, Page::ByHand,
-        Page::Cloud, Page::Folders, Page::Changes, Page::Login, Page::Code, Page::Reading, Page::ReadingLogin, Page::ReadingServer, Page::Storage, Page::Battery, Page::Power, Page::About, Page::Updates, Page::Licences,
+        Page::Cloud, Page::Folders, Page::Changes, Page::Login, Page::Code, Page::Reading, Page::ReadingLogin, Page::ReadingServer, Page::Storage, Page::Battery, Page::Power, Page::System, Page::Updates, Page::Licences,
     ]
 }
 
@@ -273,7 +277,7 @@ impl Tablet {
         let root = std::env::temp_dir().join(format!("settings-test-{}-{}", std::process::id(), NUMBER.fetch_add(1, Ordering::Relaxed)));
         let _ = fs::remove_dir_all(&root);
         let folders = [
-            "bin", "run", "bt", "iwd/known", "iwd/pass", "sys/devices/platform/fdec0000.ebc", "sys/class/net/wlan0", "sys/power", "proc/sys/kernel", "proc/device-tree", "etc",
+            "bin", "run", "bt", "iwd/known", "iwd/pass", "sys/devices/platform/fdec0000.ebc", "sys/class/net/wlan0", "sys/power", "proc/sys/kernel", "proc/device-tree", "etc", "var/log",
             "sys/class/power_supply/rk817-battery", "sys/class/power_supply/rk817-charger",
             "cache/mainline/settings", "cache/mainline/files/Note/Work", "cache/mainline/files/Document", "android/nomad-linux/usr/lib",
         ];
@@ -1135,7 +1139,7 @@ fn what_the_tablet_starts_with_is_kept_for_the_home_screen() {
 }
 
 #[test]
-fn storage_and_about_show_no_identifiers() {
+fn storage_and_system_show_no_identifiers() {
     let mut tablet = Tablet::new();
     fs::write(tablet.root.join("cache/mainline/files/Note/Work/Big.note"), vec![0; 2 << 20]).unwrap();
     fs::write(tablet.root.join("android/nomad-linux/usr/lib/libgallium.so"), vec![0; 5 << 20]).unwrap();
@@ -1150,16 +1154,16 @@ fn storage_and_about_show_no_identifiers() {
     tablet.tap("Storage");
     assert_eq!(tablet.value("Wear"), "20 to 30 % of its life used");
     assert_eq!((wear("0x01 0x01"), wear("0x0b 0x02"), wear("0x00 0x00"), wear("")), (Some("Under 10 % of its life used".into()), Some("Past its rated life".into()), None, None));
-    tablet.back();
-    tablet.tap("About");
-    tablet.shot("about");
+    // Storage has a row of that name.
+    tablet.open(Page::System);
+    tablet.shot("system");
     assert_eq!(tablet.labels(), ["Tablet", "System", "Kernel", "Updates", "Licences"]);
     assert_eq!((tablet.value("Tablet"), tablet.value("System"), tablet.value("Kernel")), ("Supernote Nomad", "Alpine Linux 3.25.0", "Linux 7.4.0"));
     tablet.tap("Licences");
     tablet.shot("licences");
     assert_eq!((tablet.value("Atkinson Hyperlegible Next"), tablet.value("Phosphor Icons"), tablet.value("The tablet’s programs")), ("SIL Open Font License 1.1", "MIT", "Apache-2.0"));
     tablet.back();
-    assert_eq!(tablet.app.page, Page::About);
+    assert_eq!(tablet.app.page, Page::System);
 
     // The device's serial number and network address are on no page and in no file of ours.
     for page in pages() {
@@ -1176,7 +1180,7 @@ fn updates_are_looked_for_and_installed() {
     fs::write(tablet.root.join("iwd/connected"), "Home\n").unwrap();
     fs::write(tablet.root.join("updates"), "").unwrap();
     // Nobody has looked yet: the page says so, and asks no server by itself.
-    tablet.tap("About");
+    tablet.tap("System");
     tablet.tap("Updates");
     assert!(tablet.value("Last checked") == "Never" && tablet.app.words().contains("No updates"));
     assert_eq!((tablet.labels(), tablet.file("apk-log").as_str()), (vec!["Last checked", "Check for updates"], "apk --no-network list --upgradable\n"));
@@ -1211,9 +1215,25 @@ fn updates_are_looked_for_and_installed() {
     assert_eq!(tablet.app.said, "The updates could not be installed. Try again later.");
     // Installed: nothing is left to do but a restart, which is asked about as on its own page.
     fs::remove_file(tablet.root.join("no-network")).unwrap();
+    fs::write(tablet.root.join("hold"), "").unwrap();
+    fs::write(tablet.root.join("var/log/upgrade.log"), "(9/9) Upgrading of another day\n").unwrap();
+    tablet.open(Page::Updates);
     tablet.tap("Update all");
     assert!(tablet.labels().is_empty() && tablet.app.words().contains("Installing updates"));
+    // The bar begins empty, whatever an earlier log says, and goes on with the packages.
+    assert!(tablet.app.items.iter().any(|item| matches!(item, Item::Progress(0, 1))));
+    tablet.shot("updates-begun");
+    for _ in 0..1000 {
+        tablet.tick();
+        assert!(tablet.labels().is_empty() && tablet.app.facts.progress != Some((8, 9)));
+        if tablet.app.facts.progress == Some((2, 4)) {
+            break;
+        }
+        thread::sleep(Duration::from_millis(5));
+    }
+    assert!(tablet.app.items.iter().any(|item| matches!(item, Item::Progress(2, 4))));
     tablet.shot("updates-installing");
+    fs::remove_file(tablet.root.join("hold")).unwrap();
     tablet.wait();
     assert_eq!(tablet.labels(), ["Last checked", "Restart", "Check for updates"]);
     tablet.shot("updates-installed");
@@ -1222,6 +1242,9 @@ fn updates_are_looked_for_and_installed() {
     fs::write(tablet.root.join("sys/power/wake_lock"), "other upgrade\n").unwrap();
     tablet.open(Page::Updates);
     assert!(tablet.labels().is_empty() && tablet.app.wait() == Some(Duration::from_secs(5)));
+    fs::write(tablet.root.join("var/log/upgrade.log"), "(1/4) Upgrading one\n(2/4) Upgrading two\n(3/4) Upgrading three\n(4/4) Upgrading four\n").unwrap();
+    tablet.tick();
+    assert!(tablet.app.items.iter().any(|item| matches!(item, Item::Progress(3, 4))));
     tablet.tap("Power");
     tablet.tap("Restart");
     tablet.answer(true);
@@ -1233,6 +1256,17 @@ fn updates_are_looked_for_and_installed() {
     tablet.answer(true);
     assert_eq!(tablet.file("restarts"), "restart\n");
     assert!(updates("").is_empty() && updates("ERROR: Unable to lock database\nx [upgradable from: y]\n").is_empty());
+}
+
+#[test]
+fn progress_of_an_upgrade_from_its_log() {
+    // As apk 3 writes it when there is a newer apk too: that one comes first, with a count of its own.
+    let first = "Preupgrading:\n(1/2) Upgrading libapk (3.0.9-r0 -> 3.0.15-r0)\n(2/2) Upgrading apk-tools (3.0.9-r0 -> 3.0.15-r0)\n";
+    let then = "Executing busybox-1.37.0-r30.trigger\nContinuing with the main upgrade transaction:\n";
+    let main = "( 1/27) Upgrading alpine-baselayout-data (3.7.2-r0 -> 3.7.2-r1)\n  Installing file to etc/hosts.apk-new\n( 2/27) Upgrading musl (1.2.5-r24 -> 1.2.6-r5)\n";
+    assert_eq!((progress(""), progress(first), progress(&format!("{first}{then}"))), (None, None, None));
+    assert_eq!((progress(&format!("{first}{then}{main}")), progress(main)), (Some((1, 27)), Some((1, 27))));
+    assert_eq!(progress("(27/27) Upgrading pyc (3.12 -> 3.14)\n  Executing pyc.post-upgrade\n(1/0) odd\n(x/y)\n(3\nOK: 64.4 MiB in 46 packages"), Some((26, 27)));
 }
 
 #[test]
@@ -1322,7 +1356,7 @@ fn battery_level_health_and_the_charge_limit() {
     fs::remove_dir_all(tablet.root.join("sys/class/power_supply")).unwrap();
     tablet.open(Page::Display);
     tablet.tick();
-    assert_eq!(tablet.app.side().iter().map(|(_, page)| page.title()).collect::<Vec<_>>(), ["Wi-Fi", "Bluetooth", "Display", "Side strips", "Date and time", "Cloud", "Storage", "Power", "About"]);
+    assert_eq!(tablet.app.side().iter().map(|(_, page)| page.title()).collect::<Vec<_>>(), ["Wi-Fi", "Bluetooth", "Display", "Side strips", "Date and time", "Cloud", "Storage", "Power", "System"]);
     tablet.shot("no-battery");
     tablet.open(Page::Battery);
     assert!(tablet.app.items.is_empty());
@@ -1766,7 +1800,7 @@ fn shown_side(tablet: &Tablet, size: (i32, i32)) -> Vec<Rect> {
 fn every_screen_fits_both_ways_in_four_greys() {
     let mut tablet = Tablet::new();
     let side = tablet.app.side();
-    assert_eq!(side.iter().map(|(_, page)| page.title()).collect::<Vec<_>>(), ["Wi-Fi", "Bluetooth", "Display", "Side strips", "Date and time", "Cloud", "Storage", "Battery", "Power", "About"]);
+    assert_eq!(side.iter().map(|(_, page)| page.title()).collect::<Vec<_>>(), ["Wi-Fi", "Bluetooth", "Display", "Side strips", "Date and time", "Cloud", "Storage", "Battery", "Power", "System"]);
     assert!(side.iter().all(|(icon, page)| !icon.is_empty() && page.back().is_none()));
     tablet.log_in();
     fs::create_dir_all(tablet.root.join("cache/mainline/settings/sncloud")).unwrap();
@@ -1852,7 +1886,7 @@ fn pages_are_drawn_before_the_system_answers() {
     let first = started.elapsed();
     assert!(first < Duration::from_millis(100), "the first page took {first:?}");
     let side = |tablet: &Tablet| tablet.app.side().into_iter().map(|(icon, page)| (icon, page.title())).collect::<Vec<_>>();
-    assert_eq!(side(&tablet).iter().map(|row| row.1.as_str()).collect::<Vec<_>>(), ["Wi-Fi", "Bluetooth", "Display", "Side strips", "Date and time", "Cloud", "Storage", "Battery", "Power", "About"]);
+    assert_eq!(side(&tablet).iter().map(|row| row.1.as_str()).collect::<Vec<_>>(), ["Wi-Fi", "Bluetooth", "Display", "Side strips", "Date and time", "Cloud", "Storage", "Battery", "Power", "System"]);
     // Nothing of the battery either: its files are read with the other answers, not before the picture.
     assert!(tablet.app.page == Page::Wifi && side(&tablet)[7].0 == "battery-empty" && !tablet.labels().contains(&"Cafe Corner 2"));
     assert!(!tablet.app.words().contains("Loading"));
@@ -1867,7 +1901,7 @@ fn pages_are_drawn_before_the_system_answers() {
     assert_eq!((tablet.app.waiting, draws(&mut tablet).0), (1, 0));
 
     // The pages behind it: drawn first, filled in after, once.
-    for (page, label, value) in [(Page::Cloud, "Last sync", "Never"), (Page::Storage, "Free", "1.4 GB of 1.9 GB"), (Page::Battery, "Health", "92 %"), (Page::About, "Kernel", "Linux 7.4.0"), (Page::Updates, "Reader", "2027.01.02.0930"), (Page::Time, "Time zone", "UTC"), (Page::Wifi, "Cafe Corner 2", "")] {
+    for (page, label, value) in [(Page::Cloud, "Last sync", "Never"), (Page::Storage, "Free", "1.4 GB of 1.9 GB"), (Page::Battery, "Health", "92 %"), (Page::System, "Kernel", "Linux 7.4.0"), (Page::Updates, "Reader", "2027.01.02.0930"), (Page::Time, "Time zone", "UTC"), (Page::Wifi, "Cafe Corner 2", "")] {
         let started = Instant::now();
         tablet.app.open(page.clone());
         let mut canvas = tablet.screen.canvas();
