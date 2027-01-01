@@ -871,8 +871,8 @@ fn gather(sys: &System, store: &Store, page: &Page) -> Facts {
         };
         let cloud = (*page == Page::Cloud).then(|| scope.spawn(cloud));
         let now = matches!(page, Page::Time | Page::Cloud).then(|| scope.spawn(|| clock(sys, zone, None)));
-        let disk = (*page == Page::Storage).then(|| scope.spawn(|| disk(&sys.run("df", &["-k", "/cache"]))));
-        let used = (*page == Page::Storage).then(|| scope.spawn(|| [sys.files.join("Note"), sys.files.join("Document"), sys.file("/cache/mainline/apk")].map(|folder| weight(&folder, 8))));
+        let disk = (*page == Page::Storage).then(|| scope.spawn(|| disk(&sys.run("df", &["-k", "/"]))));
+        let used = (*page == Page::Storage).then(|| scope.spawn(|| [sys.files.join("Note"), sys.files.join("Document"), sys.file("/android/linux")].map(|folder| weight(&folder, 8))));
         // A few small files, read here while the programs above answer; the list at the left
         // shows the battery on every page.
         let battery = Some(battery(sys));

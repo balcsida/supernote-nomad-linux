@@ -94,8 +94,8 @@ const SWAYMSG: &str = "#!/bin/sh\necho \"$*\" >> \"${0%/*}/../sway\"\n";
 const DF: &str = r#"#!/bin/sh
 echo "Filesystem           1K-blocks      Used Available Use% Mounted on"
 case "$2" in
-/cache) echo "/dev/mmcblk0p12        2031440    524288   1507152  26% /cache" ;;
-*) echo "rootfs                 1961240    480000   1481240  24% /" ;;
+/) echo "/dev/mmcblk0p16        2031440    524288   1507152  26% /" ;;
+*) exit 1 ;;
 esac
 "#;
 
@@ -247,7 +247,7 @@ impl Tablet {
         let folders = [
             "bin", "run", "bt", "iwd/known", "iwd/pass", "sys/devices/platform/fdec0000.ebc", "sys/class/net/wlan0", "proc/sys/kernel", "proc/device-tree", "etc",
             "sys/class/power_supply/rk817-battery", "sys/class/power_supply/rk817-charger",
-            "cache/mainline/settings", "cache/mainline/files/Note/Work", "cache/mainline/files/Document", "cache/mainline/apk",
+            "cache/mainline/settings", "cache/mainline/files/Note/Work", "cache/mainline/files/Document", "android/linux/usr/lib",
         ];
         for folder in folders {
             fs::create_dir_all(root.join(folder)).unwrap();
@@ -1108,7 +1108,7 @@ fn what_the_tablet_starts_with_is_kept_for_the_home_screen() {
 fn storage_and_about_show_no_identifiers() {
     let mut tablet = Tablet::new();
     fs::write(tablet.root.join("cache/mainline/files/Note/Work/Big.note"), vec![0; 2 << 20]).unwrap();
-    fs::write(tablet.root.join("cache/mainline/apk/APKINDEX.tar.gz"), vec![0; 5 << 20]).unwrap();
+    fs::write(tablet.root.join("android/linux/usr/lib/libgallium.so"), vec![0; 5 << 20]).unwrap();
     tablet.tap("Storage");
     tablet.shot("storage");
     assert_eq!(tablet.labels(), ["Free", "Notebooks", "Documents", "System"]);
