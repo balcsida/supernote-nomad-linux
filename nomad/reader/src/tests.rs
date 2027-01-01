@@ -657,7 +657,7 @@ fn pages_are_set_as_the_look_says() {
     }
     // Two columns: nothing in the white between them, both used, everything once and in order,
     // about half as many pages again as nothing; also in the narrowest there can be.
-    for (screen, style) in [(LYING, usual), (UPRIGHT, usual), (UPRIGHT, sized(48).with(Set::Sides, 41))] {
+    for (screen, style) in [(LYING, usual), (LYING, sized(48).with(Set::Sides, 41))] {
         let style = style.with(Set::Columns, 1);
         let (left, sheets) = (layout::column(screen.0, screen.1, &style), pages(screen, &style));
         let right = screen.0 - left.x - left.w;
@@ -670,6 +670,8 @@ fn pages_are_set_as_the_look_says() {
         // (In the narrowest an address is longer than a page.)
         assert!(sheets.windows(2).all(|pair| pair[0].first <= pair[1].first));
     }
+    // Upright they are not for: the pages are the same as without.
+    assert_eq!(pages(UPRIGHT, &usual.with(Set::Columns, 1)), pages(UPRIGHT, &usual));
     // Lines further apart, and paragraphs: a full page's lines, one below the other.
     let steps = |style: &Style| {
         let ys: Vec<i32> = runs(&pages(UPRIGHT, style)[1..2]).iter().map(|run| run.2).collect();

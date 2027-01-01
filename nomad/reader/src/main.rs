@@ -787,8 +787,11 @@ impl Reader {
         // Lying there is room for two in a row of those with steps too.
         let across = 1 + (w > h) as usize;
         let below = steps.len().div_ceil(across);
-        let top = h - (below + (switches.len() + book as usize).div_ceil(2)) as i32 * kit::ROW;
+        // Upright the first switch, the columns', needs a whole row for its label.
+        let wide = (book && w < h) as usize;
+        let top = h - (below + (wide + switches.len() + book as usize).div_ceil(2)) as i32 * kit::ROW;
         let cell = |row: usize, n: usize, of: usize| Rect::new(w * n as i32 / of as i32, top + row as i32 * kit::ROW, w / of as i32, kit::ROW);
+        let half = |n: usize| if n < wide { cell(below, 0, 1) } else { cell(below + (n + wide) / 2, (n + wide) % 2, 2) };
         canvas.fill(Rect::new(0, top, w, h - top), WHITE);
         self.spots.push((Rect::new(0, top, w, h - top), Act::None));
         for (n, kind) in steps.iter().enumerate() {
@@ -803,12 +806,12 @@ impl Reader {
             }
         }
         for (n, kind) in switches.iter().enumerate() {
-            let (place, on) = (cell(below + n / 2, n % 2, 2), style.on(kind.set));
+            let (place, on) = (half(n), style.on(kind.set));
             kit::row(canvas, place, &kit::Row { label: kind.label, tail: kit::Tail::Switch(on), ..kit::Row::default() });
             self.spots.push((place, Act::Look(style.with(kind.set, !on as i32))));
         }
         if book {
-            let (place, usual) = (cell(below + switches.len() / 2, switches.len() % 2, 2), Style::default());
+            let (place, usual) = (half(switches.len()), Style::default());
             kit::row(canvas, place, &kit::Row { label: "Set all to default", off: style == usual, ..kit::Row::default() });
             self.spots.push((place, if style == usual { Act::None } else { Act::Look(usual) }));
         }

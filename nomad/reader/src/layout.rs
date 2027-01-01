@@ -37,7 +37,7 @@ pub struct Sheet {
 /// what is left of a line adds to it), and never more than some sixty letters wide.
 pub fn column(width: i32, height: i32, style: &Style) -> Rect {
     let (px, mm) = (style.px(), |set| style.get(set) * 300 * 10 / 254);
-    let (sides, count) = (if style.on(Set::Sides) { mm(Set::Sides) } else { width / 11 }, 1 + style.get(Set::Columns));
+    let (sides, count) = (if style.on(Set::Sides) { mm(Set::Sides) } else { width / 11 }, 1 + two(width, height, style) as i32);
     let between = gutter(style) * (count - 1);
     let w = (width - 2 * sides - between) / count;
     let w = if style.on(Set::Sides) { w } else { w.min(30 * px) };
@@ -45,6 +45,11 @@ pub fn column(width: i32, height: i32, style: &Style) -> Rect {
     // so that the bar and the foot, when they are brought up, do not cut through a line.
     let (top, bottom) = if style.on(Set::Ends) { (mm(Set::Ends), mm(Set::Ends)) } else { (144.min(height / 6), 134.min(height / 6)) };
     Rect::new((width - w * count - between) / 2, top, w, height - top - bottom)
+}
+
+/// Whether two columns stand beside each other: only on a lying screen, upright they are too narrow.
+fn two(width: i32, height: i32, style: &Style) -> bool {
+    width > height && style.on(Set::Columns)
 }
 
 /// The white between two columns.
@@ -344,7 +349,7 @@ pub fn chapter(blocks: &[Block], number: usize, width: i32, height: i32, style: 
         count += block.count();
     }
     sheets.retain(|sheet| !sheet.parts.is_empty());
-    if !style.on(Set::Columns) {
+    if !two(width, height, style) {
         return sheets;
     }
     // What was set so far are columns: every second one moves over to stand beside the one before.

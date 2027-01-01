@@ -14,7 +14,7 @@ pub enum Set {
     Lines,
     /// White between two paragraphs, in percent of a line.
     Apart,
-    /// Two columns; lines flush at the right too; words divided; bold and italic letters;
+    /// Two columns on a lying screen; lines flush at the right too; words divided; bold and italic letters;
     /// letters with soft (grey) edges.
     Columns,
     Flush,
@@ -48,7 +48,7 @@ pub const KINDS: [Kind; 10] = [
     steps(Set::Ends, "ends", "Top/bottom margin", [0, 41, 2, 0]),
     steps(Set::Lines, "lines", "Line spacing", [100, 220, 5, 145]),
     steps(Set::Apart, "apart", "Paragraph spacing", [0, 200, 25, 0]),
-    switch(Set::Columns, "columns", "Two columns", 0),
+    switch(Set::Columns, "columns", "Two columns in landscape", 0),
     switch(Set::Flush, "flush", "Justify text", 1),
     switch(Set::Divide, "divide", "Hyphenation", 1),
     switch(Set::Faces, "faces", "Bold and italics", 1),
