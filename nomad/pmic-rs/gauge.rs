@@ -92,6 +92,8 @@ pub(crate) struct Reading {
     pub(crate) level: i32,
     pub(crate) volt_uv: i32,
     pub(crate) cur_ua: i32,
+    /// The battery feeds the tablet. With a cable in, a current that may be the zero's error is none.
+    pub(crate) draining: bool,
     pub(crate) input_uv: i32,
     pub(crate) charge_volt_uv: i32,
     pub(crate) charge_cur_ua: i32,
@@ -130,6 +132,7 @@ pub(crate) fn reading(raw: &Raw, board: &Board) -> Reading {
         level: if full_uah > 0 { ((now_uah as i64 * 100 + full_uah as i64 / 2) / full_uah as i64) as i32 } else { 0 },
         volt_uv: volts(raw.voltage, raw.calib),
         cur_ua: (raw.current as i64 * 172 / res_div) as i32,
+        draining: raw.sys_sts & 0x40 == 0 || raw.current < -ZERO_STEPS,
         // The input is measured through a divider; readings of 0 and 1 mean nothing is there.
         input_uv: if raw.input > 1 { (volts(raw.input, raw.calib) as i64 * 60 / 46) as i32 } else { 0 },
         charge_volt_uv: 4_100_000 + (raw.chrg_out >> 4 & 7) as i32 * 50_000,
@@ -236,6 +239,13 @@ mod tests {
         }
         // ...and never more than the chip's own can be wrong by.
         assert_eq!(zero(&Raw { zero: 0x8298 + ZERO_STEPS as u16, ..FULL }, true), None);
+    }
+
+    #[test]
+    fn the_zeros_error_is_no_draining() {
+        let draining = |current, sys_sts| reading(&Raw { current, sys_sts, ..FULL }, &BOARD).draining;
+        assert_eq!([draining(1, 0xc0), draining(-1, 0xc0), draining(-ZERO_STEPS, 0xc0), draining(-ZERO_STEPS - 1, 0xc0)], [false, false, false, true]);
+        assert!(draining(0, 0x80)); // no cable: what runs, runs from the battery
     }
 
     #[test]

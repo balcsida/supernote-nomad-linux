@@ -294,8 +294,8 @@ impl Chip {
             state.holding = hold;
             return Ok(true);
         }
-        // The current's sign decides between charging and discharging (`battery_get`), which the lights follow.
-        Ok((before.level, before.plugged, before.charger, before.present, before.cur_ua < 0) != (reading.level, reading.plugged, reading.charger, reading.present, reading.cur_ua < 0))
+        // `draining` decides between charging and discharging (`battery_get`), which the lights follow.
+        Ok((before.level, before.plugged, before.charger, before.present, before.draining) != (reading.level, reading.plugged, reading.charger, reading.present, reading.draining))
     }
 
     /// Before the system goes down or the driver goes: the battery charges fully again, for
@@ -367,7 +367,7 @@ unsafe extern "C" fn battery_get(supply: *mut bindings::power_supply, property: 
     let answer = match property {
         bindings::power_supply_property_POWER_SUPPLY_PROP_PRESENT => r.present as i32,
         bindings::power_supply_property_POWER_SUPPLY_PROP_STATUS => (match r.charger {
-            _ if r.cur_ua < 0 => bindings::POWER_SUPPLY_STATUS_DISCHARGING,
+            _ if r.draining => bindings::POWER_SUPPLY_STATUS_DISCHARGING,
             // Held at the limit with a charger in: what programs know as "not charging".
             _ if state.holding => bindings::POWER_SUPPLY_STATUS_NOT_CHARGING,
             Charger::Off => bindings::POWER_SUPPLY_STATUS_NOT_CHARGING,
