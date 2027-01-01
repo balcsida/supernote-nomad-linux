@@ -20,7 +20,13 @@ apk update
 upgrade
 ```
 
-`upgrade` is `apk upgrade` that also keeps the tablet awake. What it did is in `/var/log/upgrade.log`.
+`upgrade` is `apk upgrade` that also keeps the tablet awake. What it did is in `/var/log/upgrade.log`. With names of
+packages it installs those instead.
+
+The browser is not in the image. Settings, System, "Install browser" gets it, or `upgrade nomad-browser` in a shell:
+about 100 MB to download, 250 MB on the tablet. The button needs an image from after 2027-01-01; with an older one use
+`apk add nomad-browser`. From then on "Update all" brings Firefox's updates too, which are as large. To remove it:
+`apk del nomad-browser`, and `deluser --remove-home browser` for its bookmarks and passwords.
 
 The programs are `nomad-home`, `nomad-notes`, `nomad-reader`, `nomad-planner` and `nomad-settings`. An image brings
 those of its own build and installs them at its first start, unless there are newer ones already. So:
@@ -41,7 +47,7 @@ Build the image first, from a commit that is pushed. Then:
 sh dev/release.sh
 ```
 
-It signs the packages of that build and makes a GitHub release of them, which every tablet finds from then on. It
+It signs the packages of that build, the browser's included, and makes a GitHub release of them, which every tablet finds from then on. It
 needs `gh`, logged in, and the private key (`~/.config/supernote-nomad-linux/packages.key`, or `KEY=FILE`). The public
 half is in the image, `nomad/system/etc/apk/keys/supernote-nomad-linux.pub`. If you build your own images, make a
 key of your own, replace that file, and put your own repository into `nomad/system/etc/apk/repositories.d/nomad.list`:

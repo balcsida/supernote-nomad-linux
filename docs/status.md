@@ -76,6 +76,7 @@ The programs have their own, longer lists next to the stock software's features:
 | Handwriting: search and conversion to text | works, rough | offline. A draft to be corrected, not a transcript |
 | Planner: to-dos, calendar, digests | works | no reminders, no sync of to-dos and digests |
 | KOReader | works | packed separately, see [building.md](building.md) |
+| Browser | on the PC | Firefox, installed from Settings, System. Turning pages, typing, the strips, downloads and the way back to the home screen have a test; speed, memory, touch and the pen on the tablet are not known yet. Fields for numbers get the whole keyboard |
 | Reader: PDF and EPUB, contents, bookmarks, how pages look (size, margins, spacing, two columns in landscape) | works | no pen notes on documents (marked parts go to the digests), no search, no text selection; DRM books do not open |
 | Reader: the place kept in step with KOReader on other devices | works, little tested | through KOReader's own progress sync (Settings, Cloud, KOReader sync). Places were compared with KOReader's engine on five books, the server only with a stand-in. Both devices need the same file; accounts are made in KOReader |
 | Settings: Wi-Fi, display, date and time, side strips, battery, storage, cloud login, power | works | |
