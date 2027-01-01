@@ -111,7 +111,7 @@ They find each other through a few fixed things:
 | `recovery` partition | The image: kernel, device tree, initramfs |
 | `misc` partition, first 2048 bytes | The boot loader's "start recovery" switch |
 | `waveform` partition | The panel's waveform, read at every start, never written |
-| `/cache/mainline/` | `settings/`, `iwd/` (Wi-Fi networks with passwords), `bluetooth/` (paired keyboards with their keys), `dmesg.txt`, `state.txt`, `install.log` and `apps.log` (logs), `boot-choice`, `boot-menu-on`, `boot-menu-image`, `light-sleep` and `ultra-sleep` (which sleep to use) |
+| `/cache/mainline/` | `settings/`, `iwd/` (Wi-Fi networks with passwords), `bluetooth/` (paired devices with their keys), `dmesg.txt`, `state.txt`, `install.log` and `apps.log` (logs), `boot-choice`, `boot-menu-on`, `boot-menu-image`, `light-sleep` and `ultra-sleep` (which sleep to use) |
 | `/android/media/0/` | Notebooks and documents, shared with Android (`/data/media/0` there) |
 | `/android/nomad-linux/` | The installed system, which sees itself as `/` (`/data/nomad-linux` in Android). About 310 MB |
 | memory | The image's own files: modules, firmware, our scripts and tools; `/tmp` and `/run` |
