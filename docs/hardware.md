@@ -14,7 +14,7 @@ details and the reasons in its comments.
 | Pen | Wacom EMR digitiser (W9013 family) on I2C bus 3, address 0x09; 15819 x 11864 positions, 4096 pressure levels, tilt | `wacom_pen_rs` (Rust) | works |
 | Touchscreen | Parade TrueTouch on I2C bus 1, address 0x24 | `truetouch_rs` (Rust) | works. Mainline's `cyttsp5` does not start this chip |
 | Side strips | One Cypress TrueTouch controller for both, I2C bus 4, address 0x28 | `truetouch_rs`, or mainline `cyttsp5` with a fix in the patch | works |
-| Power chip | Rockchip RK817 on I2C bus 0, address 0x20: rails, charger, battery gauge, clock | `rk817_rs` (Rust) | level, state, a charge limit, clock and power key work; rails are not driven |
+| Power chip | Rockchip RK817 on I2C bus 0, address 0x20: rails, charger, battery gauge, clock | `rk817_rs` (Rust) | level, state, a charge limit, clock and power key work; switching off works; rails are not driven |
 | CPU regulator | Silergy SYR827 on I2C bus 0, address 0x41 | mainline `fan53555` | works |
 | Battery | 2700 mAh, charged to 4.4 V | | |
 | Lights | Three green LEDs on GPIO2 C0, B7 and C1, on or off only | mainline `pwm-gpio` and `leds-pwm-multicolor`, which dim the two charging lights in software (`/sys/class/leds/green:charging`); `leds-gpio` for the third | `charging-light` chooses what the two show; dark in sleep. The third (`/sys/class/leds/green:status`) has no job yet |
@@ -66,9 +66,10 @@ Other than that Linux switches one rail of the RK817 on, the touch controllers' 
 the rest alone. They stay as the boot loader left them, and the device tree describes the three it needs as fixed
 regulators. Two consequences:
 
-- The Wi-Fi chip's 32 kHz clock comes from the RK817. Nothing here turns it on. It runs because Android leaves it
-  on and a restart does not reset the chip. A start into Linux that did not pass through Android might not have
-  it. This is one of the open points for running without Android.
+- The Wi-Fi chip's 32 kHz clock comes from the RK817. Android leaves it on and a restart does not reset the chip,
+  but switching the tablet off does. `rk817_rs` turns it on, but only after the kernel has first looked for the Wi-Fi chip.
+  So the first start after the tablet was off might be without Wi-Fi, and a restart should bring it back. I looked once,
+  on 1 January 2027, and Wi-Fi was there.
 - The 3.0 V supply of touch, side strips and pen (LDO 8) stays on over a restart in the same way, but not when the chip
   itself was off, for example after an empty battery. So init sets its voltage and switches it on before it loads the drivers.
 

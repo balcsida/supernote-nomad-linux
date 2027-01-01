@@ -19,8 +19,9 @@
 //! keyboard strip-swipe makes: KOReader then keeps the place in the book, and puts its clock right.
 //!
 //! What it does when:
-//! - the key, cover open: let go within a second and a half, the tablet sleeps. The press that
-//!   wakes it, and any within a second after, only wakes;
+//! - the key, cover open: let go within a second and a half, the tablet sleeps; held for longer,
+//!   the power menu comes up (`settings power`). The press that wakes the tablet, and any within
+//!   a second after, only wakes;
 //! - the cover closes: sleep. Opening it wakes (the kernel does that) and it stays awake;
 //! - the key inside a closed cover: the kernel wakes the tablet, and two seconds later it sleeps
 //!   again unless the cover has opened. If a sleep fails with the cover closed it is tried again,
@@ -28,6 +29,8 @@
 //! - the charger is pulled out of a sleeping tablet: the power chip's driver wakes it from the
 //!   light sleep, and two seconds later it sleeps again, now deep. The key pressed before that
 //!   keeps it awake;
+//! - the charger is plugged into a sleeping tablet: the driver wakes it and it stays awake, unless
+//!   the cover is closed;
 //! - the cover's state when this starts decides nothing: only a cover seen closing sends the
 //!   tablet to sleep (a tablet started inside its cover stays awake);
 //! - a key pressed, or the cover moved, while the tablet is on its way to sleep calls the sleep
@@ -53,7 +56,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-/// A press held longer than this is no wish to sleep.
+/// A press held this long is no wish to sleep but one for the power menu.
 const LONG_MS: u64 = 1500;
 /// After a sleep, a key going down within this time belongs to the waking.
 const QUIET_MS: u64 = 1000;
@@ -141,9 +144,14 @@ impl Policy {
         false
     }
 
-    /// When the next `Tick` is due, if any is.
+    /// Whether the key is held for long by `now`. Says so once: letting go then does nothing.
+    fn held(&mut self, now: u64) -> bool {
+        self.pressed.take_if(|down| now - *down >= LONG_MS).is_some()
+    }
+
+    /// When the next `Tick` or `held` is due, if any is.
     fn due(&self, auto: Option<u64>) -> Option<u64> {
-        [self.again, auto.map(|auto| self.used + auto)].into_iter().flatten().min()
+        [self.again, self.pressed.map(|down| down + LONG_MS), auto.map(|auto| self.used + auto)].into_iter().flatten().min()
     }
 }
 
@@ -273,6 +281,17 @@ fn wakeup_count() -> Option<String> {
     receive.recv_timeout(Duration::from_secs(2)).ok()?.ok()
 }
 
+/// Shows the power menu, unless it is there already. It gets a workspace of its own, and goes back to the
+/// first one when it closes: a program it covered would otherwise have to ask for the whole screen
+/// again, which KOReader does not. Without a desktop there is no menu.
+fn power_menu() {
+    const SHOW: &str = r#"sway="swaymsg -q -s /run/user/0/sway-ipc.0.$(pidof sway).sock"
+$sway '[app_id="^power$"] focus' 2> /dev/null || $sway 'workspace power; exec settings power'"#;
+    if !Command::new("sh").args(["-c", SHOW]).status().is_ok_and(|done| done.success()) {
+        eprintln!("sleepd: no power menu");
+    }
+}
+
 /// Sleeps, and comes back when the tablet is awake again, with what `Policy` is to hear of it.
 fn sleep(state: &str, devices: &[(String, File)]) -> Input {
     if Path::new("/tmp/awake").exists() {
@@ -385,6 +404,9 @@ fn main() {
         }
         devices.retain(|(_, device)| !gone.contains(&device.as_raw_fd()));
         to_sleep |= policy.step(now(), Input::Tick, auto);
+        if policy.held(now()) {
+            thread::spawn(power_menu);
+        }
         if to_sleep {
             let over = sleep(state, &devices);
             policy.step(now(), over, auto);
@@ -425,10 +447,27 @@ mod tests {
     }
 
     #[test]
-    fn a_long_press_does_nothing() {
+    fn a_long_press_does_not_sleep() {
         let mut policy = Policy::default();
         assert_eq!(run(&mut policy, &[(0, Input::Key(true)), (LONG_MS, Input::Key(false))]), []);
         assert_eq!(run(&mut policy, &[(2000, Input::Key(true)), (2000 + LONG_MS - 1, Input::Key(false))]), [2000 + LONG_MS - 1]);
+    }
+
+    #[test]
+    fn a_key_held_for_long_brings_up_the_menu_once() {
+        let mut policy = Policy::default();
+        policy.step(2000, Input::Key(true), None);
+        assert_eq!(policy.due(None), Some(2000 + LONG_MS));
+        assert!(!policy.held(2000 + LONG_MS - 1) && policy.held(2000 + LONG_MS));
+        assert!(!policy.held(9000) && policy.due(None).is_none());
+        // Letting go afterwards sends nothing to sleep.
+        assert!(!policy.step(9000, Input::Key(false), None));
+        // Let go in time: no menu. Nor from the press that wakes the tablet, or inside the closed cover.
+        assert_eq!(run(&mut policy, &[(10_000, Input::Key(true)), (10_100, Input::Key(false)), (10_110, Input::Key(true))]), [10_100]);
+        assert!(!policy.held(20_000));
+        let mut policy = Policy { closed: true, ..Policy::default() };
+        policy.step(2000, Input::Key(true), None);
+        assert!(!policy.held(9000));
     }
 
     #[test]

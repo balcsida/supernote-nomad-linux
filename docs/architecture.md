@@ -86,10 +86,11 @@ All of them are Rust, full-screen Wayland clients, built for `aarch64-unknown-li
 | `recognise` | `nomad/recognise` | Library that reads handwriting, used by `notes` |
 | `settings` | `nomad/settings` | Wi-Fi, Bluetooth, display, date and time, side strips, battery, storage, cloud, power |
 | `sncloud` | `nomad/sncloud` | Command-line sync with Supernote Cloud; `settings` runs it |
-| `bootmenu` | `nomad/bootmenu` | The question at power-on |
+| `bootmenu` | `nomad/bootmenu` | The question at power-on; at a shutdown the charging screen, and the picture that stays while the tablet is off |
 | `strip-swipe`, `autorotate` | `nomad/strip-swipe`, `nomad/autorotate` | Single-file tools: swipes on the side strips become key presses (F13 to F16) for the program in front; the screen turns with the tablet |
 
-`sleepd` (`nomad/sleepd`) puts the tablet to sleep: the power key, the cover, or some minutes without use.
+`sleepd` (`nomad/sleepd`) puts the tablet to sleep: the power key, the cover, or some minutes without use. Held for a
+second and a half, the power key brings up the power menu (`settings power`), on a workspace of its own in sway.
 On the charger it uses the light sleep, otherwise the deep one.
 KOReader (`nomad/koreader`) runs next to these as an unchanged package with our device files.
 

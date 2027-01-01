@@ -207,6 +207,10 @@ The script writes only when all three of these hold:
 Under Linux the same three rules hold. The order is written about half a minute after the desktop is up, so the menu
 also comes after a forced restart or an empty battery. Before that point a forced restart lands in Android.
 
+Settings, Power has the time the menu waits. "Off" starts Linux without asking, and "Restart into Android" there then
+starts Android once. The order is not written until half a minute after the desktop is up, so a forced restart before
+that still lands in Android.
+
 To have Android start directly again, delete the switch file. The next start may still ask once.
 
 The same script has a second job, see below. Install it even if you do not want the menu, and leave the

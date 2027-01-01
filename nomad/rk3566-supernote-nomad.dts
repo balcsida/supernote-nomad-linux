@@ -163,10 +163,11 @@
 	};
 
 	/*
-	 * The chip also needs the RK817's second 32 kHz output ("ext_clock" in the vendor tree). The RK817 has
-	 * no node yet, so nothing here asks for it: it is running when we get here because Android leaves it on
-	 * (register 0xf2 read back as 0xa0, bit 7 = on) and a restart does not reset that chip.
-	 * shortcut: depends on that leftover; give this node `clocks = <&rk817 1>` once the RK817 is described.
+	 * The chip also needs the RK817's second 32 kHz output ("ext_clock" in the vendor tree). Android leaves it on
+	 * (register 0xf2 read back as 0xa0, bit 7 = on) and a restart does not reset that chip, but switching the tablet
+	 * off does. rk817_rs switches it on.
+	 * shortcut: that driver is loaded after this bus is first looked at, so Wi-Fi may be missing in the first start
+	 * after the tablet was off; give this node `clocks = <&rk817 1>` once the RK817 is described as a clock.
 	 */
 	sdio_pwrseq: sdio-pwrseq {
 		compatible = "mmc-pwrseq-simple";
@@ -257,8 +258,8 @@
 	 * (seen 2026-12-25). The rails stay as the boot loader sets them.
 	 *
 	 * Its interrupt line (the power key, the clock's alarm, the charger's plug) is the vendor
-	 * tree's: GPIO0 A3, low while something waits, pulled up. With "wakeup-source" the key and the
-	 * alarm wake a sleeping tablet.
+	 * tree's: GPIO0 A3, low while something waits, pulled up. With "wakeup-source" all three
+	 * wake a sleeping tablet.
 	 */
 	gauge@20 {
 		compatible = "nomad,rk817-gauge";

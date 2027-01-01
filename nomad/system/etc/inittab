@@ -13,3 +13,6 @@ ttyGS0::respawn:-/bin/sh
 # After an update this very program still has the old files open, and OpenRC cannot make the data partition read-only.
 # The kernel can, and only then is the partition left clean for Android.
 ::shutdown:/bin/echo u > /proc/sysrq-trigger
+# Switched off, not restarted (`restart` leaves the file): what the screen shows from now on. Last, because with a charger
+# plugged in it goes on until that is pulled. Code 3: the power key was held meanwhile, so start again.
+::shutdown:/bin/sh -c '[ ! -e /run/off ] || { /usr/local/bin/bootmenu off; [ $? = 3 ] && /sbin/reboot -f; /usr/local/bin/ebc-refresh; }'

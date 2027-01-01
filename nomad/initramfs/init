@@ -147,6 +147,8 @@ echo s2idle > /sys/power/mem_sleep 2>/dev/null
 # a shell first.
 [ -e "$L/by-hand" ] || load rk817_rs
 await '[ -e /dev/fb0 ]'
+# The kernel keeps the screen off until somebody asks for it, and what is drawn on /dev/fb0 until then is not shown.
+echo 0 > /sys/class/graphics/fb0/blank
 [ -e /dev/fb0 ] && echo 0 > /sys/class/graphics/fbcon/cursor_blink 2>/dev/null   # a blinking cursor would refresh the panel forever
 if [ -e /dev/fb0 ] && [ $SCREEN = rockchip_ebc ]; then   # the C driver: a page of text, whose refresh also gives it the temperature
   {
@@ -167,11 +169,22 @@ fi
 echo "nomad: screen and input are up" > /dev/kmsg
 save "after loading the screen modules" & SAVED=$!
 
+# Switched off by "restart off", and started not by the power key but by a charger (the power chip's ON_SOURCE, 0xf5, says
+# 40): the battery's level until the charger is pulled, then off again. The power key held meanwhile goes on with the start.
+# The chip says 40 after a restart too, but then the last kernel's log is still in memory.
+if [ -e $L/switched-off ] && [ "$(i2cxfer /dev/i2c-0 20 f5 1)" = 40 ] && mount -t pstore pstore /sys/fs/pstore &&
+   [ ! -e /sys/fs/pstore/console-ramoops-0 ] && bootmenu plugged; then
+  ebc-refresh; wait $SAVED; umount /cache; poweroff -f
+fi
+rm -f $L/switched-off
+
 # The question at power-on: Linux or Android (nomad/bootmenu). What was chosen last time starts by itself
-# after 5 s. Without a screen nobody can answer, and the test behaviour below stands.
+# after the time chosen in Settings, or 5 s. Without a screen nobody can answer, and the test behaviour below stands.
 if [ -e /dev/fb0 ] && command -v bootmenu > /dev/null; then
-  OS=$(bootmenu "$(cat $L/boot-choice 2>/dev/null)" 5)
-  [ -n "$L" ] && echo "$OS" > $L/boot-choice
+  WAIT=$(sed -n 's/^boot_wait=//p' $L/settings/settings.txt 2>/dev/null)
+  OS=$(bootmenu "$(cat $L/boot-choice 2>/dev/null)" "${WAIT:-5}")
+  # Without a menu Android starts this once, after "Restart into Android": else nothing would lead back to Linux.
+  [ -n "$L" ] && { [ "$WAIT" = 0 ] && echo linux || echo "$OS"; } > $L/boot-choice
   if [ "$OS" != linux ]; then   # a plain restart: the boot control block was cleared above, so the bootloader starts Android
     wait $SAVED; save "before Android"; umount /cache; reboot -f
   fi

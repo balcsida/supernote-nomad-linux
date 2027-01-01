@@ -25,20 +25,22 @@ pub(crate) mod reg {
     /// Bit 3: the alarm may raise the interrupt line.
     pub(crate) const RTC_INT: u8 = 0x0f;
     pub(crate) const RTC_INT_ALARM: u8 = 1 << 3;
-    /// Bits 5:4 and 6: the temperatures at which the chip warns and switches off. (Bit 7 is the
-    /// 32 kHz output that the Wi-Fi chip runs on; it is never touched.)
+    /// Bits 5:4 and 6: the temperatures at which the chip warns and switches off.
     pub(crate) const SYS_CFG1: u8 = 0xf2;
     pub(crate) const HOT_MASK: u8 = 0x70;
     /// Warn at 105 degrees, off at 140.
     pub(crate) const HOT_105_OFF_140: u8 = 0x20;
+    /// Bit 7: the 32 kHz output that the Wi-Fi chip runs on.
+    pub(crate) const CLK32K_OUT2: u8 = 1 << 7;
     /// Bits 4:3: what the chip does when its sleep pin is pulled: 0 nothing, 1 the rails' sleep
     /// settings, 2 power off, 3 reset. Only read here.
     pub(crate) const SYS_CFG3: u8 = 0xf4;
     pub(crate) const SLPPIN_MASK: u8 = 3 << 3;
+    /// Bit 0: written with a 1, the chip switches the tablet off at once.
+    pub(crate) const DEV_OFF: u8 = 1 << 0;
     /// Three pairs: what has happened (written with a 1, a bit is forgotten), and next to each
     /// the bits that may not raise the interrupt line.
     pub(crate) const INT_STS0: u8 = 0xf8;
-    pub(crate) const INT_MSK1: u8 = 0xfb;
     /// Bit 1: the interrupt line is high when something happened; 0: low.
     pub(crate) const GPIO_INT_CFG: u8 = 0xfe;
     pub(crate) const INT_POL: u8 = 1 << 1;
@@ -52,15 +54,10 @@ pub(crate) const RTC_ALARM: u8 = 1 << 5;
 pub(crate) const PLUG_IN: u8 = 1 << 0;
 pub(crate) const PLUG_OUT: u8 = 1 << 1;
 
-/// The three mask registers while Linux runs: everything quiet but what this driver handles
+/// The three mask registers, awake and asleep: everything quiet but what this driver handles
 /// (what the C drivers leave after rk805-pwrkey, rtc-rk808 and rk817_charger have asked for
-/// their lines)...
-pub(crate) const MASK_AWAKE: [u8; 3] = [!(PWRON_FALL | PWRON_RISE | RTC_ALARM), !(PLUG_IN | PLUG_OUT), 0xff];
-/// ...and while it sleeps: a charger plugged in or pulled does not wake the tablet...
-pub(crate) const MASK_ASLEEP: [u8; 3] = [MASK_AWAKE[0], 0xff, 0xff];
-/// ...except that pulling it ends the light sleep, which is the one for a tablet on the charger:
-/// `sleepd` then goes on to the deep one.
-pub(crate) const MASK_ASLEEP_LIGHT: [u8; 3] = [MASK_AWAKE[0], !PLUG_OUT, 0xff];
+/// their lines).
+pub(crate) const MASK: [u8; 3] = [!(PWRON_FALL | PWRON_RISE | RTC_ALARM), !(PLUG_IN | PLUG_OUT), 0xff];
 
 /// What one read of the interrupt registers says.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
@@ -149,14 +146,12 @@ mod tests {
 
     #[test]
     fn the_masks_let_through_what_is_handled() {
-        assert_eq!(MASK_AWAKE, [0xdc, 0xfc, 0xff]);
-        assert_eq!(MASK_ASLEEP, [0xdc, 0xff, 0xff]);
-        assert_eq!(MASK_ASLEEP_LIGHT, [0xdc, 0xfd, 0xff]);
+        assert_eq!(MASK, [0xdc, 0xfc, 0xff]);
     }
 
     #[test]
     fn a_press_and_a_release() {
-        let read = |sts0: u8, sts1: u8| [sts0, MASK_AWAKE[0], sts1, MASK_AWAKE[1], 0, MASK_AWAKE[2]];
+        let read = |sts0: u8, sts1: u8| [sts0, MASK[0], sts1, MASK[1], 0, MASK[2]];
         assert_eq!(events(read(0, 0), false), Events::default());
         let press = events(read(PWRON_FALL, 0), false);
         assert_eq!((press.key, press.ack), ([Some(true), None], [PWRON_FALL, 0, 0]));
@@ -171,14 +166,8 @@ mod tests {
     fn what_is_masked_is_left_alone() {
         // Bit 2 ("key held") and the low-battery bit are set in the chip but masked: neither
         // acknowledged nor acted on. The alarm and the charger are.
-        let e = events([0x04 | 0x80 | RTC_ALARM, MASK_AWAKE[0], PLUG_IN | 0x10, MASK_AWAKE[1], 0xff, MASK_AWAKE[2]], false);
+        let e = events([0x04 | 0x80 | RTC_ALARM, MASK[0], PLUG_IN | 0x10, MASK[1], 0xff, MASK[2]], false);
         assert_eq!(e, Events { ack: [RTC_ALARM, PLUG_IN, 0], key: [None, None], alarm: true, plug: true });
-        // Asleep the charger is masked too.
-        let e = events([0, MASK_ASLEEP[0], PLUG_OUT, MASK_ASLEEP[1], 0, MASK_ASLEEP[2]], false);
-        assert_eq!(e, Events::default());
-        // In the light sleep only pulling it counts.
-        let light = |sts1: u8| events([0, MASK_ASLEEP_LIGHT[0], sts1, MASK_ASLEEP_LIGHT[1], 0, MASK_ASLEEP_LIGHT[2]], false).plug;
-        assert!(light(PLUG_OUT) && !light(PLUG_IN));
     }
 
     #[test]

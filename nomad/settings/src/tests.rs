@@ -1091,6 +1091,25 @@ fn dates_typed_by_hand() {
 }
 
 #[test]
+fn the_boot_menus_wait_is_offered_where_there_is_one() {
+    let mut tablet = Tablet::new();
+    tablet.open(Page::Power);
+    assert!(!tablet.app.items.iter().any(|item| matches!(item, Item::Choice("Wait time", ..))));
+    fs::create_dir_all(tablet.root.join("cache/mainline")).unwrap();
+    fs::write(tablet.root.join("cache/mainline/boot-menu-on"), "").unwrap();
+    tablet.open(Page::Power);
+    assert_eq!(tablet.chosen("Wait time"), "5 s");
+    tablet.tap("30 s");
+    // The very line that the image's init looks for.
+    assert!(tablet.chosen("Wait time") == "30 s" && tablet.file("cache/mainline/settings/settings.txt").contains("boot_wait=30\n"));
+    tablet.shot("power-boot-menu");
+    tablet.tap("Off");
+    assert!(tablet.chosen("Wait time") == "Off" && tablet.file("cache/mainline/settings/settings.txt").contains("boot_wait=0\n"));
+    assert!(tablet.app.words().contains("Linux starts without asking."));
+    tablet.shot("power-boot-menu-off");
+}
+
+#[test]
 fn power_asks_first_and_restarts_either_way() {
     let mut tablet = Tablet::new();
     tablet.tap("Power");
@@ -1125,6 +1144,48 @@ fn power_asks_first_and_restarts_either_way() {
     tablet.tap("Restart");
     tablet.answer(true);
     assert_eq!(tablet.app.said, "The tablet did not restart. Try again.");
+}
+
+#[test]
+fn the_power_menu_shuts_down_restarts_or_lets_it_be() {
+    let tablet = Tablet::new();
+    let mut screen = Image::new(1404, 1872);
+    let mut show = |name: &str, menu: &mut power::Menu, button: Option<usize>| {
+        menu.draw(&mut screen.canvas());
+        let at = button.map_or((30, 1800), |number| {
+            let place = kit::ask(&mut Image::new(1404, 1872).canvas(), "Power", "Shut down or restart the tablet?", &["Cancel", "Restart", "Shut down"])[number];
+            (place.x + place.w / 2, place.y + place.h / 2)
+        });
+        if let Some(folder) = std::env::var_os("SETTINGS_SHOTS") {
+            fs::write(Path::new(&folder).join(format!("power-menu-{name}.ppm")), screen.canvas().ppm()).unwrap();
+        }
+        menu.touch(&mut screen.canvas(), at);
+        menu.running()
+    };
+    let menu = || power::Menu::new(System::at(&tablet.root, tablet.root.join("bin")));
+    // "Cancel", a touch beside the panel and Esc close it, and nothing else happens.
+    assert!(!show("asks", &mut menu(), Some(0)) && !show("asks", &mut menu(), None));
+    let mut left = menu();
+    left.typed(&mut Image::new(1404, 1872).canvas(), Key::Enter);
+    assert!(left.running());
+    left.typed(&mut Image::new(1404, 1872).canvas(), Key::Escape);
+    assert!(!left.running() && tablet.file("restarts").is_empty());
+    // The other two go ahead at once, and the menu stays to say so.
+    assert!(show("asks", &mut menu(), Some(1)));
+    assert_eq!(tablet.file("restarts"), "restart\n");
+    let mut off = menu();
+    assert!(show("asks", &mut off, Some(2)));
+    assert_eq!(tablet.file("restarts"), "restart\nrestart off\n");
+    off.draw(&mut Image::new(1404, 1872).canvas());
+    show("says", &mut off, None);
+    // Not in the middle of an update, and a failure is said in the person's words.
+    let sys = System::at(&tablet.root, tablet.root.join("bin"));
+    fs::write(tablet.root.join("sys/power/wake_lock"), "upgrade\n").unwrap();
+    assert_eq!(power::go_down(&sys, &["off"]), "Updates are being installed. Try again in a moment.");
+    assert_eq!(tablet.file("restarts"), "restart\nrestart off\n");
+    fs::write(tablet.root.join("sys/power/wake_lock"), "").unwrap();
+    fs::write(tablet.root.join("bin/restart"), "#!/bin/sh\nexit 1\n").unwrap();
+    assert_eq!(power::go_down(&sys, &["off"]), "The tablet did not shut down. Try again.");
 }
 
 #[test]
