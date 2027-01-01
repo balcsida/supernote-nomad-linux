@@ -469,13 +469,18 @@ fn start_commands_are_quoted() {
     assert_eq!(tablet.log("opened", 2)[1], "settings ");
     assert_eq!(tablet.log("sway", 2), ["exec --", "exec --"]);
     assert_eq!(tablet.files("Note"), ["Tom's \"plan\"; echo no > x $(id).notes"]);
+    // To another device, by Settings.
+    tablet.hit(Hit::Select);
+    tablet.tile("Tom's \"plan\"; echo no > x $(id)");
+    tablet.hit(Hit::Send);
+    assert_eq!((tablet.log("opened", 3)[2].as_str(), &tablet.home.mode), (format!("settings send {}", odd.display()).as_str(), &Mode::Browse));
 
     // Without sway the programs are started as they are.
     env.sway = false;
-    env.start("reader", Some(&env.files.join("Document/Manual.pdf"))).unwrap();
-    assert_eq!(tablet.log("opened", 3)[2], format!("reader {}", env.files.join("Document/Manual.pdf").display()));
+    env.start("reader", &[&env.files.join("Document/Manual.pdf")]).unwrap();
+    assert_eq!(tablet.log("opened", 4)[3], format!("reader {}", env.files.join("Document/Manual.pdf").display()));
     // A program that is not there is an error, and the person is told.
-    assert!(env.start("nothing-of-that-name", None).is_err());
+    assert!(env.start("nothing-of-that-name", &[]).is_err());
     fs::remove_file(tablet.root.join("bin/notes")).unwrap();
     env.sway = false;
     let mut tablet = Tablet::browse(tablet.root.clone(), env, 1404, 1872);
@@ -1376,10 +1381,18 @@ fn a_day_with_the_files() {
 
     // Rename is for one; the others for one or more, and for none nothing.
     tablet.hit(Hit::Select);
-    assert!(![Hit::Rename, Hit::Move, Hit::Duplicate, Hit::Delete].iter().any(|hit| tablet.home.hits.iter().any(|(_, drawn)| drawn == hit)));
+    tablet.shot("select-none");
+    assert!(![Hit::Rename, Hit::Move, Hit::Duplicate, Hit::Send, Hit::Delete].iter().any(|hit| tablet.home.hits.iter().any(|(_, drawn)| drawn == hit)));
     tablet.tile("Lecture");
     tablet.tile("Plan");
     assert!(!tablet.home.hits.iter().any(|(_, hit)| *hit == Hit::Rename) && tablet.home.hits.iter().any(|(_, hit)| *hit == Hit::Move));
+    // Files can be sent, a folder cannot.
+    let sends = |tablet: &Tablet| tablet.home.hits.iter().any(|(_, hit)| *hit == Hit::Send);
+    assert!(sends(&tablet));
+    tablet.shot("select-send");
+    tablet.tile("Old");
+    assert!(!sends(&tablet));
+    tablet.tile("Old");
     tablet.tile("Plan");
     tablet.hit(Hit::Rename);
     assert_eq!(tablet.home.field.text(), "Lecture");

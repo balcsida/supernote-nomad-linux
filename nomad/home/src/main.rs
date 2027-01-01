@@ -213,14 +213,14 @@ impl Env {
         }
     }
 
-    /// Starts another program on the screen, with `file` to open if it is given one.
-    fn start(&self, program: &str, file: Option<&Path>) -> io::Result<()> {
+    /// Starts another program on the screen, with what it is to open or to do if it is given that.
+    fn start(&self, program: &str, args: &[&Path]) -> io::Result<()> {
         if self.sway {
-            let line = file.map_or(program.to_string(), |file| format!("{program} {}", files::quote(&file.to_string_lossy())));
+            let line = args.iter().fold(program.to_string(), |line, arg| format!("{line} {}", files::quote(&arg.to_string_lossy())));
             let asked = self.command("swaymsg").args(["exec", "--", &line]).stdout(Stdio::null()).status()?;
             return if asked.success() { Ok(()) } else { Err(io::Error::other(format!("swaymsg: {asked}"))) };
         }
-        let mut child = self.command(program).args(file).spawn()?;
+        let mut child = self.command(program).args(args).spawn()?;
         // Somebody has to wait for it, or it stays in the process table when it ends.
         thread::spawn(move || child.wait());
         Ok(())
@@ -371,6 +371,8 @@ enum Hit {
     Rename,
     Move,
     Duplicate,
+    /// Send what is ticked to another device, over Bluetooth.
+    Send,
     Delete,
     Confirm,
     Target(usize),
@@ -689,7 +691,7 @@ impl Home {
     /// Starts the program for the file at `path` and remembers it as the last thing opened.
     /// The first screen follows at the next look at it, when the program covers it.
     fn launch(&mut self, program: &str, path: &Path, name: &str) {
-        if let Err(e) = self.env.start(program, Some(path)) {
+        if let Err(e) = self.env.start(program, &[path]) {
             eprintln!("home: {program}: {e}");
             self.said = Some(format!("Could not open “{name}”. Restart the tablet and try again."));
             return;
@@ -819,7 +821,7 @@ impl Home {
             (Hit::Sync, _) => self.sync(),
             (hit @ (Hit::Settings | Hit::Planner), _) => {
                 let program = if hit == Hit::Planner { "planner" } else { "settings" };
-                if let Err(e) = self.env.start(program, None) {
+                if let Err(e) = self.env.start(program, &[]) {
                     eprintln!("home: {program}: {e}");
                     self.said = Some(format!("The {program} cannot be opened. Restart the tablet and try again."));
                 }
@@ -873,6 +875,16 @@ impl Home {
                 self.mode = Mode::MoveTo(chosen, folders, 0);
             }
             (Hit::Duplicate, Mode::Select(chosen)) => self.every(&chosen, |_, entry| files::duplicate(entry).map(drop)),
+            (Hit::Send, Mode::Select(chosen)) => {
+                let args: Vec<&Path> = std::iter::once(Path::new("send")).chain(chosen.iter().map(PathBuf::as_path)).collect();
+                match self.env.start("settings", &args) {
+                    Ok(()) => self.mode = Mode::Browse,
+                    Err(e) => {
+                        eprintln!("home: settings: {e}");
+                        self.said = Some("The settings cannot be opened. Restart the tablet and try again.".into());
+                    }
+                }
+            }
             (Hit::Delete, Mode::Select(chosen)) => self.mode = Mode::Delete(chosen),
             (Hit::Confirm, Mode::Delete(chosen)) => self.every(&chosen, |home, entry| {
                 files::delete(entry)?;
@@ -1002,6 +1014,11 @@ impl Home {
         self.words(canvas, place.x, place.y + TILE.1 + 22, place.w, entry, self.line(entry));
     }
 
+    /// Whether all of these can be sent: files, and none that is locked.
+    fn sends(&self, chosen: &[PathBuf]) -> bool {
+        !chosen.is_empty() && self.chosen(chosen).iter().all(|entry| entry.kind != Kind::Folder && !entry.locked)
+    }
+
     /// What was opened, or the folder shown, as tiles; over them the panel or the question if one is open.
     fn paint_files(&self, canvas: &mut Canvas, hits: &mut Vec<(Rect, Hit)>) {
         let (width, height) = (canvas.width(), canvas.height());
@@ -1010,15 +1027,18 @@ impl Home {
             _ => None,
         };
         if let Some(chosen) = chosen {
+            // Words, not icons: there is no picture everybody reads as "move" or "duplicate".
+            let words = [("Delete", Hit::Delete, !chosen.is_empty()), ("Duplicate", Hit::Duplicate, !chosen.is_empty()), ("Move", Hit::Move, !chosen.is_empty()), ("Rename", Hit::Rename, chosen.len() == 1), ("Send", Hit::Send, self.sends(chosen))];
+            let mut right = width - MARGIN + 20;
+            let room = right - words.iter().map(|(word, ..)| BODY.width(word) + 40).sum::<i32>() - 2 * BAR;
             let title = match chosen.len() {
                 0 => "Select".to_string(),
-                count => format!("{count} selected"),
+                // On the upright screen the words leave room for the number alone.
+                count => Some(format!("{count} selected")).filter(|title| TITLE.width(title) <= room).unwrap_or(count.to_string()),
             };
             hits.push((kit::bar(canvas, &title, "x", &[]).left, Hit::Close));
-            // Words, not icons: there is no picture everybody reads as "move" or "duplicate".
-            let mut right = width - MARGIN + 24;
-            for (word, hit, on) in [("Delete", Hit::Delete, !chosen.is_empty()), ("Duplicate", Hit::Duplicate, !chosen.is_empty()), ("Move", Hit::Move, !chosen.is_empty()), ("Rename", Hit::Rename, chosen.len() == 1)] {
-                let place = Rect::new(right - BODY.width(word) - 48, 0, BODY.width(word) + 48, BAR - RULE);
+            for (word, hit, on) in words {
+                let place = Rect::new(right - BODY.width(word) - 40, 0, BODY.width(word) + 40, BAR - RULE);
                 canvas.label(place, word, BODY, if on { BLACK } else { PALE }, Align::Centre);
                 hits.push((place, if on { hit } else { Hit::Nothing }));
                 right = place.x;
