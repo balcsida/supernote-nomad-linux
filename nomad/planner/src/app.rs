@@ -6,7 +6,7 @@
 use crate::{
     cal::{self, Form, Repeat, REPEATS},
     feed,
-    pad::{Pad, NIB},
+    pad::{self, Pad, NIB},
     picture::{self, Grey},
     store::{self, Digest, Event, Source, Store, Todo, GENERAL},
 };
@@ -199,6 +199,8 @@ pub struct Planner {
     field: Field,
     keyboard: Keyboard,
     pad: Pad,
+    /// The free paper under the list of to-dos: what the pen writes there is a new to-do.
+    paper: Option<Rect>,
     ask: Option<Ask>,
     /// The day of the series that an event was opened from.
     nth: Option<DateTime<Utc>>,
@@ -276,6 +278,7 @@ impl Planner {
             field: Field::new(),
             keyboard: Keyboard::new(),
             pad: Pad::new(1, Rect::new(0, 0, 1, 1), None, None),
+            paper: None,
             ask: None,
             nth: None,
             said: String::new(),
@@ -1052,9 +1055,14 @@ impl Planner {
     fn paint_parts(&mut self, c: &mut Canvas, top: i32) {
         let (w, h) = (c.width(), c.height());
         let wide = w - 2 * MARGIN;
+        let writes = matches!(self.page(), Page::Todos);
+        self.paper = None;
         let parts = match self.parts(wide) {
             Ok(parts) => parts,
-            Err((icon, words)) => return kit::empty(c, Rect::new(0, top, w, h - top), icon, words),
+            Err((icon, words)) => {
+                self.paper = writes.then_some(Rect::new(0, top, w, h - top));
+                return kit::empty(c, Rect::new(0, top, w, h - top), icon, words);
+            }
         };
         // A list that begins without a heading stands a little below what is over it.
         let top = top + match (parts.first(), self.page()) {
@@ -1063,9 +1071,11 @@ impl Planner {
             _ => 0,
         };
         let heights: Vec<i32> = parts.iter().map(|part| part.height(wide)).collect();
-        let mut sheets = sheets(&parts, &heights, h - top);
+        // Under the to-dos two lines stay free on every sheet, to write the next one on.
+        let kept = if writes { 24 + 280 } else { 0 };
+        let mut sheets = sheets(&parts, &heights, h - top - kept);
         if sheets.len() > 1 {
-            sheets = self::sheets(&parts, &heights, h - top - FOOT);
+            sheets = self::sheets(&parts, &heights, h - top - kept - FOOT);
         }
         self.sheets = sheets.len();
         let at = &mut self.pages.last_mut().expect("there is always a page").1;
@@ -1075,6 +1085,13 @@ impl Planner {
         for &n in &sheets[sheet] {
             self.paint_part(c, &parts[n], Rect::new(0, y, w, heights[n]));
             y += heights[n];
+        }
+        // Where the list ends the paper begins, if there is room for a line of writing: ruled
+        // like the sheet that the first stroke opens, so that nothing moves under the pen.
+        let free = Rect::new(0, y + 24, w, h - if sheets.len() > 1 { FOOT } else { 0 } - y - 24);
+        if writes && free.h >= 200 {
+            pad::rules(c, self::sheet(&Page::Ink(Text::Todo(0)), (w, h)), free);
+            self.paper = Some(free);
         }
         if sheets.len() > 1 {
             let (back, on) = kit::pager(c, Rect::new(MARGIN, h - FOOT, wide, FOOT), sheet + 1, sheets.len());
@@ -1453,12 +1470,22 @@ impl App for Planner {
 
     /// Nowhere either while the pen is on a button: it may slide onto the paper from there.
     fn ink(&self) -> Option<(Rect, i32)> {
+        if let (Page::Todos, None, None) = (self.page(), &self.ask, self.pen) {
+            return self.paper.map(|paper| (paper, NIB));
+        }
         (matches!(self.page(), Page::Ink(_)) && !self.pad.rubs && self.pen.is_none()).then(|| (sheet(self.page(), self.image.size()), NIB))
     }
 
     /// The pen's tip writes on the paper, if there is any, and is one more finger elsewhere. A
     /// pen that hovers is nothing at all.
     fn pen(&mut self, canvas: &mut Canvas, event: Pen) {
+        // Writing on the free paper under the to-dos begins a new one, with no button before it.
+        if let (&Pen::Down { x, y, eraser: false }, Some((paper, _)), Page::Todos) = (&event, self.ink(), self.page()) {
+            if paper.contains((x as i32, y as i32)) {
+                self.open(Page::Ink(Text::Todo(0)));
+                self.render(canvas);
+            }
+        }
         let paper = sheet(self.page(), (canvas.width(), canvas.height()));
         let on = |x: f64, y: f64| (x as i32 - paper.x, y as i32 - paper.y);
         let went = match event {

@@ -730,7 +730,8 @@ fn a_to_do_is_written_by_hand_and_written_on_again() {
         let mut tablet = Tablet::new(size, Page::Todos);
         let today = tablet.app.store.now().date();
         let size_of = |tablet: &Tablet| tablet.app.store.todos[0].picture.as_deref().map(|png| picture::size(png).unwrap());
-        assert_eq!(tablet.app.ink(), None);
+        // The empty list is paper already: what is written there begins a to-do.
+        assert!(tablet.app.ink().is_some());
         tablet.press("Open(Ink(Todo");
         // Nothing written, nothing made.
         tablet.press("Save");
@@ -874,6 +875,38 @@ fn handwriting_is_read_until_the_person_puts_the_text_right() {
     tablet.app.tick(&mut tablet.screen.canvas());
     let todo = tablet.app.store.todo(file).unwrap();
     assert_eq!((todo.text.as_str(), todo.ink), ("", None));
+}
+
+#[test]
+fn writing_under_the_list_begins_a_to_do() {
+    for size in [UPRIGHT, LYING] {
+        // An empty list is all paper; with to-dos the paper is what is under them.
+        for full in [false, true] {
+            let mut tablet = Tablet::new(size, Page::Todos);
+            if full {
+                tablet.app.store.add_todo(GENERAL, "Post the parcel", None, None).unwrap();
+                tablet.app.store.forget();
+                tablet.app.tick(&mut tablet.screen.canvas());
+            }
+            let (paper, _) = tablet.app.ink().unwrap();
+            assert!(tablet.app.hits.iter().all(|(place, _)| place.y + place.h <= paper.y) && paper.y + paper.h == size.1, "{paper:?}");
+            // The ruled lines under the list are those of the sheet: nothing moves when it opens.
+            let rules = |tablet: &Tablet| (paper.y + 60..size.1).filter(|&y| tablet.black(Rect::new(300, y, 24, 1)) > 0).collect::<Vec<_>>();
+            let before = rules(&tablet);
+            assert_eq!(before.is_empty(), !full);
+            let y = paper.y + paper.h - 100;
+            tablet.pen(&[(300, y), (500, y)], false);
+            assert_eq!((tablet.app.page(), tablet.black(Rect::new(300, y, 201, 1))), (&Page::Ink(app::Text::Todo(0)), 201));
+            if full {
+                assert_eq!(rules(&tablet).into_iter().filter(|at| (at - y).abs() > 2).collect::<Vec<_>>(), before);
+            }
+            tablet.pen_press("Save");
+            assert_eq!((tablet.app.page(), tablet.app.store.todos.iter().filter(|todo| todo.picture.is_some()).count()), (&Page::Todos, 1));
+            // On a to-do the pen is a finger, as it was.
+            tablet.pen_press("Open(Todo(");
+            assert!(matches!(tablet.app.page(), Page::Todo(_)));
+        }
+    }
 }
 
 /// With the real reader: PLANNER_NOTES names the folder of a `notes` built for this computer and

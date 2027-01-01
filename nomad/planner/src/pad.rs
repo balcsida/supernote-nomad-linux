@@ -99,10 +99,9 @@ impl Pad {
         }
         canvas.fill(Rect::new(sheet.x + left, sheet.y + top, right - left, bottom - top), WHITE);
         for y in top..bottom {
-            let ruled = y >= LINE && y % LINE < RULE;
             let row = &self.picture.pixels()[(y * side + left) as usize..(y * side + right) as usize];
             for (x, &ink) in (left..).zip(row) {
-                let dot = ruled && x % 12 < RULE && (MARGIN..sheet.w - MARGIN).contains(&x);
+                let dot = ruled(x, y, sheet.w);
                 if ink != WHITE || dot {
                     canvas.dot(sheet.x + x, sheet.y + y, if ink != WHITE { ink } else { BLACK });
                 }
@@ -141,6 +140,20 @@ impl Pad {
         let rows = (part.y..part.y + part.h).flat_map(|y| &pixels[(y * side + part.x) as usize..(y * side + part.x + part.w) as usize]);
         let plain = [format!("P5\n{} {}\n255\n", part.w, part.h).into_bytes(), rows.map(|&pixel| pixel as u8).collect()].concat();
         picture::packed(&plain).ok()
+    }
+}
+
+/// Whether a dot of a ruled line is here on a sheet that is so wide.
+fn ruled(x: i32, y: i32, wide: i32) -> bool {
+    y >= LINE && y % LINE < RULE && x % 12 < RULE && (MARGIN..wide - MARGIN).contains(&x)
+}
+
+/// The ruled lines of `sheet` in the `part` of the screen where nothing is written yet.
+pub fn rules(canvas: &mut Canvas, sheet: Rect, part: Rect) {
+    for y in part.y..part.y + part.h {
+        for x in (0..sheet.w).filter(|&x| ruled(x, y - sheet.y, sheet.w)) {
+            canvas.dot(sheet.x + x, y, BLACK);
+        }
     }
 }
 
