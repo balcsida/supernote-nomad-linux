@@ -1,0 +1,3 @@
+# Comes with the boot image, see /etc/inittab. `bluetooth` starts this service, which plays on Bluetooth headphones and
+# speakers; /etc/asound.conf sends every program's sound there.
+BLUEALSA_CONF="-p a2dp-source"

@@ -9,7 +9,7 @@ set -e
 [ -n "$1" ] && date -s "@$1" > /dev/null
 # What the desktop and Bluetooth need, as Alpine packages. Asked for again only when this list is another one than last
 # time, so that a package taken out by hand stays out.
-PKGS="sway swaybg foot seatd eudev font-dejavu grim mesa-dri-gallium bluez"
+PKGS="sway swaybg foot seatd eudev font-dejavu grim mesa-dri-gallium bluez bluez-alsa bluez-alsa-openrc bluez-obexd"
 HAVE=/etc/nomad-packages
 # Fetching needs the right year (certificates): should the power chip's clock have lost it, local.d/nomad.start asks the
 # network in the background, so wait for that a little. shortcut: no route at all means the test cable, whose computer
@@ -20,8 +20,11 @@ add() {
   apk add "$@"
 }
 if [ "$(cat $HAVE 2>/dev/null)" != "$PKGS" ]; then
-  # without a network the desktop of last time still does
-  if add $PKGS; then echo "$PKGS" > $HAVE; else command -v sway > /dev/null; fi
+  new() { add $PKGS && echo "$PKGS" > $HAVE; }
+  # The desktop of last time does not wait for what is new in the list, nor for a network to fetch it over.
+  if command -v sway > /dev/null; then
+    (for n in $(seq 60); do ip route | grep -q '^default' && break; sleep 1; done; new) &
+  else new; fi
 fi
 [ "${APP%% *}" != rnote ] || command -v rnote > /dev/null || add rnote
 # The compositor draws with the GPU (Mali-G52, driver panfrost): it turns every picture by a quarter for the panel,

@@ -89,6 +89,12 @@ choice and an empty page's line are centred.
 A screen is made of these. If one is missing, draw it in your program in the same measures
 (`MARGIN`, `ROW`, `RULE`, `EDGE`, `RADIUS`) and say so, so that it can move here.
 
+## The mouse
+
+A mouse is a finger (`ui::mouse`; `window::run` has it): its left button down is a touch, and a click a tap. The
+wheel is the page keys; the other buttons do nothing. Its arrow is on the screen only while it moves and for half a
+second after. So nothing may show only under the arrow.
+
 ## The side strips
 
 The two strips beside the screen are swiped, not tapped: four swipes. What each does in a notebook and in a
