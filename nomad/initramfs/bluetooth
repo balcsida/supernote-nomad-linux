@@ -26,6 +26,9 @@ for n in $(seq 50); do [ -e /sys/class/bluetooth/hci0 ] && break; sleep 0.1; don
 [ -e /sys/class/bluetooth/hci0 ] || { log "no radio; see dmesg | grep -iE 'bluetooth|hci|fe650000'"; off; exit 1; }
 
 mkdir -p /etc/bluetooth && printf '[General]\nName=Supernote Nomad\n' > /etc/bluetooth/main.conf
+# OpenRC counts D-Bus as started before it listens, and bluetoothd ends at once when nobody does.
+rc-service -N dbus start
+for n in $(seq 50); do [ -S /run/dbus/system_bus_socket ] && break; sleep 0.1; done
 rc-service bluetooth start   # Alpine's own service, set up in conf.d/bluetooth
 # Its package comes with the desktop's: a tablet that could not fetch it yet has Bluetooth without sound.
 [ ! -e /etc/init.d/bluealsa ] || rc-service bluealsa start || log "no sound over Bluetooth"
