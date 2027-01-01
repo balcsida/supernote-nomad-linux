@@ -697,6 +697,21 @@ fn recent_and_favourites() {
     assert_eq!(tablet.log("opened", 3)[2], "planner ");
     tablet.hit(Hit::Go(View::Folder));
 
+    // So is the browser, once it is installed; what its slow start says goes by itself.
+    tablet.hit(Hit::Up);
+    tablet.shot("no-browser");
+    assert!(!tablet.home.hits.iter().any(|(_, hit)| *hit == Hit::Browser));
+    std::os::unix::fs::symlink(tablet.root.join("bin/planner"), tablet.root.join("bin/browser")).unwrap();
+    tablet.hit(Hit::Go(View::Folder));
+    tablet.hit(Hit::Up);
+    tablet.hit(Hit::Browser);
+    assert_eq!(tablet.log("opened", 4)[3], "browser ");
+    assert_eq!(tablet.home.said.as_deref(), Some(OPENING));
+    tablet.shot("browser");
+    tablet.home.opened = Instant::now().checked_sub(OPENED).unwrap();
+    assert!(tablet.tick() && tablet.home.said.is_none());
+    tablet.hit(Hit::Go(View::Folder));
+
     // Stars: nothing yet, then given to a file and a folder, from the folders and from "Recent".
     tablet.hit(Hit::Go(View::Favourites));
     assert!(tablet.home.entries.is_empty());
