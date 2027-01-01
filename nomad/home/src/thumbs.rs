@@ -72,26 +72,6 @@ pub fn read(file: &Path) -> Option<Thumb> {
 }
 
 impl Thumb {
-    /// The picture made smaller until it is inside `w` x `h`, in its proportions; as it is if
-    /// it is already.
-    pub fn fit(&self, w: i32, h: i32) -> Thumb {
-        if self.w <= w && self.h <= h {
-            return self.clone();
-        }
-        let (nw, nh) = if self.w * h > self.h * w { (w, (self.h * w / self.w).max(1)) } else { ((self.w * h / self.h).max(1), h) };
-        let mut grey = Vec::with_capacity((nw * nh) as usize);
-        for y in 0..nh {
-            for x in 0..nw {
-                // The mean of what falls on this pixel, then to the four greys again.
-                let (left, top) = (x * self.w / nw, y * self.h / nh);
-                let (right, bottom) = (((x + 1) * self.w / nw).max(left + 1), ((y + 1) * self.h / nh).max(top + 1));
-                let sum: u32 = (top..bottom).flat_map(|row| (left..right).map(move |column| (row * self.w + column) as usize)).map(|at| self.grey[at] as u32).sum();
-                grey.push(four(sum / ((right - left) * (bottom - top)) as u32));
-            }
-        }
-        Thumb { w: nw, h: nh, grey }
-    }
-
     /// Draws it with its top left corner at (`x`, `y`).
     pub fn draw(&self, canvas: &mut Canvas, x: i32, y: i32) {
         for (row, line) in self.grey.chunks_exact(self.w as usize).enumerate() {

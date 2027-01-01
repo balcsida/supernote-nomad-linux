@@ -29,7 +29,7 @@
 //!     auto_rotate=on|off           whether the screen turns the way the tablet is held (`autorotate`
 //!                                  reads this line)
 //!     open_last=on|off             whether the tablet's start opens the notebook or document that
-//!                                  was opened last, in place of the files (`home` reads this line)
+//!                                  was opened last, in place of the home screen (`home` reads this line)
 //!     documents=reader|koreader    what a touch opens PDF and EPUB with (`home` reads this line)
 //!     strip_PROGRAM_SWIPE=WORD     what a swipe along a side strip does in a program, as
 //!                                  `ui::strips` names and reads it; the program's usual without it

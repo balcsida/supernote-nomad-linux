@@ -156,6 +156,13 @@ impl Tablet {
         Self { root, home, screen }
     }
 
+    /// The same, with the files on the screen: what the first screen's button leads to.
+    fn browse(root: PathBuf, env: Env, width: i32, height: i32) -> Self {
+        let mut tablet = Self::start(root, env, width, height);
+        tablet.hit(Hit::Go(View::Folder));
+        tablet
+    }
+
     /// A finger comes down and leaves, as the window tells it.
     fn tap(&mut self, at: (i32, i32)) {
         let mut canvas = self.screen.canvas();
@@ -313,14 +320,13 @@ fn what_a_folder_shows() {
 fn pages_of_tiles() {
     // Upright three across and three rows; lying four across and two rows.
     assert_eq!((grid(1404, 1872, 0), grid(1872, 1404, 0)), ((3, 3), (4, 2)));
-    // Under the choice, and under the "Recent" row with it, one row less.
-    assert_eq!((grid(1404, 1872, CHOICE), grid(1872, 1404, CHOICE)), ((3, 2), (4, 1)));
-    assert_eq!((grid(1404, 1872, RECENT + CHOICE), grid(1872, 1404, RECENT + CHOICE)), ((3, 2), (4, 1)));
+    // Under the choice one row less upright; lying there is just room for both.
+    assert_eq!((grid(1404, 1872, CHOICE), grid(1872, 1404, CHOICE)), ((3, 2), (4, 2)));
     // A screen too small for a row still shows one.
-    assert_eq!(grid(600, 500, RECENT).1, 1);
+    assert_eq!(grid(600, 500, CHOICE).1, 1);
     // Everything fits above the foot.
     for (width, height) in [(1404, 1872), (1872, 1404)] {
-        for above in [0, CHOICE, RECENT + CHOICE] {
+        for above in [0, CHOICE] {
             let (cols, rows) = grid(width, height, above);
             assert!(BAR + above + TOP + rows as i32 * (TILE.1 + TEXT + GAP) - GAP <= height - FOOT, "{width} {height} {above}");
             assert!(MARGIN * 2 + cols as i32 * TILE.0 <= width);
@@ -455,7 +461,7 @@ fn start_commands_are_quoted() {
     env.sway = true;
     let odd = put(&root, "Note/Tom's \"plan\"; echo no > x $(id).notes", 0);
     put(&root, "Document/Manual.pdf", 0);
-    let mut tablet = Tablet::start(root, env.clone(), 1404, 1872);
+    let mut tablet = Tablet::browse(root, env.clone(), 1404, 1872);
     tablet.tile("Note");
     tablet.tile("Tom's \"plan\"; echo no > x $(id)");
     assert_eq!(tablet.log("opened", 1), [format!("notes {}", odd.display())]);
@@ -472,7 +478,7 @@ fn start_commands_are_quoted() {
     assert!(env.start("nothing-of-that-name", None).is_err());
     fs::remove_file(tablet.root.join("bin/notes")).unwrap();
     env.sway = false;
-    let mut tablet = Tablet::start(tablet.root.clone(), env, 1404, 1872);
+    let mut tablet = Tablet::browse(tablet.root.clone(), env, 1404, 1872);
     tablet.tile("Note");
     tablet.tile("Tom's \"plan\"; echo no > x $(id)");
     assert_eq!(tablet.home.said.as_deref(), Some("Could not open “Tom's \"plan\"; echo no > x $(id)”. Restart the tablet and try again."));
@@ -504,30 +510,61 @@ fn the_last_things_opened() {
     assert_eq!(Kept::load(&env.state), kept);
     assert_eq!(Kept::load(&env.files), Kept::default());
 
-    // On the screen: the first three that still exist, at the top folder only; opening puts one in front.
+    // On the screen: the first thing there is, those that still exist and no folder; opening puts one in front.
     for path in ["Note/one.notes", "Note/two.notes", "Note/three.notes", "Document/four.pdf", "Document/five.epub"] {
         put(&root, path, 0);
     }
     fs::write(env.state.join("home.txt"), "sort=name\nrecent=Note/gone.notes\nrecent=Note/one.notes\nrecent=Document/four.pdf\nrecent=Note/two.notes\nrecent=Note/three.notes\n").unwrap();
     let mut tablet = Tablet::start(root, env, 1404, 1872);
-    assert_eq!(names(&tablet.home.recents), ["one", "four", "two", "three"]);
-    // Upright three of them have room.
-    assert_eq!(tablet.home.hits.iter().filter(|(_, hit)| matches!(hit, Hit::Recent(_))).count(), 3);
-    tablet.hit(Hit::Recent(1));
+    assert_eq!((tablet.home.view, names(&tablet.home.entries)), (View::Recent, vec!["one", "four", "two", "three"]));
+    tablet.tile("four");
     assert_eq!(tablet.log("opened", 1), [format!("reader {}", tablet.root.join("files/Document/four.pdf").display())]);
+    tablet.tick();
+    assert_eq!(names(&tablet.home.entries), ["four", "one", "two", "three"]);
+    // What is opened from its folder is in front here as well.
+    tablet.hit(Hit::Go(View::Folder));
     tablet.tile("Document");
-    assert!(!tablet.home.hits.iter().any(|(_, hit)| matches!(hit, Hit::Recent(_))));
     tablet.tile("five");
     tablet.hit(Hit::Up);
-    assert_eq!(names(&tablet.home.recents), ["five", "four", "one", "two"]);
+    tablet.hit(Hit::Up);
+    assert_eq!((tablet.home.view, names(&tablet.home.entries)), (View::Recent, vec!["five", "four", "one", "two", "three"]));
     assert!(fs::read_to_string(tablet.root.join("state/home.txt")).unwrap().starts_with("sort=name\nrecent=Document/five.epub\nrecent=Document/four.pdf\nrecent=Note/gone.notes\n"));
-    // What is deleted drops out of the row; with nothing left the row goes.
+    // What is deleted drops out.
     fs::remove_dir_all(tablet.root.join("files/Document")).unwrap();
     tablet.home.away = true;
     assert!(tablet.tick());
-    assert_eq!(names(&tablet.home.recents), ["one", "two", "three"]);
+    assert_eq!(names(&tablet.home.entries), ["one", "two", "three"]);
     fs::remove_dir_all(tablet.root.join("files/Note")).unwrap();
-    assert!(tablet.tick() && tablet.home.recents.is_empty() && !tablet.home.recent_row());
+    assert!(tablet.tick() && tablet.home.entries.is_empty());
+}
+
+/// Back from a program is the screen that the file was touched on: the home screen stays there under it.
+#[test]
+fn a_file_is_closed_to_the_page_it_was_opened_from() {
+    let (root, env) = made_up();
+    lived_in(&root);
+    let mut tablet = Tablet::start(root, env, 1404, 1872);
+    let place = |tablet: &Tablet| (tablet.home.view, tablet.home.dir.clone(), tablet.home.page);
+    let (files, note) = (tablet.home.env.files.clone(), tablet.home.env.files.join("Note"));
+    for (number, (way, name, shown)) in [
+        (vec![], "Agenda", (View::Recent, files.clone(), 1)),
+        (vec![Hit::Go(View::Folder)], "Tax form 2026", (View::Folder, files.clone(), 1)),
+        (vec![Hit::Up, Hit::Go(View::Folder), Hit::Go(View::Notes)], "Recipes", (View::Notes, files.clone(), 1)),
+        (vec![Hit::Page(false), Hit::Go(View::Books)], "A room with a view", (View::Books, files.clone(), 0)),
+        (vec![Hit::Go(View::Folder), Hit::Open(2)], "Sketches", (View::Folder, note, 1)),
+    ].into_iter().enumerate() {
+        way.into_iter().for_each(|hit| tablet.hit(hit));
+        tablet.tile(name);
+        assert_eq!(tablet.log("opened", number + 1).len(), number + 1, "{name}");
+        // The program has the screen; what it opened goes to the front of the recent ones meanwhile.
+        (0..3).for_each(|_| _ = tablet.tick());
+        assert_eq!(place(&tablet), shown, "{name}");
+    }
+    // And from there back step by step: out of the folder, out of the files.
+    tablet.hit(Hit::Up);
+    assert!(tablet.home.top());
+    tablet.hit(Hit::Up);
+    assert_eq!((place(&tablet), names(&tablet.home.entries)[0]), ((View::Recent, files, 0), "Sketches"));
 }
 
 #[test]
@@ -547,7 +584,7 @@ fn sorted_every_way() {
     assert_eq!((files::size(0), files::size(1), files::size(1024 * 1024 - 1), files::size(3_565_158)), ("0 KB".into(), "1 KB".into(), "1.0 MB".into(), "3.4 MB".into()));
 
     // On the screen: a touch on another order takes it, one on the same turns it round; both are remembered.
-    let mut tablet = Tablet::start(root, env, 1404, 1872);
+    let mut tablet = Tablet::browse(root, env, 1404, 1872);
     for (order, back, kept) in [(Order::Size, false, "sort=size\n"), (Order::Size, true, "sort=size back\n"), (Order::Size, false, "sort=size\n"), (Order::Name, false, "sort=name\n"), (Order::Name, true, "sort=name back\n"), (Order::Kind, false, "sort=kind\n")] {
         tablet.hit(Hit::Plus);
         tablet.hit(Hit::Sort(order));
@@ -571,10 +608,11 @@ fn recent_and_favourites() {
     let kept = || fs::read_to_string(state.join("home.txt")).unwrap();
 
     // Without KOReader nothing opens the DOCX; with it, it is among the recent ones.
-    assert_eq!(names(&tablet.home.recents), ["c", "Plan", "Plan"]);
+    assert_eq!(names(&tablet.home.entries), ["c", "Plan", "Plan"]);
     fs::write(tablet.root.join("koreader.sqfs"), "").unwrap();
-    tablet.hit(Hit::Go(View::Recent));
-    assert_eq!((names(&tablet.home.entries), tablet.home.top(), tablet.home.recent_row()), (vec!["d.docx", "c", "Plan", "Plan"], false, false));
+    tablet.home.away = true;
+    tablet.tick();
+    assert_eq!(names(&tablet.home.entries), ["d.docx", "c", "Plan", "Plan"]);
     // Two of one name are told apart by their folders.
     let told: Vec<String> = tablet.home.entries.iter().map(|entry| tablet.home.line(entry).0).collect();
     assert_eq!(told, ["File", "PDF", "Work", "Note"]);
@@ -584,10 +622,12 @@ fn recent_and_favourites() {
     ui::last::keep(&state, &tablet.root.join("files/Note/Work/b.notes")).unwrap();
     tablet.home.away = true;
     assert!(tablet.tick() && names(&tablet.home.entries)[0] == "b");
+    // It stays so after a restart.
+    assert_eq!(Kept::load(&state).recent[0], "Note/Work/b.notes");
     ui::last::keep(&state, Path::new("/elsewhere/x.notes")).unwrap();
     tablet.tick();
     assert_eq!(names(&tablet.home.entries), ["b", "d.docx", "c", "Plan", "Plan"]);
-    // A touch opens; and that KOReader does not say what it opened puts nothing else in front.
+    // A touch opens; and as long as KOReader has not said what it opened, nothing else comes in front.
     tablet.tile("d.docx");
     assert!((0..3).all(|_| tablet.tick() || !tablet.home.entries.is_empty()));
     assert_eq!(names(&tablet.home.entries), ["d.docx", "b", "c", "Plan", "Plan"]);
@@ -600,10 +640,10 @@ fn recent_and_favourites() {
     for path in ["Document/n.epub", "Download/Deep/er/m.mobi", "Download/f.fb2.zip", "x.azw3", "Android/data/a.epub", "koreader/help.epub", ".hidden/h.epub", "Document/m.sdr/s.epub"] {
         put(&tablet.root.clone(), path, 0);
     }
-    tablet.hit(Hit::Up);
+    tablet.hit(Hit::Go(View::Folder));
     tablet.hit(Hit::Go(View::Books));
     assert_eq!(names(&tablet.home.entries), ["f.fb2.zip", "m.mobi", "n", "x.azw3"]);
-    assert!(tablet.home.top() && tablet.home.recent_row());
+    assert!(tablet.home.top());
     tablet.tile("m.mobi");
     assert_eq!(tablet.log("opened", 2)[1], format!("koreader {}", tablet.root.join("files/Download/Deep/er/m.mobi").display()));
     tablet.tile("x.azw3");
@@ -630,7 +670,7 @@ fn recent_and_favourites() {
     tablet.hit(Hit::Go(View::Notes));
     let told: Vec<(String, String)> = tablet.home.entries.iter().map(|entry| (entry.name.clone(), tablet.home.line(entry).0)).collect();
     assert_eq!(told, [("b", "Work"), ("b", "Deep"), ("Plan", "Note"), ("Plan", "Work"), ("top", "")].map(|(name, folder)| (name.to_string(), folder.to_string())));
-    assert!(tablet.home.top() && tablet.home.recent_row());
+    assert!(tablet.home.top());
     // What was written in one shows at the next look, and so does one that `notes` has just made.
     tablet.home.away = true;
     put(&tablet.root.clone(), "top.notes", 1);
@@ -650,12 +690,12 @@ fn recent_and_favourites() {
     }
     tablet.hit(Hit::Go(View::Folder));
 
-    // To-dos and the calendar are one touch away, on the first page and nowhere else.
-    tablet.hit(Hit::Planner);
-    assert_eq!(tablet.log("opened", 3)[2], "planner ");
-    tablet.tile("Document");
+    // To-dos and the calendar are one touch away, on the first screen and nowhere else.
     assert!(!tablet.home.hits.iter().any(|(_, hit)| *hit == Hit::Planner));
     tablet.hit(Hit::Up);
+    tablet.hit(Hit::Planner);
+    assert_eq!(tablet.log("opened", 3)[2], "planner ");
+    tablet.hit(Hit::Go(View::Folder));
 
     // Stars: nothing yet, then given to a file and a folder, from the folders and from "Recent".
     tablet.hit(Hit::Go(View::Favourites));
@@ -667,12 +707,12 @@ fn recent_and_favourites() {
     tablet.tile("top");
     tablet.hit(Hit::Favour);
     assert_eq!(tablet.home.mode, Mode::Browse);
-    tablet.hit(Hit::Go(View::Recent));
+    tablet.hit(Hit::Up);
     tablet.hit(Hit::Select);
     tablet.tile("b");
     tablet.hit(Hit::Favour);
     assert!(kept().ends_with("favourite=Note\nfavourite=top.notes\nfavourite=Note/Work/b.note\n"));
-    tablet.hit(Hit::Up);
+    tablet.hit(Hit::Go(View::Folder));
     tablet.hit(Hit::Go(View::Favourites));
     assert_eq!(names(&tablet.home.entries), ["Note", "b", "top"]);
     tablet.hit(Hit::Plus);
@@ -739,33 +779,33 @@ fn a_start_opens_what_was_opened_last() {
     let (plan, manual) = (put(&root, "Note/Garden plan.notes", 0), put(&root, "Document/Manual.pdf", 0));
     let files = root.join("files");
     let long = Duration::from_secs(60);
-    // Nothing was ever opened: the files.
+    // Nothing was ever opened: the first screen.
     assert_eq!(resume(&env, long), None);
-    // The last one is opened as a touch on its tile opens it; closed, its folder shows.
+    // The last one is opened as a touch on its tile opens it.
     ui::last::keep(&env.state, &plan).unwrap();
-    assert_eq!(resume(&env, long), Some(files.join("Note")));
+    assert_eq!(resume(&env, long), Some(()));
     ui::last::keep(&env.state, &manual).unwrap();
-    assert_eq!(resume(&env, long), Some(files.join("Document")));
+    assert_eq!(resume(&env, long), Some(()));
     assert_eq!(opened(&root), [format!("notes {}", plan.display()), format!("reader {}", manual.display())]);
     assert!(!env.state.join("opening").exists());
 
-    // Switched off in Settings: the files. Only "off" is off, and a line said twice counts as said last.
+    // Switched off in Settings: the first screen. Only "off" is off, and a line said twice counts as said last.
     fs::write(env.state.join("settings.txt"), "# The Nomad's settings\nopen_last=off\nwifi=on\n").unwrap();
     assert_eq!(resume(&env, long), None);
     fs::write(env.state.join("settings.txt"), " open_last = off \n").unwrap();
     assert_eq!(resume(&env, long), None);
     assert_eq!(opened(&root).len(), 2);
     fs::write(env.state.join("settings.txt"), "open_last=off\nopen_last=on\nwifi=off\n").unwrap();
-    assert_eq!(resume(&env, long), Some(files.join("Document")));
+    assert_eq!(resume(&env, long), Some(()));
     assert_eq!(opened(&root).len(), 3);
 
     // `notes` wrote down its own file. Beside a Supernote notebook, written on or not, the tile
     // is the Supernote one's, and that is what is opened.
     let trip = put(&root, "Note/Travel/Trip.note", 0);
     ui::last::keep(&env.state, &trip.with_extension("notes")).unwrap();
-    assert_eq!(resume(&env, long), Some(files.join("Note/Travel")));
+    assert_eq!(resume(&env, long), Some(()));
     put(&root, "Note/Travel/Trip.notes", 0);
-    assert_eq!(resume(&env, long), Some(files.join("Note/Travel")));
+    assert_eq!(resume(&env, long), Some(()));
     assert_eq!(opened(&root)[3..], [format!("notes {}", trip.display()), format!("notes {}", trip.display())]);
 
     // What the files do not show, or a touch would not open, is not opened: a file that is gone,
@@ -786,17 +826,23 @@ fn a_start_opens_what_was_opened_last() {
     assert_eq!(resume(&env, long), None);
     assert!(opened(&root).len() == 5 && !env.state.join("opening").exists());
     // And the home screen comes as on any day.
-    let tablet = Tablet::start(root, env, 1404, 1872);
-    assert!(tablet.home.top() && tablet.home.said.is_none() && names(&tablet.home.entries) == ["Document", "Note", "Linked"]);
+    let tablet = Tablet::start(root.clone(), env.clone(), 1404, 1872);
+    assert!(tablet.home.view == View::Recent && tablet.home.said.is_none() && tablet.home.entries.is_empty());
+    // It does too when what was opened is closed: not its folder, but what was opened, with that in front.
+    fs::write(env.state.join("home.txt"), "recent=Note/Garden plan.notes\nrecent=Document/Manual.pdf\n").unwrap();
+    ui::last::keep(&env.state, &manual).unwrap();
+    assert_eq!(resume(&env, long), Some(()));
+    let again = Tablet::start(root, env, 1404, 1872);
+    assert!(again.home.view == View::Recent && names(&again.home.entries) == ["Manual", "Garden plan"]);
 }
 
 #[test]
 fn a_start_that_did_not_go_well_is_not_tried_again() {
     let (root, env) = made_up();
     let plan = put(&root, "Note/Garden plan.notes", 0);
-    let (note, trying, long) = (root.join("files/Note"), env.state.join("opening"), Duration::from_secs(60));
+    let (trying, long) = (env.state.join("opening"), Duration::from_secs(60));
     ui::last::keep(&env.state, &plan).unwrap();
-    // The program fails, as with a notebook it cannot read: the files show, and the next start,
+    // The program fails, as with a notebook it cannot read: the first screen shows, and the next start,
     // when it could be read again, does not try.
     fs::write(root.join("breaks"), "").unwrap();
     assert_eq!(resume(&env, long), None);
@@ -806,15 +852,14 @@ fn a_start_that_did_not_go_well_is_not_tried_again() {
     assert!(trying.exists() && opened(&root).len() == 1);
     // The home screen says nothing about it. Once the person has opened something, starts try again.
     let mut tablet = Tablet::start(root.clone(), env.clone(), 1404, 1872);
-    assert!(tablet.home.top() && tablet.home.said.is_none());
-    tablet.tile("Note");
+    assert!(tablet.home.view == View::Recent && tablet.home.said.is_none());
     tablet.tile("Garden plan");
     assert!(tablet.log("opened", 2).len() == 2 && !trying.exists());
-    assert_eq!(resume(&env, long), Some(note.clone()));
+    assert_eq!(resume(&env, long), Some(()));
     assert_eq!(opened(&root).len(), 3);
 
     // While the notebook has only just been opened the note of the try is there: a restart now
-    // (the power goes, the tablet hangs) finds it, and shows the files as above.
+    // (the power goes, the tablet hangs) finds it, and shows the first screen as above.
     fs::write(root.join("reading"), "").unwrap();
     let start = thread::spawn({
         let env = env.clone();
@@ -824,7 +869,7 @@ fn a_start_that_did_not_go_well_is_not_tried_again() {
     assert!(trying.exists() && !start.is_finished());
     // Closed in the usual way, however soon: it went well.
     fs::remove_file(root.join("reading")).unwrap();
-    assert_eq!(start.join().unwrap(), Some(note.clone()));
+    assert_eq!(start.join().unwrap(), Some(()));
     assert!(!trying.exists());
 
     // Open for long enough: it went well, while it is still open. A restart from here opens it again.
@@ -837,8 +882,8 @@ fn a_start_that_did_not_go_well_is_not_tried_again() {
     until("it has been open for long enough", || !trying.exists());
     assert!(!start.is_finished());
     fs::remove_file(root.join("reading")).unwrap();
-    assert_eq!(start.join().unwrap(), Some(note));
-    // Closed after that because it failed: the files, at the top; the next start tries it again.
+    assert_eq!(start.join().unwrap(), Some(()));
+    // Closed after that because it failed: the first screen; the next start tries it again.
     fs::write(root.join("reading"), "").unwrap();
     fs::write(root.join("breaks"), "").unwrap();
     let start = thread::spawn({
@@ -868,13 +913,6 @@ fn pictures_of_first_pages() {
     assert_eq!([0, 71, 72, 128, 159, 160, 231, 232, 255].map(thumbs::four), [0, 0, 0x55, 0x55, 0x55, 0xaa, 0xaa, 0xff, 0xff]);
     assert!(thumbs::parse(&ppm(2, 2, &[0; 11])).is_none() && thumbs::parse(&ppm(0, 2, &[])).is_none() && thumbs::parse(b"P5\n1 1\n255\n\0\0\0").is_none() && thumbs::parse(b"").is_none());
     assert!(thumbs::parse(&ppm(345, 1, &[0; 345 * 3])).is_none() && thumbs::parse(&ppm(344, 344, &vec![9; 344 * 344 * 3])).is_some());
-    // Made smaller, a thin dark line on white is still there.
-    let mut page = Thumb { w: 258, h: 344, grey: vec![0xff; 258 * 344] };
-    (0..258).for_each(|x| page.grey[100 * 258 + x] = 0);
-    let small = page.fit(CARD.0, CARD.1);
-    assert_eq!((small.w, small.h, small.grey[50 * 129 + 7], small.grey[49 * 129 + 7]), (129, 172, 0x55, 0xff));
-    let wide = Thumb { w: 344, h: 258, grey: vec![0xaa; 344 * 258] }.fit(CARD.0, CARD.1);
-    assert_eq!((wide.w, wide.h, page.fit(258, 344) == page), (129, 96, true));
 
     // Old pictures of a file go when a new one is there, the oldest of all when the folder is full.
     let (root, env) = made_up();
@@ -899,7 +937,7 @@ fn pictures_of_first_pages() {
     put(&root, "Manual.pdf", HOUR);
     put(&root, "table.xlsx", HOUR);
     put(&root, "Work/", 0);
-    let mut tablet = Tablet::start(root, env, 1404, 1872);
+    let mut tablet = Tablet::browse(root, env, 1404, 1872);
     let before = tablet.screen.pixels().to_vec();
     assert_eq!(tablet.home.wanted.len(), 2);
     tablet.settle();
@@ -967,7 +1005,7 @@ fn the_clock_and_the_cloud_are_looked_at_without_drawing() {
     let (root, env) = made_up();
     put(&root, "Note/", 0);
     put(&root, "Shopping.notes", HOUR);
-    let mut tablet = Tablet::start(root, env, 1404, 1872);
+    let mut tablet = Tablet::browse(root, env, 1404, 1872);
     // The cloud is asked off the drawing thread when its last sync was, and not again within the minute.
     assert_eq!(tablet.home.synced, None);
     tablet.settle();
@@ -1003,9 +1041,10 @@ fn a_real_keyboard_types_names_turns_pages_and_goes_back() {
     (0..40).for_each(|n| drop(put(&root, &format!("Document/{n}.pdf"), n)));
     let mut tablet = Tablet::start(root, env, 1404, 1872);
     let typed = |tablet: &mut Tablet, keys: &[Key]| keys.iter().for_each(|&key| tablet.home.typed(&mut tablet.screen.canvas(), key));
-    // In the top folder there is nothing to go back to.
+    // On the first screen there is nothing to go back to.
     typed(&mut tablet, &[Key::Escape, Key::Enter, Key::Char('x')]);
-    assert!(tablet.home.mode == Mode::Browse && tablet.home.dir == tablet.home.env.files);
+    assert!(tablet.home.mode == Mode::Browse && tablet.home.view == View::Recent);
+    tablet.hit(Hit::Go(View::Folder));
     tablet.tile("Document");
     for (on, back) in [(Key::PageDown, Key::PageUp), (Key::Right, Key::Left), (Key::Down, Key::Up)] {
         typed(&mut tablet, &[on]);
@@ -1024,7 +1063,9 @@ fn a_real_keyboard_types_names_turns_pages_and_goes_back() {
         assert_eq!((&tablet.home.mode, tablet.home.env.files.join("Document/Őz").is_dir()), (&Mode::Browse, made));
     }
     typed(&mut tablet, &[Key::Escape]);
-    assert!(tablet.home.dir == tablet.home.env.files);
+    assert!(tablet.home.top());
+    typed(&mut tablet, &[Key::Escape]);
+    assert_eq!(tablet.home.view, View::Recent);
 }
 
 #[test]
@@ -1053,6 +1094,12 @@ fn what_is_asked_before_deleting() {
     assert_eq!(question(&[&plan, &work, &manual, &manual, &manual]).1, "“Plan”, “Work”, “Manual” and 2 more will be removed from this tablet, folders with everything in them.");
     assert_eq!(question(&[&manual, &plan]).0, "Delete 2 items?");
 }
+
+/// What they opened, the last first.
+const RECENT: [&str; 12] = [
+    "Note/Meeting notes.notes", "Document/Nomad manual.pdf", "Note/Sketches.notes", "Shopping list.notes", "Document/A room with a view.epub", "Document/Slides from the autumn meeting.pdf",
+    "Note/Reading journal.note", "Tax form 2026.pdf", "Ideas for the garden and the new shed behind the house.notes", "Note/Travel plans 2027.notes", "Work/Agenda.notes", "Note/Letters to write before the end of the year and some for after.notes",
+];
 
 /// The files of somebody who uses the tablet.
 fn lived_in(root: &Path) {
@@ -1091,7 +1138,7 @@ fn lived_in(root: &Path) {
     }).collect();
     fs::write(root.join("marks"), marks).unwrap();
     fs::write(root.join("no-thumbs"), "").unwrap();
-    fs::write(root.join("state/home.txt"), "sort=name\nrecent=Note/Meeting notes.notes\nrecent=Document/Nomad manual.pdf\nrecent=Note/Sketches.notes\nrecent=Tax form 2026.pdf\n").unwrap();
+    fs::write(root.join("state/home.txt"), format!("sort=name\n{}", RECENT.map(|path| format!("recent={path}\n")).concat())).unwrap();
 }
 
 /// Every screen once, by the touches that lead to it.
@@ -1100,13 +1147,14 @@ fn screens(width: i32, height: i32) {
     lived_in(&root);
     let mut tablet = Tablet::start(root, env, width, height);
     tablet.settle();
-    tablet.shot("top");
-    assert_eq!(names(&tablet.home.recents), ["Meeting notes", "Nomad manual", "Sketches", "Tax form 2026"]);
+    tablet.shot("recent");
+    // What was opened, the last first, whatever folder it is in; and no folder.
+    assert_eq!(tablet.home.entries.iter().map(|entry| tablet.home.below(&entry.path).unwrap()).collect::<Vec<_>>(), RECENT);
     // A swipe to the left turns the page, one to the right turns it back; a tap on the pager too.
     let middle = (width / 2, height / 2);
     tablet.swipe(middle, (middle.0 - 400, middle.1 + 30));
     assert_eq!(tablet.home.page, 1);
-    tablet.shot("top-2");
+    tablet.shot("recent-2");
     tablet.swipe(middle, (middle.0 - 400, middle.1));
     tablet.swipe(middle, (middle.0 + 400, middle.1));
     tablet.swipe(middle, (middle.0, middle.1 + 400));
@@ -1114,7 +1162,18 @@ fn screens(width: i32, height: i32) {
     tablet.hit(Hit::Page(true));
     tablet.hit(Hit::Page(false));
     assert_eq!(tablet.home.page, 0);
+    tablet.hit(Hit::Select);
+    tablet.tile("Nomad manual");
+    tablet.shot("recent-select");
+    // While tiles are being chosen there is no way out of the page but the cross.
+    assert!(!tablet.home.hits.iter().any(|(_, hit)| matches!(hit, Hit::Go(_) | Hit::NewNotebook)));
+    tablet.hit(Hit::Close);
 
+    // The button leads to the files.
+    tablet.hit(Hit::Go(View::Folder));
+    tablet.settle();
+    tablet.shot("top");
+    assert_eq!(names(&tablet.home.entries)[..4], ["Document", "EXPORT", "Note", "Work"]);
     tablet.tile("Note");
     tablet.settle();
     tablet.shot("folder");
@@ -1155,19 +1214,12 @@ fn screens(width: i32, height: i32) {
     tablet.shot("select-starred");
     tablet.hit(Hit::Close);
     tablet.hit(Hit::Up);
-    tablet.hit(Hit::Go(View::Recent));
-    tablet.settle();
-    tablet.shot("recent");
-    tablet.hit(Hit::Up);
-    let above = |tablet: &Tablet| tablet.screen.pixels()[(BAR * width) as usize..((BAR + RECENT) * width) as usize].to_vec();
-    let recent = above(&tablet);
     tablet.hit(Hit::Go(View::Notes));
     tablet.settle();
     tablet.shot("notes");
     assert!(tablet.home.entries.len() == 15 && tablet.home.entries.iter().all(|entry| entry.kind == Kind::Notebook));
     tablet.hit(Hit::Go(View::Books));
     tablet.settle();
-    assert!(above(&tablet) == recent, "the row over the choice changed with it");
     tablet.shot("books");
     assert_eq!(names(&tablet.home.entries), ["A room with a view", "trial"]);
     tablet.hit(Hit::Go(View::Favourites));
@@ -1232,9 +1284,12 @@ fn first_day(width: i32, height: i32) {
     let mut tablet = Tablet::start(root, env, width, height);
     tablet.settle();
     tablet.shot("first-day");
-    assert!(!tablet.home.recent_row());
-    // The way to the first notebook is there among all files and among the notes.
-    assert!(tablet.home.hits.iter().any(|(_, hit)| *hit == Hit::NewNotebook));
+    // The way to the first notebook is there while nothing was opened (the plus leads there too), among all files and among the notes.
+    let ways = |tablet: &Tablet| tablet.home.hits.iter().filter(|(_, hit)| *hit == Hit::NewNotebook).count();
+    assert_eq!(ways(&tablet), 2);
+    tablet.hit(Hit::Go(View::Folder));
+    tablet.shot("first-day-files");
+    assert_eq!(ways(&tablet), 1);
     tablet.hit(Hit::Go(View::Notes));
     tablet.shot("no-notes");
     // The button leads to the form; the notebook goes to Note and is opened.
@@ -1242,11 +1297,17 @@ fn first_day(width: i32, height: i32) {
     assert_eq!(tablet.home.field.text(), "Notebook 1");
     tablet.key(Key::Enter);
     assert_eq!(tablet.log("opened", 1), [format!("notes {}", tablet.root.join("files/Note/Notebook 1.notes").display())]);
-    // With something in a folder the invitation is gone.
+    // With something in a folder the invitation is gone; on the first screen only the plus is left.
     put(&tablet.root.clone(), "Note/Notebook 1.notes", 0);
     tablet.tick();
-    assert!(!tablet.home.hits.iter().any(|(_, hit)| *hit == Hit::NewNotebook));
-    assert_eq!(names(&tablet.home.recents), ["Notebook 1"]);
+    assert_eq!(ways(&tablet), 0);
+    tablet.hit(Hit::Up);
+    assert_eq!((names(&tablet.home.entries), ways(&tablet)), (vec!["Notebook 1"], 1));
+    // It leads straight to the form, and back from that is the first screen.
+    tablet.hit(Hit::NewNotebook);
+    assert_eq!(tablet.home.field.text(), "Notebook 2");
+    tablet.hit(Hit::Close);
+    assert_eq!((&tablet.home.mode, tablet.home.view), (&Mode::Browse, View::Recent));
 }
 
 #[test]
@@ -1269,10 +1330,13 @@ fn a_day_with_the_files() {
     }
     let mut tablet = Tablet::start(root, env, 1404, 1872);
     tablet.settle();
-    // At the top there is no way back; in a folder there is, and its name is the title.
-    assert!(!tablet.home.hits.iter().any(|(_, hit)| *hit == Hit::Up));
+    // On the first screen there is no way back; in the files there is, in a folder and out of the top one.
+    let back = |tablet: &Tablet| tablet.home.hits.iter().any(|(_, hit)| *hit == Hit::Up);
+    assert!(!back(&tablet));
+    tablet.hit(Hit::Go(View::Folder));
+    assert!(tablet.home.top() && back(&tablet));
     tablet.tile("Document");
-    assert!(tablet.home.dir.ends_with("Document") && tablet.home.hits.iter().any(|(_, hit)| *hit == Hit::Up));
+    assert!(tablet.home.dir.ends_with("Document") && back(&tablet));
 
     // A new notebook from Document goes to Note, opens at once, and the person is told where it is.
     tablet.hit(Hit::Plus);
@@ -1286,9 +1350,11 @@ fn a_day_with_the_files() {
     put(&tablet.root.clone(), "Note/ideas.notes", 0);
     tablet.tick();
     tablet.hit(Hit::Up);
-    assert_eq!(names(&tablet.home.recents), ["ideas"]);
+    tablet.hit(Hit::Up);
+    assert_eq!((tablet.home.view, names(&tablet.home.entries)), (View::Recent, vec!["ideas"]));
 
     // A new folder, by the panel; a taken name and one with a slash stay in the form.
+    tablet.hit(Hit::Go(View::Folder));
     tablet.tile("Note");
     tablet.hit(Hit::Plus);
     tablet.hit(Hit::NewFolder);
@@ -1410,7 +1476,7 @@ fn the_screen_changes_only_when_something_did() {
     let (root, env) = made_up();
     put(&root, "Note/Plan.notes", HOUR);
     put(&root, "Shopping.notes", HOUR);
-    let mut tablet = Tablet::start(root, env, 1404, 1872);
+    let mut tablet = Tablet::browse(root, env, 1404, 1872);
     tablet.settle();
     assert!((0..3).all(|_| !tablet.tick()));
     // A hovering pen changes nothing and opens nothing; its lifting without a touch neither.
@@ -1459,12 +1525,11 @@ fn marks_of_the_cloud() {
     // The tick box is at the top of a picture, the mark at its foot: on a page upright, a page
     // lying and a folder they keep apart; on a picture too low for both the mark gives way.
     for (picture, folder) in [(Rect::new(64, 172, 258, 344), false), (Rect::new(64, 322, 344, 194), false), (Rect::new(64, 208, 258, 308), true)] {
-        let (tick, mark) = (tick_box(picture), mark_box(picture, false, folder, true).expect("room for both"));
+        let (tick, mark) = (tick_box(picture), mark_box(picture, folder, true).expect("room for both"));
         assert!(tick.y + tick.h < mark.y && mark.x > picture.x && mark.x + mark.w <= picture.x + picture.w && mark.y + mark.h <= picture.y + picture.h, "{picture:?}");
     }
     let low = Rect::new(0, 0, 344, 110);
-    assert!(mark_box(low, false, false, true).is_none() && mark_box(low, false, false, false).is_some());
-    assert_eq!(mark_box(Rect::new(0, 0, CARD.0, CARD.1), true, false, false), Some(Rect::new(CARD.0 - 46, CARD.1 - 46, 44, 44)));
+    assert!(mark_box(low, false, true).is_none() && mark_box(low, false, false).is_some());
 
     let (root, env) = made_up();
     for path in ["Note/Plan.notes", "Note/Lecture.note", "Note/Lecture.notes", "Note/Old/deep/x.notes", "Note/Done/y.notes", "Document/trial.pdf", "Document/trial.epub", "Document/table.xlsx", "Document/Annual report of the garden club.pdf", "Shopping.notes"] {
@@ -1480,12 +1545,15 @@ fn marks_of_the_cloud() {
     // Asked off the drawing thread: nothing is known at first; the answer is one change of the screen.
     assert!(tablet.home.marks.is_empty() && tablet.home.marking == 1 && tablet.home.wait() == Some(Duration::from_millis(200)));
     tablet.settle();
-    let without = tablet.screen.pixels().to_vec();
     assert_eq!(tablet.home.marks.len(), 8);
     assert_eq!(tablet.log("marked", 1)[0], tablet.root.join("files").to_str().unwrap());
+    assert_eq!(tablet.home.entries.iter().map(|entry| tablet.home.mark_of(entry)).collect::<Vec<_>>(), [Some(Mark::Synced), Some(Mark::Waiting), None]);
+    tablet.shot("marks-recent");
+    tablet.hit(Hit::Go(View::Folder));
+    tablet.settle();
+    let without = tablet.screen.pixels().to_vec();
     // A folder waits if something in it does, however deep; a file the cloud was not told of has no mark.
     assert_eq!((mark(&tablet, "Note", Kind::Folder), mark(&tablet, "Document", Kind::Folder), mark(&tablet, "Shopping", Kind::Notebook)), (Some(Mark::Waiting), Some(Mark::Waiting), None));
-    assert_eq!(tablet.home.recents.iter().map(|entry| tablet.home.mark_of(entry)).collect::<Vec<_>>(), [Some(Mark::Synced), Some(Mark::Waiting), None]);
     assert!(!tablet.tick());
     tablet.shot("marks-top");
 
@@ -1496,7 +1564,7 @@ fn marks_of_the_cloud() {
     // A Supernote notebook has the mark of the file itself, not of what is kept beside it.
     assert_eq!(mark(&tablet, "Lecture", Kind::Notebook), Some(Mark::Synced));
     tablet.settle();
-    assert_eq!(tablet.log("marked", 2), [tablet.root.join("files").to_str().unwrap(); 2]);
+    assert_eq!(tablet.log("marked", 3), [tablet.root.join("files").to_str().unwrap(); 3]);
     // Selecting: tick boxes and marks on the same tiles.
     tablet.hit(Hit::Select);
     tablet.tile("Plan");
@@ -1586,7 +1654,8 @@ fn links_are_not_followed() {
     fs::write(env.state.join("home.txt"), "recent=Escape/secret.notes\nrecent=Work/out/deep/paper.pdf\nrecent=secret.notes\nrecent=Note/Plan.notes\n").unwrap();
     let mut tablet = Tablet::start(root.clone(), env.clone(), 1404, 1872);
     tablet.settle();
-    assert_eq!(names(&tablet.home.recents), ["Plan"]);
+    assert_eq!(names(&tablet.home.entries), ["Plan"]);
+    tablet.hit(Hit::Go(View::Folder));
     for name in ["Escape", "secret.notes", "broken.pdf"] {
         tablet.tile(name);
         assert_eq!((tablet.home.said.as_deref(), tablet.home.top(), tablet.home.away), (Some("This kind of file cannot be opened here."), true, false));
@@ -1630,6 +1699,8 @@ fn links_are_not_followed() {
 
     // The folder shown is replaced by a link (a sync, a mistake): back to the top, and the link is a file.
     tablet.tile("Work");
+    // Its picture is made before the folder of pictures becomes a link, below.
+    tablet.settle();
     fs::remove_dir_all(env.files.join("Work")).unwrap();
     link(&outside, "Work");
     tablet.home.away = true;
@@ -1670,7 +1741,7 @@ fn what_is_locked_shows_a_lock_and_nothing_of_itself() {
     picture(&root, "Diary.note", &sheet(258, 344, false));
     let (files, thumbs) = (env.files.clone(), env.files.join(".thumbs"));
     let diary = files.join("Diary.note");
-    let mut tablet = Tablet::start(root.clone(), env, 1404, 1872);
+    let mut tablet = Tablet::browse(root.clone(), env, 1404, 1872);
     tablet.settle();
     assert!(tablet.home.pictures.contains_key(&diary) && tablet.files(".thumbs").len() == 3 && tablet.log("thumbed", 2).len() == 2);
     let unlocked = tablet.screen.pixels().to_vec();
@@ -1693,7 +1764,6 @@ fn what_is_locked_shows_a_lock_and_nothing_of_itself() {
     tablet.tick();
     tablet.settle();
     assert!(tablet.files(".thumbs").len() == 1 && tablet.log("thumbed", 2).len() == 2 && !thumbs.join(thumbs::name("Diary.note", 20, NOW)).exists());
-    assert!(tablet.home.recents.len() == 1 && tablet.home.recents[0].locked);
     tablet.shot("locked");
 
     // A touch says where it opens, and starts nothing; a locked folder is not gone into.
@@ -1702,9 +1772,12 @@ fn what_is_locked_shows_a_lock_and_nothing_of_itself() {
         assert_eq!((tablet.home.said.clone(), tablet.home.dir.clone()), (Some(ui::lock::shut(name)), files.clone()), "{name}");
     }
     tablet.shot("locked-said");
-    tablet.hit(Hit::Recent(0));
+    tablet.hit(Hit::Up);
+    assert!(tablet.home.entries.len() == 1 && tablet.home.entries[0].locked);
+    tablet.tile("Diary");
     assert_eq!(tablet.home.said, Some(ui::lock::shut("Diary")));
     assert!(!root.join("opened").exists());
+    tablet.hit(Hit::Go(View::Folder));
     // Nor is it a place to move things to.
     assert!(files::folders(&files, 1).iter().all(|(folder, _)| !folder.starts_with(files.join("Private"))));
 
@@ -1726,7 +1799,7 @@ fn what_is_locked_shows_a_lock_and_nothing_of_itself() {
     assert_eq!(files::rename(&entry("Shelf/Free.notes"), "Loose"), Ok(files.join("Shelf/Loose.notes")));
 
     // The tablet's next start does not open it again either, though it was the last one
-    // opened: the files are shown.
+    // opened: the first screen is shown.
     let env = tablet.home.env.clone();
     for last in ["Diary.notes", "Diary.note", "Letter.pdf", "Private/Inside.notes"] {
         ui::last::keep(&env.state, &files.join(last)).unwrap();
@@ -1758,8 +1831,7 @@ fn what_the_supernote_software_locked_is_locked_here() {
     for (from, to) in [("wal.db", "file_manage.db"), ("wal.db-wal", "file_manage.db-wal")] {
         fs::copy(Path::new(env!("CARGO_MANIFEST_DIR")).join("../ui/fixtures").join(from), lists.join(to)).unwrap();
     }
-    let mut tablet = Tablet::start(root.clone(), env, 1404, 1872);
-    tablet.settle();
+    let mut tablet = Tablet::browse(root.clone(), env, 1404, 1872);
     tablet.tile("Note");
     tablet.settle();
     assert_eq!(tablet.home.entries.iter().map(|entry| (entry.name.as_str(), entry.locked)).collect::<Vec<_>>(), [("Diary", true), ("Plans", false)]);
@@ -1874,13 +1946,13 @@ fn the_shutter_over_the_files() {
         // the shutter puts the shutter away and opens nothing.
         covered.finger(&[(width - 300, height - 500), (300, height - 480)]);
         assert!(covered.stage.app.page == 0 && covered.stage.shutter.open());
-        let tile = covered.place(Hit::Open(0));
+        let tile = covered.place(Hit::Open(4));
         assert!(tile.1 > shutter::HEIGHT);
         covered.finger(&[tile]);
-        assert!(!covered.stage.shutter.open() && covered.screen.pixels() == page && covered.stage.app.top());
-        // Put away, the same tap opens the folder.
+        assert!(!covered.stage.shutter.open() && covered.screen.pixels() == page && !covered.stage.app.away);
+        // Put away, the same tap opens the file.
         covered.finger(&[tile]);
-        assert!(!covered.stage.app.top());
+        assert_eq!(covered.opened(1), [format!("reader {}", covered.root.join("files").join(RECENT[4]).display())]);
     }
 }
 
@@ -1906,7 +1978,6 @@ fn the_shutter_leaves_the_home_screen_its_own_touches() {
     covered.finger(&[(700, 1500)]);
 
     // Typing answers when the finger comes down, as before: the keys are far from the top edge.
-    covered.tap(Hit::Plus);
     covered.tap(Hit::NewNotebook);
     let keys = covered.stage.app.hits.iter().find_map(|(_, hit)| if let Hit::Keys(place) = hit { Some(*place) } else { None }).unwrap();
     let mut places = (keys.y..keys.y + keys.h).step_by(16).flat_map(|y| (keys.x..keys.x + keys.w).step_by(16).map(move |x| (x, y)));
@@ -1960,7 +2031,7 @@ fn koreader_opens_what_the_reader_cannot_and_documents_if_chosen() {
     assert_eq!(openers(&env), [Some("koreader"), Some("reader"), Some("notes")]);
     // What it had open last comes back with it at the tablet's start.
     ui::last::keep(&env.state, &comic).unwrap();
-    assert_eq!(resume(&env, Duration::from_secs(60)), Some(env.files.join("Document")));
+    assert_eq!(resume(&env, Duration::from_secs(60)), Some(()));
     assert_eq!(opened(&root), [format!("koreader {}", comic.display())]);
 }
 
