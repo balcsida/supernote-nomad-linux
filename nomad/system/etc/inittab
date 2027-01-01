@@ -10,6 +10,9 @@ ttyGS0::respawn:-/bin/sh
 ::respawn:/usr/bin/nc -lk -s 172.16.42.1 -p 2323 -e /bin/sh -l
 ::ctrlaltdel:/sbin/reboot
 ::shutdown:/sbin/openrc shutdown
+# Switched off, not restarted (`restart` leaves the file): the screen keeps its last picture without power, so that is
+# one that says so. Not before OpenRC is done, or the desktop or the console would draw over it.
+::shutdown:/bin/sh -c '[ ! -e /run/off ] || { /usr/local/bin/bootmenu off; /usr/local/bin/ebc-refresh; }'
 # After an update this very program still has the old files open, and OpenRC cannot make the data partition read-only.
 # The kernel can, and only then is the partition left clean for Android.
 ::shutdown:/bin/echo u > /proc/sysrq-trigger

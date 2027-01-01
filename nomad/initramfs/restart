@@ -5,7 +5,7 @@
 # see ask-next-start.
 L=/cache/mainline
 HOW=reboot
-case "$1" in android|linux) echo "$1" > $L/boot-choice ;; off) HOW=poweroff ;; esac
+case "$1" in android|linux) echo "$1" > $L/boot-choice ;; off) HOW=poweroff; touch /run/off 2>/dev/null ;; esac
 sync
 ask-next-start
 [ -e /run/openrc/softlevel ] && exec $HOW   # OpenRC ends everything and leaves the partitions clean
