@@ -12,8 +12,9 @@
 //! It differs from the C driver in what it writes, because this tablet also starts Android,
 //! whose own driver keeps the gauge: the charge counter, the learned capacity and the charger's
 //! limits are read here and never set. Two things are written: the current measurement's zero,
-//! when the chip has a new one (as both other drivers do), and the voltage the battery is
-//! charged to, while charging is held at a level (`charge_control_end_threshold`).
+//! learned while no current flows (both other drivers take the chip's own, which is off; see
+//! `gauge::zero`), and the voltage the battery is charged to, while charging is held at a level
+//! (`charge_control_end_threshold`).
 //!
 //! With the chip's interrupt line in the device tree it is also the power key (the C driver
 //! drivers/input/misc/rk805-pwrkey.c: an input device that reports KEY_POWER), the clock with its
@@ -234,15 +235,13 @@ impl Chip {
     /// Reads the gauge and the charger.
     fn look(&self) -> Result<gauge::Raw> {
         let (mut one, mut two, mut four, mut calib) = ([0; 1], [0; 2], [0; 4], [0; 4]);
-        // The chip has measured the zero of its current reading anew: take it over, and tell
-        // it so (writing the bit clears it).
-        self.read(reg::ADC_CONFIG1, &mut one)?;
-        if one[0] & reg::CALIB_UPD != 0 {
-            self.read(reg::IOFFSET, &mut two)?;
-            self.write(reg::CAL_OFFSET, &two)?;
-            self.write(reg::ADC_CONFIG1, &[one[0] | reg::CALIB_UPD])?;
-        }
         let mut raw = gauge::Raw::default();
+        self.read(reg::ADC_CONFIG1, &mut one)?;
+        let config = one[0];
+        self.read(reg::CAL_OFFSET, &mut two)?;
+        raw.zero = u16::from_be_bytes(two);
+        self.read(reg::IOFFSET, &mut two)?;
+        raw.measured_zero = u16::from_be_bytes(two);
         self.read(reg::Q_PRES, &mut four)?;
         raw.charge = u32::from_be_bytes(four);
         self.read(reg::BAT_VOL, &mut two)?;
@@ -261,6 +260,13 @@ impl Chip {
         raw.chrg_sts = one[0];
         self.read(reg::SYS_STS, &mut one)?;
         raw.sys_sts = one[0];
+        let fresh = config & reg::CALIB_UPD != 0;
+        if let Some(zero) = gauge::zero(&raw, fresh) {
+            self.write(reg::CAL_OFFSET, &zero.to_be_bytes())?;
+        }
+        if fresh {
+            self.write(reg::ADC_CONFIG1, &[config | reg::CALIB_UPD])?; // seen: writing the bit clears it
+        }
         Ok(raw)
     }
 

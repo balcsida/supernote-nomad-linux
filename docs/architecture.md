@@ -66,7 +66,7 @@ partition, because init itself still has the old files open. So `/etc/inittab` l
 | `ebc_rs` | `nomad/ebc-rs` | The screen driver. A change is first shown in black and white on a fast path, greys follow in a second pass after a pause. It can draw the pen's ink itself, before any program has seen the stroke. It also answers the requests of the C driver (`rockchip_ebc`) it replaces |
 | `truetouch_rs`, `wacom_pen_rs` | `nomad/input-rs` | Touchscreen and side strips (one driver, two chips), and the pen |
 | `rockchip_pm_rs` | `nomad/pm-rs` | Tells the firmware how to sleep and what may wake the tablet, and the power chip which supplies stay on |
-| `rk817_rs` | `nomad/pmic-rs` | Battery level, charging state, a charge limit, the clock and the power key. Of the battery's values it writes only the charging voltage while the limit holds. It leaves the chip's other values alone because Android uses them too |
+| `rk817_rs` | `nomad/pmic-rs` | Battery level, charging state, a charge limit, the clock and the power key. Of the battery's values it writes only the charging voltage while the limit holds, and the zero of the current measurement, which it learns while no current flows. It leaves the chip's other values alone because Android uses them too |
 
 The C screen driver is still built and can be switched to (`screen-driver c`) for comparison.
 
