@@ -1,0 +1,20 @@
+[package]
+name = "keyboard"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+description = "The Nomad's on-screen keyboard for programs that have none of their own"
+
+[dependencies]
+ui = { path = "../ui" }
+wayland-client = "0.31"
+# The protocols of a keyboard on the screen: a surface at the screen's edge, and typing into another program.
+wayland-protocols-misc = { version = "0.3", features = ["client"] }
+wayland-protocols-wlr = { version = "0.3", features = ["client"] }
+
+[profile.release]
+strip = true
+panic = "abort"
+# One unit for the whole program lets the compiler work across the crates, as in `reader`.
+lto = true
+codegen-units = 1
