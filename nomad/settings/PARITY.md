@@ -62,7 +62,7 @@ State: **done**, **partly**, **not done** with the reason.
 |---|---|---|
 | Battery level | shows the percentage | **done** where the power chip's driver is there (`/sys/class/power_supply/rk817-battery`): a "Battery" row with the level, and a page with level, state and health (what it holds now against when new); no row without the driver |
 | Charge limit | not offered | **done**, ours: "Stop charging at 80 %" writes the driver's `charge_control_end_threshold` and keeps `charge_limit=80` (or `100`) for the system's start, which hands it to the chip again |
-| Auto sleep | time without use before sleep; a list with "never" (values not readable) | **not done**: suspend has never been tried on this kernel, so no row; an `auto_sleep=` line from the older program is left alone |
+| Auto sleep | time without use before sleep; a list with "never" (values not readable) | **done** where `sleepd` runs: "When not used" under "Display", never, after 5 or after 15 minutes (`auto_sleep=`); ours: "Stay awake while plugged in" (`awake_plugged=on`), with which these minutes do not pass on a charger. The power key and the cover still put it to sleep |
 | Auto power off | time without use before shutting down | **not done**: power-off needs the same missing power-chip driver |
 | No-load shutdown | a power-saving switch (meaning not readable) | **not done**: unknown what it does |
 | Restart | restart with a question first | **done**: "Restart" (`restart`) and "Restart into Android" (`restart android`), each after a question |

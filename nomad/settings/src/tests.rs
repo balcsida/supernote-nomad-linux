@@ -953,6 +953,13 @@ fn display_settings_reach_the_driver_and_the_next_start() {
     assert!(tablet.chosen("When not used") == "After 15 minutes" && tablet.file("cache/mainline/settings/settings.txt").contains("auto_sleep=15\n"));
     tablet.tap("Never");
     assert!(tablet.chosen("When not used") == "Never" && tablet.file("cache/mainline/settings/settings.txt").contains("auto_sleep=never\n"));
+    // Staying awake on the charger: off until chosen, and a line of its own for that program.
+    assert_eq!(tablet.row("Stay awake while plugged in").2, Tail::Switch(false));
+    tablet.tap("Stay awake while plugged in");
+    assert!(tablet.row("Stay awake while plugged in").2 == Tail::Switch(true) && tablet.file("cache/mainline/settings/settings.txt").contains("awake_plugged=on\n"));
+    tablet.shot("display-sleep");
+    tablet.tap("Stay awake while plugged in");
+    assert!(tablet.row("Stay awake while plugged in").2 == Tail::Switch(false) && tablet.file("cache/mainline/settings/settings.txt").contains("awake_plugged=off\n"));
 }
 
 /// A PNG file of that size and kind.

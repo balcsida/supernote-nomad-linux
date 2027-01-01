@@ -12,6 +12,8 @@
 //!     timezone=NAME                one of `zones::ZONES`
 //!     week_start=monday|sunday|saturday    how the planner lays out its months (`planner` reads this line)
 //!     auto_sleep=never|MINUTES     after how long without use the tablet sleeps; read by `sleepd`
+//!     awake_plugged=on|off         whether it stays awake, used or not, while a charger is plugged in;
+//!                                  read by `sleepd`
 //!     sync_folder=PATH             the folder synced with the cloud, for installs that chose
 //!                                  one by hand; `$NOMAD_FILES` while this does not say
 //!     sync_folders=NAME NAME…      which of the cloud's top folders; only Note while this does not say
@@ -51,6 +53,7 @@ pub fn default(name: &str) -> &'static str {
         "timezone" => "UTC",
         "week_start" => "monday",
         "auto_sleep" => "never",
+        "awake_plugged" => "off",
         "sync_folders" => "Note",
         "sync_direction" => "download",
         "sync_every" => "off",

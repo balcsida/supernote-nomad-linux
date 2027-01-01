@@ -245,6 +245,8 @@ enum Act {
     AutoRotate(bool),
     /// After how many minutes without use the tablet sleeps, or "never": read by `sleepd`.
     AutoSleep(&'static str),
+    /// No sleep for lack of use while a charger is plugged in: read by `sleepd`.
+    AwakePlugged(bool),
     /// Documents are opened with KOReader, or with our reader: read by `home`.
     Koreader(bool),
     /// The first start: on to the download of the desktop.
@@ -1254,6 +1256,8 @@ impl Settings {
                     let after = self.store.get("auto_sleep");
                     let options = vec![("Never", Act::AutoSleep("never")), ("After 5 minutes", Act::AutoSleep("5")), ("After 15 minutes", Act::AutoSleep("15"))];
                     items.extend([Item::Heading("Sleep"), Item::Choice("When not used", options, ["5", "15"].iter().position(|minutes| *minutes == after).map_or(0, |n| n + 1))]);
+                    let on = self.store.get("awake_plugged") == "on";
+                    items.push(tap("", "Stay awake while plugged in", "", Tail::Switch(on), Act::AwakePlugged(!on)));
                 }
                 let picture = self.store.get("sleep_picture");
                 let tick = |label: &str, kind: &'static str| tap("", label, "", Tail::Tick(picture == kind), Act::SleepPicture(kind));
@@ -1765,6 +1769,7 @@ impl Settings {
             Act::Dither(pattern) => self.set_driver("dither", &format!("{EBC}/dithering_method"), pattern as u64),
             Act::AutoRotate(on) => self.keep("auto_rotate", if on { "on" } else { "off" }),
             Act::AutoSleep(minutes) => self.keep("auto_sleep", minutes),
+            Act::AwakePlugged(on) => self.keep("awake_plugged", if on { "on" } else { "off" }),
             Act::Koreader(on) => self.keep("documents", if on { "koreader" } else { "reader" }),
             Act::Week(day) => self.keep("week_start", day),
             Act::OpenLast(on) => self.keep("open_last", if on { "on" } else { "off" }),

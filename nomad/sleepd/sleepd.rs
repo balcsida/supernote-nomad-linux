@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Puts the Supernote Nomad to sleep: after a short press of the power key, when the cover is
-//! closed, and after the minutes of no use chosen as `auto_sleep` in Settings' file.
+//! closed, and after the minutes of no use chosen as `auto_sleep` in Settings' file; with
+//! `awake_plugged=on` there these minutes do not pass while a charger is plugged in.
 //!
 //!     sleepd [--mem]
 //!
@@ -135,6 +136,12 @@ impl Policy {
 fn auto_sleep(settings: &str) -> Option<u64> {
     let minutes: u64 = settings.lines().filter_map(|line| line.trim().strip_prefix("auto_sleep=")).last()?.trim().parse().ok()?;
     (minutes > 0).then(|| minutes.saturating_mul(60_000))
+}
+
+/// Whether the tablet is to stay awake now: `awake_plugged=on` in Settings' file, and `online`, the
+/// charger's file of that name, says that it is plugged in.
+fn stays_awake(settings: &str, online: &str) -> bool {
+    settings.lines().any(|line| line.trim() == "awake_plugged=on") && online.trim() == "1"
 }
 
 const EV_KEY: u16 = 1;
@@ -322,7 +329,13 @@ fn main() {
     loop {
         if scanned.map_or(true, |at| now() - at >= SCAN_MS) {
             scan(&mut devices, &mut policy);
-            auto = auto_sleep(&fs::read_to_string("/cache/mainline/settings/settings.txt").unwrap_or_default());
+            let read = |file: &str| fs::read_to_string(file).unwrap_or_default();
+            let settings = read("/cache/mainline/settings/settings.txt");
+            auto = auto_sleep(&settings);
+            // Counts as use, so the minutes start anew when the charger is pulled.
+            if stays_awake(&settings, &read("/sys/class/power_supply/rk817-charger/online")) {
+                policy.step(now(), Input::Used, auto);
+            }
             scanned = Some(now());
         }
         let wait = policy.due(auto).map_or(SCAN_MS, |at| at.saturating_sub(now()).min(SCAN_MS));
@@ -470,6 +483,14 @@ mod tests {
         assert_eq!(policy.due(auto), Some(899_999));
         assert_eq!([auto_sleep(""), auto_sleep("auto_sleep=never"), auto_sleep("auto_sleep=0"), auto_sleep("auto_sleep=5\n auto_sleep = 9 \nauto_sleep=never")], [None; 4]);
         assert_eq!(auto_sleep("auto_sleep=never\nauto_sleep= 15"), Some(900_000));
+    }
+
+    #[test]
+    fn awake_on_the_charger_only_if_chosen() {
+        let on = "auto_sleep=5\nawake_plugged=on\n";
+        assert!(stays_awake(on, "1\n"));
+        assert!(!stays_awake(on, "0\n") && !stays_awake(on, ""));
+        assert!(!stays_awake("auto_sleep=5\n", "1\n") && !stays_awake("awake_plugged=off\n", "1\n"));
     }
 
     #[test]
