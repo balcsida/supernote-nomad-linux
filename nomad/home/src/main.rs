@@ -231,8 +231,8 @@ impl Env {
 
 /// At the tablet's start, before anything is drawn: opens the notebook or document that was
 /// opened last (`ui::last`) with its program, as a touch on its tile does, and waits until it
-/// is closed; then says which folder it is in. Nothing if Settings says not to (`open_last=off`
-/// in `settings.txt`), or if it is no longer among the files.
+/// is closed. `None` if that did not go well, or if there is nothing to open: Settings says not
+/// to (`open_last=off` in `settings.txt`), or it is no longer among the files.
 ///
 /// A file `opening` in the state folder keeps a document that cannot be opened from coming back
 /// at every start: it is there from before the program starts until the document was closed in
@@ -242,7 +242,7 @@ impl Env {
 // shortcut: a document that stops its program later than `settled` comes back at every start;
 // restarting once more within that time shows the files. Have the programs say that they still
 // answer if that ever happens.
-fn resume(env: &Env, settled: Duration) -> Option<PathBuf> {
+fn resume(env: &Env, settled: Duration) -> Option<()> {
     let off = env.setting("open_last").as_deref() == Some("off");
     let trying = env.state.join("opening");
     if off || trying.exists() {
@@ -272,7 +272,7 @@ fn resume(env: &Env, settled: Duration) -> Option<PathBuf> {
     if closed {
         let _ = fs::remove_file(&trying);
     }
-    file.parent().filter(|_| closed).map(PathBuf::from)
+    closed.then_some(())
 }
 
 /// Whether `entry` is locked and stays shut. A notebook goes to `notes` once that can ask for
@@ -1369,14 +1369,10 @@ impl App for Home {
 fn main() {
     let env = Env::real();
     // First of all: what was opened last is the first thing on the panel, not the files and then it.
-    let folder = resume(&env, SETTLED);
+    // Back from it is the first screen, not the folder it is in.
+    resume(&env, SETTLED);
     ui::text::warm();   // the fonts are read while the folder is
-    let mut home = Home::new(env);
-    // Back from it as from one opened by a touch on its tile: in its folder.
-    if let Some(folder) = folder {
-        home.enter(View::Folder, folder);
-    }
-    if let Err(e) = ui::window::run(home, "Home", "home") {
+    if let Err(e) = ui::window::run(Home::new(env), "Home", "home") {
         eprintln!("home: {e}");
         std::process::exit(1);
     }

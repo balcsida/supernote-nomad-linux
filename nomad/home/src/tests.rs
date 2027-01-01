@@ -741,11 +741,11 @@ fn a_start_opens_what_was_opened_last() {
     let long = Duration::from_secs(60);
     // Nothing was ever opened: the files.
     assert_eq!(resume(&env, long), None);
-    // The last one is opened as a touch on its tile opens it; closed, its folder shows.
+    // The last one is opened as a touch on its tile opens it.
     ui::last::keep(&env.state, &plan).unwrap();
-    assert_eq!(resume(&env, long), Some(files.join("Note")));
+    assert_eq!(resume(&env, long), Some(()));
     ui::last::keep(&env.state, &manual).unwrap();
-    assert_eq!(resume(&env, long), Some(files.join("Document")));
+    assert_eq!(resume(&env, long), Some(()));
     assert_eq!(opened(&root), [format!("notes {}", plan.display()), format!("reader {}", manual.display())]);
     assert!(!env.state.join("opening").exists());
 
@@ -756,16 +756,16 @@ fn a_start_opens_what_was_opened_last() {
     assert_eq!(resume(&env, long), None);
     assert_eq!(opened(&root).len(), 2);
     fs::write(env.state.join("settings.txt"), "open_last=off\nopen_last=on\nwifi=off\n").unwrap();
-    assert_eq!(resume(&env, long), Some(files.join("Document")));
+    assert_eq!(resume(&env, long), Some(()));
     assert_eq!(opened(&root).len(), 3);
 
     // `notes` wrote down its own file. Beside a Supernote notebook, written on or not, the tile
     // is the Supernote one's, and that is what is opened.
     let trip = put(&root, "Note/Travel/Trip.note", 0);
     ui::last::keep(&env.state, &trip.with_extension("notes")).unwrap();
-    assert_eq!(resume(&env, long), Some(files.join("Note/Travel")));
+    assert_eq!(resume(&env, long), Some(()));
     put(&root, "Note/Travel/Trip.notes", 0);
-    assert_eq!(resume(&env, long), Some(files.join("Note/Travel")));
+    assert_eq!(resume(&env, long), Some(()));
     assert_eq!(opened(&root)[3..], [format!("notes {}", trip.display()), format!("notes {}", trip.display())]);
 
     // What the files do not show, or a touch would not open, is not opened: a file that is gone,
@@ -794,7 +794,7 @@ fn a_start_opens_what_was_opened_last() {
 fn a_start_that_did_not_go_well_is_not_tried_again() {
     let (root, env) = made_up();
     let plan = put(&root, "Note/Garden plan.notes", 0);
-    let (note, trying, long) = (root.join("files/Note"), env.state.join("opening"), Duration::from_secs(60));
+    let (trying, long) = (env.state.join("opening"), Duration::from_secs(60));
     ui::last::keep(&env.state, &plan).unwrap();
     // The program fails, as with a notebook it cannot read: the files show, and the next start,
     // when it could be read again, does not try.
@@ -810,7 +810,7 @@ fn a_start_that_did_not_go_well_is_not_tried_again() {
     tablet.tile("Note");
     tablet.tile("Garden plan");
     assert!(tablet.log("opened", 2).len() == 2 && !trying.exists());
-    assert_eq!(resume(&env, long), Some(note.clone()));
+    assert_eq!(resume(&env, long), Some(()));
     assert_eq!(opened(&root).len(), 3);
 
     // While the notebook has only just been opened the note of the try is there: a restart now
@@ -824,7 +824,7 @@ fn a_start_that_did_not_go_well_is_not_tried_again() {
     assert!(trying.exists() && !start.is_finished());
     // Closed in the usual way, however soon: it went well.
     fs::remove_file(root.join("reading")).unwrap();
-    assert_eq!(start.join().unwrap(), Some(note.clone()));
+    assert_eq!(start.join().unwrap(), Some(()));
     assert!(!trying.exists());
 
     // Open for long enough: it went well, while it is still open. A restart from here opens it again.
@@ -837,7 +837,7 @@ fn a_start_that_did_not_go_well_is_not_tried_again() {
     until("it has been open for long enough", || !trying.exists());
     assert!(!start.is_finished());
     fs::remove_file(root.join("reading")).unwrap();
-    assert_eq!(start.join().unwrap(), Some(note));
+    assert_eq!(start.join().unwrap(), Some(()));
     // Closed after that because it failed: the files, at the top; the next start tries it again.
     fs::write(root.join("reading"), "").unwrap();
     fs::write(root.join("breaks"), "").unwrap();
@@ -1960,7 +1960,7 @@ fn koreader_opens_what_the_reader_cannot_and_documents_if_chosen() {
     assert_eq!(openers(&env), [Some("koreader"), Some("reader"), Some("notes")]);
     // What it had open last comes back with it at the tablet's start.
     ui::last::keep(&env.state, &comic).unwrap();
-    assert_eq!(resume(&env, Duration::from_secs(60)), Some(env.files.join("Document")));
+    assert_eq!(resume(&env, Duration::from_secs(60)), Some(()));
     assert_eq!(opened(&root), [format!("koreader {}", comic.display())]);
 }
 
