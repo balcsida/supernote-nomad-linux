@@ -288,7 +288,8 @@ impl Chip {
             state.holding = hold;
             return Ok(true);
         }
-        Ok((before.level, before.plugged, before.charger, before.present) != (reading.level, reading.plugged, reading.charger, reading.present))
+        // The current's sign decides between charging and discharging (`battery_get`), which the lights follow.
+        Ok((before.level, before.plugged, before.charger, before.present, before.cur_ua < 0) != (reading.level, reading.plugged, reading.charger, reading.present, reading.cur_ua < 0))
     }
 
     /// Before the system goes down or the driver goes: the battery charges fully again, for
