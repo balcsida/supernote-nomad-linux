@@ -36,6 +36,8 @@ ChromeUtils.registerWindowActor("NomadPages", {
       touchmove: { mozSystemGroup: true },
       touchend: { mozSystemGroup: true },
       touchcancel: { mozSystemGroup: true },
+      DOMWindowCreated: {},
+      StyleSheetApplicableStateChanged: {},
     },
   },
   allFrames: true,

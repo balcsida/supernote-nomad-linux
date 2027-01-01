@@ -11,8 +11,15 @@ export class NomadPagesChild extends JSWindowActorChild {
   #from = null;
 
   handleEvent(event) {
-    const touch = event.changedTouches[0];
+    const touch = event.changedTouches?.[0];
     switch (event.type) {
+      case "DOMWindowCreated":
+        // Without this there are no events for style sheets.
+        if (this.contentWindow.matchMedia("(forced-colors: active)").matches) this.document.styleSheetChangeEventsEnabled = true;
+        break;
+      case "StyleSheetApplicableStateChanged":
+        if (event.applicable) this.#icons(event.stylesheet.cssRules);
+        break;
       case "touchstart":
         // A second finger zooms, and two move a page that is zoomed in: Firefox's own ways. The page may have its own,
         // too.
@@ -34,6 +41,20 @@ export class NomadPagesChild extends JSWindowActorChild {
   receiveMessage({ data: { forward, across } }) {
     const win = this.contentWindow;
     this.#turn(win.document.elementFromPoint(win.innerWidth / 2, win.innerHeight / 2), forward, across);
+  }
+
+  /// Many pages cut their icons out of a coloured background with a mask. Black on white takes the background away and
+  /// leaves empty boxes, so these get a black one. A mask without a picture only fades something out: that stays.
+  /// shortcut: not for masks in a style attribute; look for those once a page that matters has them.
+  #icons(rules) {
+    for (const rule of rules) {
+      const mask = rule.style?.getPropertyValue("mask-image") || rule.style?.getPropertyValue("mask") || "";
+      if (/(url|var)\(/.test(mask)) rule.style.setProperty("forced-color-adjust", "none", "important");
+      // What a variable holds is not known here, and a fade with text in it must not turn black.
+      if (mask.includes("url(")) rule.style.setProperty("background-color", "CanvasText", "important");
+      const inside = rule.cssRules ?? rule.styleSheet?.cssRules;
+      if (inside) this.#icons(inside);
+    }
   }
 
   /// Whether a finger on `node` is none of ours: on a map, a slider, a page that is zoomed in.
