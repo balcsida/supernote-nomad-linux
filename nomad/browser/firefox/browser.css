@@ -1,0 +1,37 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+/* Firefox's own window on e-ink (nomad/ui/DESIGN.md): one bar, black on white, and a centimetre, 59 of its pixels, for
+   a finger. */
+
+#navigator-toolbox, #nav-bar, #TabsToolbar, #titlebar, menupopup, panel { background: #fff !important; color: #000 !important; }
+* { box-shadow: none !important; text-shadow: none !important; transition: none !important; animation: none !important; }
+#navigator-toolbox { border-bottom: 1.5px solid #000 !important; }
+
+#nomad-close { list-style-image: url("chrome://global/skin/icons/close.svg"); }
+
+/* The bar. What is not there is in the menu. */
+#nav-bar { min-height: 66px !important; padding: 0 8px !important; border: 0 !important; }
+#nav-bar .toolbarbutton-1 { min-width: 56px !important; min-height: 64px !important; margin: 0 !important; padding: 0 !important; justify-content: center; align-items: center; }
+#nav-bar .toolbarbutton-1 > :is(.toolbarbutton-icon, .toolbarbutton-badge-stack) { width: 28px !important; height: 28px !important; padding: 0 !important; margin: 0 !important; background: none !important; opacity: 1 !important; }
+#nav-bar .toolbarbutton-1 > .toolbarbutton-badge-stack > .toolbarbutton-icon { width: 28px !important; height: 28px !important; padding: 0 !important; }
+#back-button[disabled] { visibility: hidden; }
+#forward-button[disabled] { display: none !important; }
+#fxa-toolbar-menu-button, #sidebar-button, #firefox-view-button, #customizableui-special-spring1, #customizableui-special-spring2 { display: none !important; }
+#urlbar-container, .urlbar { --urlbar-min-height: 48px !important; --urlbar-height: 48px !important; }
+.urlbar-background { border: 1.5px solid #000 !important; background: #fff !important; }
+.urlbar-input::placeholder { color: #000 !important; opacity: 1 !important; }
+#identity-box > *, .searchmode-switcher { background: #fff !important; color: #000 !important; }
+
+/* Tabs have a row only when there are several. */
+#TabsToolbar:not(:has(.tabbrowser-tab ~ .tabbrowser-tab)) { display: none !important; }
+.tabbrowser-tab { min-height: 59px !important; }
+.titlebar-buttonbox-container, .titlebar-spacer { display: none !important; }
+
+/* Menus and lists. */
+#appMenu-new-window-button2 { display: none !important; }
+menupopup > :is(menuitem, menu), .subviewbutton, .panel-subview-footer-button { min-height: 50px !important; }
+.urlbarView-row-inner { min-height: 50px !important; }
+.urlbarView-url, .urlbarView-action { color: inherit !important; }
+
+/* Questions and other panels. */
+* { --button-background-color: #fff !important; --button-border-color: #000 !important; --arrowpanel-border-color: #000 !important; --panel-border-color: #000 !important; }
+.popup-notification-secondary-button, .popup-notification-dropmarker { background: #fff !important; }
