@@ -1,0 +1,10 @@
+#!/bin/sh
+# Nobody can see barebox's console on this tablet, so it leaves word in two places. In RAM, where the next system
+# shows it as /sys/fs/pstore/console-ramoops-0: letters for the stages reached, then all that barebox printed (the
+# crumb command and console, barebox/crumb.patch; docs/barebox.md has the letters). And in the last MiB of the
+# recovery partition, one line (barebox/build.sh makes the lines).
+crumb 11 l
+if [ -e /dev/mmc0 ]; then crumb 12 M; else crumb 12 m; fi
+if [ -e /dev/mmc0.recovery ]; then crumb 13 R; else crumb 13 r; fi
+if addpart /dev/mmc0.recovery "512@127M(mark)"; then crumb 14 K; else crumb 14 k; fi
+if memcpy -s /env/data/mark-started -d /dev/mmc0.recovery.mark 0 0 64; then crumb 15 W; else crumb 15 w; fi

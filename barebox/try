@@ -1,0 +1,53 @@
+#!/bin/sh
+# try IMAGE: puts barebox (IMAGE, from barebox/build.sh) in front of the Linux image in the recovery partition and
+# restarts into it once. Run on the tablet, as root, under the Linux image that is to be kept. docs/barebox.md has
+# the whole procedure and what can go wrong; barebox/back undoes it.
+#
+# The Linux image is first copied 64 MiB into the partition, where barebox looks for it. The order to start the
+# recovery partition at every power-on is wiped: barebox has not shown yet that it starts on this tablet, and an
+# order that outlives a hang could only be undone with the back cover off. For the same reason the boot menu is
+# switched off for the time of the trial (boot-menu-on is set aside), or a first good start would write the order
+# again. The restart sets the boot loader's register alone, which it clears when it reads it: if barebox hangs, a
+# forced restart brings Android.
+set -e
+die() { echo "try: $*" >&2; exit 1; }
+IMG=$1 L=/cache/mainline ONCE=${ONCE:-reboot-recovery}
+[ -s "$IMG" ] || die "usage: try IMAGE"
+command -v "$ONCE" >/dev/null || die "no $ONCE here: nomad/build.sh makes it (out-7.4/reboot-recovery). Say where it is with ONCE=/path/to/it"
+for u in /sys/class/block/*/uevent; do
+  grep -q '^PARTNAME=misc$' "$u" && M=/dev/$(basename "$(dirname "$u")")
+  grep -q '^PARTNAME=recovery$' "$u" && R=/dev/$(basename "$(dirname "$u")")
+done
+[ -n "$M" ] && [ -n "$R" ] || die "no misc or no recovery partition"
+[ "$(sha256sum < "$R" | cut -c1-64)" = "$(cut -c1-64 $L/boot-menu-image)" ] || die "the recovery partition does not hold the image this system started from"
+word() { od -A n -t u4 -j "$1" -N 4 "$R" | tr -d ' '; }   # one 32-bit field of the image's header
+[ "$(head -c 8 "$R")" = 'ANDROID!' ] && [ "$(word 40)" = 2 ] && [ "$(word 1632)" = 0 ] || die "unexpected image in the recovery partition"
+KSIZE=$(word 8) RSIZE=$(word 16) SSIZE=$(word 24) PAGE=$(word 36) DSIZE=$(word 1648)
+pages() { echo $(((($1 + PAGE - 1) / PAGE) * PAGE)); }
+SIZE=$((PAGE + $(pages $KSIZE) + $(pages $RSIZE) + $(pages $SSIZE) + $(pages $DSIZE))); MIB=$(((SIZE >> 20) + 1))
+[ "$MIB" -le 63 ] || die "the image is too large to be kept behind barebox"
+[ "$(tail -c +49 "$IMG" | head -c 16 | tr -d '\000')" = "$(printf '%x.%x' "$KSIZE" "$RSIZE")" ] || die "$IMG was built for another image"
+SUM=$(head -c $SIZE "$R" | sha256sum | cut -c1-64)
+case "$(dd if="$M" bs=2048 count=1 2>/dev/null | tr -d '\000')" in
+  ''|boot-recoveryrecovery) ;;
+  *) die "the misc partition holds somebody else's order: not touched" ;;
+esac
+
+dd if="$R" of="$R" bs=1M count=$MIB seek=64 conv=notrunc,fsync 2>/dev/null
+echo 3 > /proc/sys/vm/drop_caches            # the checks below are to read the storage, not the kernel's copy
+[ "$(dd if="$R" bs=1M skip=64 count=$MIB 2>/dev/null | head -c $SIZE | sha256sum | cut -c1-64)" = "$SUM" ] || die "the copy of the image does not read back right: nothing else was changed"
+echo "$SIZE $SUM" > $L/barebox-trial
+[ ! -e $L/boot-menu-on ] || mv $L/boot-menu-on $L/boot-menu-on.trial
+dd if=/dev/zero of="$R" bs=512 seek=$((127 << 11)) count=1 conv=notrunc,fsync 2>/dev/null   # the place of barebox's word
+dd if=/dev/zero of="$M" bs=2048 count=1 conv=notrunc,fsync 2>/dev/null
+dd if="$IMG" of="$R" conv=notrunc,fsync 2>/dev/null
+echo 3 > /proc/sys/vm/drop_caches
+if [ "$(head -c "$(wc -c < "$IMG")" "$R" | sha256sum | cut -c1-64)" != "$(sha256sum < "$IMG" | cut -c1-64)" ] ||
+   [ "$(dd if="$M" bs=2048 count=1 2>/dev/null | tr -d '\000' | wc -c)" != 0 ]; then
+  die "barebox does not read back right, or the order is still there: NOT restarting. sh barebox/back puts the image back"
+fi
+echo "try: barebox is in place, restarting into it once"
+# Android's storage as a clean stop leaves it, like `restart` does.
+sync; umount /android 2>/dev/null || mount -o remount,ro /android 2>/dev/null || true
+mount -o remount,ro /cache 2>/dev/null || true
+exec "$ONCE"
