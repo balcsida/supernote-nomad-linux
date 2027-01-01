@@ -59,6 +59,10 @@ impl Kind {
     pub fn is_switch(&self) -> bool {
         self.most == 1
     }
+
+    pub fn is_margin(&self) -> bool {
+        matches!(self.set, Set::Sides | Set::Ends)
+    }
 }
 
 /// The value of each of [`KINDS`].
@@ -91,7 +95,7 @@ impl Style {
     /// the 11 mm that it about is, and never back to it: that is what "Set all to default" is for.
     pub fn step(self, set: Set, up: bool) -> Option<Self> {
         let kind = &KINDS[set as usize];
-        let margin = matches!(set, Set::Sides | Set::Ends);
+        let margin = kind.is_margin();
         let from = if margin && !self.on(set) { 11 } else { self.get(set) };
         let to = from + if up { kind.step } else { -kind.step };
         (kind.least + margin as i32..=kind.most).contains(&to).then(|| self.with(set, to))

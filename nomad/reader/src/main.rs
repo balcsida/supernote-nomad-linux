@@ -80,6 +80,8 @@ enum Screen {
     Page,
     Bar,
     Look,
+    /// The page alone with a small panel in the middle, so that the white around the text shows.
+    Margins,
     /// The contents (or, with `marks`, the bookmarks), from row `from` on.
     List { marks: bool, from: usize },
     /// Typing a page's number.
@@ -584,7 +586,7 @@ impl Reader {
                 match (hit, screen) {
                     (Some(act), _) => self.act(act),
                     (None, Screen::Page) => self.act(zone(self.size.0, from.0)),
-                    (None, Screen::Bar | Screen::Look) => self.act(Act::Page),
+                    (None, Screen::Bar | Screen::Look | Screen::Margins) => self.act(Act::Page),
                     _ => {}
                 }
             }
@@ -688,7 +690,7 @@ impl Reader {
         if self.there.is_some() && matches!(self.screen, Screen::Page | Screen::Bar) {
             self.screen = Screen::There;
         }
-        if matches!(self.screen, Screen::Page | Screen::Bar | Screen::Look | Screen::Digest(_) | Screen::There) {
+        if matches!(self.screen, Screen::Page | Screen::Bar | Screen::Look | Screen::Margins | Screen::Digest(_) | Screen::There) {
             self.page(pixels);
         }
         let pages = self.pages();
@@ -696,6 +698,7 @@ impl Reader {
         match self.screen {
             Screen::Page if !self.said.is_empty() => drop(kit::notice(&mut canvas, self.said)),
             Screen::Page => {}
+            Screen::Margins => self.margins(&mut canvas),
             Screen::There => {
                 let Some((elsewhere, place, _)) = &self.there else { return };
                 let (page, here) = (self.page_of(*place) + 1, self.page_of(self.kept.place) + 1);
@@ -780,13 +783,14 @@ impl Reader {
     }
 
     /// What can be set of how pages look, over the lower part of the page, which shows at once
-    /// what came of it. Of a PDF only its letters' edges can be set.
+    /// what came of it. Of a PDF only its letters' edges can be set. The margins, which this
+    /// would hide, have a panel of their own.
     fn look(&mut self, canvas: &mut Canvas) {
         let ((w, h), style, book) = (self.size, self.kept.style, matches!(self.doc, Doc::Epub(_)));
-        let (switches, steps): (Vec<&Kind>, Vec<&Kind>) = KINDS.iter().filter(|kind| book || kind.set == Set::Smooth).partition(|kind| kind.is_switch());
+        let (switches, steps): (Vec<&Kind>, Vec<&Kind>) = KINDS.iter().filter(|kind| !kind.is_margin() && (book || kind.set == Set::Smooth)).partition(|kind| kind.is_switch());
         // Lying there is room for two in a row of those with steps too.
         let across = 1 + (w > h) as usize;
-        let below = steps.len().div_ceil(across);
+        let below = (steps.len() + book as usize).div_ceil(across);
         // Upright the first switch, the columns', needs a whole row for its label.
         let wide = (book && w < h) as usize;
         let top = h - (below + (wide + switches.len() + book as usize).div_ceil(2)) as i32 * kit::ROW;
@@ -795,15 +799,7 @@ impl Reader {
         canvas.fill(Rect::new(0, top, w, h - top), WHITE);
         self.spots.push((Rect::new(0, top, w, h - top), Act::None));
         for (n, kind) in steps.iter().enumerate() {
-            let place = cell(n / across, n % across, across);
-            kit::row(canvas, place, &kit::Row { label: kind.label, ..kit::Row::default() });
-            let right = place.x + place.w - kit::MARGIN;
-            canvas.label(Rect::new(right - kit::ROW - 150, place.y, 150, kit::ROW), &style.shown(kind.set), SMALL, BLACK, Align::Centre);
-            for (sign, up, x) in [("−", false, right - 2 * kit::ROW - 150), ("+", true, right - kit::ROW)] {
-                let (button, to) = (Rect::new(x, place.y, kit::ROW, kit::ROW), style.step(kind.set, up));
-                canvas.label(button, sign, TITLE, if to.is_some() { BLACK } else { kit::PALE }, Align::Centre);
-                self.spots.push((button, to.map_or(Act::None, Act::Look)));
-            }
+            self.stepped(canvas, cell(n / across, n % across, across), kind);
         }
         for (n, kind) in switches.iter().enumerate() {
             let (place, on) = (half(n), style.on(kind.set));
@@ -811,11 +807,44 @@ impl Reader {
             self.spots.push((place, Act::Look(style.with(kind.set, !on as i32))));
         }
         if book {
+            let margins = cell(steps.len() / across, steps.len() % across, across);
+            kit::row(canvas, margins, &kit::Row { label: "Margins", tail: kit::Tail::Go, ..kit::Row::default() });
+            self.spots.push((margins, Act::Open(Screen::Margins)));
             let (place, usual) = (half(switches.len()), Style::default());
             kit::row(canvas, place, &kit::Row { label: "Set all to default", off: style == usual, ..kit::Row::default() });
             self.spots.push((place, if style == usual { Act::None } else { Act::Look(usual) }));
         }
         canvas.fill(Rect::new(0, top, w, kit::EDGE), BLACK);
+    }
+
+    /// The margins, in a panel that leaves the page's edges free on all sides.
+    /// shortcut: lying, with 39 mm or more above and below, the last line can be behind it.
+    fn margins(&mut self, canvas: &mut Canvas) {
+        let (w, h) = (1080, 3 * kit::ROW);
+        let place = Rect::new((self.size.0 - w) / 2, (self.size.1 - h) / 2, w, h);
+        kit::panel(canvas, place);
+        canvas.label(Rect::new(place.x + kit::MARGIN, place.y, w - 2 * kit::MARGIN, kit::ROW), "Margins", TITLE, BLACK, Align::Left);
+        let close = Rect::new(place.x + w - kit::MARGIN - kit::ROW, place.y, kit::ROW, kit::ROW);
+        canvas.icon(close, "x", kit::ICON, BLACK);
+        self.spots.extend([(place, Act::None), (close, Act::Open(Screen::Look))]);
+        for (n, kind) in (1..).zip(KINDS.iter().filter(|kind| kind.is_margin())) {
+            self.stepped(canvas, Rect::new(place.x, place.y + n * kit::ROW, w, kit::ROW), kind);
+        }
+        // The rows' white went over the frame.
+        canvas.ring(place, kit::RADIUS + 6, kit::EDGE, BLACK);
+    }
+
+    /// A row for what is set in steps: less, the value, more.
+    fn stepped(&mut self, canvas: &mut Canvas, place: Rect, kind: &Kind) {
+        let style = self.kept.style;
+        kit::row(canvas, place, &kit::Row { label: kind.label, ..kit::Row::default() });
+        let right = place.x + place.w - kit::MARGIN;
+        canvas.label(Rect::new(right - kit::ROW - 150, place.y, 150, kit::ROW), &style.shown(kind.set), SMALL, BLACK, Align::Centre);
+        for (sign, up, x) in [("−", false, right - 2 * kit::ROW - 150), ("+", true, right - kit::ROW)] {
+            let (button, to) = (Rect::new(x, place.y, kit::ROW, kit::ROW), style.step(kind.set, up));
+            canvas.label(button, sign, TITLE, if to.is_some() { BLACK } else { kit::PALE }, Align::Centre);
+            self.spots.push((button, to.map_or(Act::None, Act::Look)));
+        }
     }
 
     /// Draws the screen and hands the panel only what changed.
@@ -841,7 +870,7 @@ impl App for Reader {
         match (self.screen, does) {
             (Screen::Page | Screen::Bar, Does::Next | Does::Previous) => self.turn(does == Does::Next),
             (Screen::Page, Does::Menu) => self.screen = Screen::Bar,
-            (Screen::Bar | Screen::Look, Does::Menu) => self.screen = Screen::Page,
+            (Screen::Bar | Screen::Look | Screen::Margins, Does::Menu) => self.screen = Screen::Page,
             _ => return,
         }
         self.show(canvas);
@@ -862,6 +891,7 @@ impl App for Reader {
             (Screen::There, Key::Escape) => self.act(Act::There(false)),
             (Screen::There, Key::Enter) => self.act(Act::There(true)),
             (Screen::Goto | Screen::Look, Key::Escape) => self.act(Act::Open(Screen::Bar)),
+            (Screen::Margins, Key::Escape) => self.act(Act::Open(Screen::Look)),
             (_, Key::Escape) => self.act(Act::Page),
             (Screen::Goto, key) => self.number(key),
             (_, Key::PageDown | Key::Right | Key::Down | Key::Char(' ')) => self.leaf(true),

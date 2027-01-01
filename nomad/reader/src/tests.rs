@@ -702,10 +702,15 @@ fn the_look_is_set_on_its_panel_and_kept() {
     // The panel stays while things are set, and the page above it follows.
     let mut style = usual;
     for (set, up, shown) in [(Set::Size, true, "11 pt"), (Set::Size, true, "11.5 pt"), (Set::Sides, false, "9 mm"), (Set::Ends, true, "13 mm"), (Set::Lines, false, "140 %"), (Set::Apart, true, "25 %")] {
+        // The margins have their own panel, which is left for the other one.
+        let screen = if matches!(set, Set::Sides | Set::Ends) { Screen::Margins } else { Screen::Look };
+        if tablet.reader.screen != screen {
+            tablet.press(Act::Open(screen));
+        }
         let (before, next) = (tablet.screen.pixels().to_vec(), style.step(set, up).unwrap());
         assert_eq!(next.shown(set), shown);
         tablet.press(Act::Look(next));
-        assert!(tablet.reader.kept.style == next && tablet.reader.screen == Screen::Look && tablet.screen.pixels()[..1404 * 700] != before[..1404 * 700], "{shown}");
+        assert!(tablet.reader.kept.style == next && tablet.reader.screen == screen && tablet.screen.pixels()[..1404 * 700] != before[..1404 * 700], "{shown}");
         style = next;
     }
     for set in [Set::Columns, Set::Flush, Set::Divide, Set::Faces, Set::Smooth] {
@@ -742,6 +747,35 @@ fn the_look_is_set_on_its_panel_and_kept() {
     fs::write(old, "place=1 5\nsize=3\n").unwrap();
     let kept = store::load(&folder, &fs::canonicalize(tablet.root.join("könyv.epub")).unwrap());
     assert_eq!((kept.place, kept.style), ((1, 5), sized(28).with(Set::Flush, 0)));
+}
+
+#[test]
+fn the_margins_are_seen_while_they_are_set() {
+    for (name, size) in [("epub-margins", UPRIGHT), ("lying-epub-margins", LYING)] {
+        let mut tablet = Tablet::new("book.epub", &epub_file(true, true), size);
+        tablet.tap(size.0 - 50, 900);
+        for mm in [1, 21, 37] {
+            tablet.look(Style::default().with(Set::Sides, mm).with(Set::Ends, mm));
+            let bare = tablet.screen.pixels().to_vec();
+            tablet.tap(size.0 / 2, size.1 / 2);
+            tablet.press(Act::Open(Screen::Look));
+            tablet.press(Act::Open(Screen::Margins));
+            // Nothing of the page is covered but by the panel: its first and its last line show.
+            let panel = tablet.reader.spots[0].0;
+            let edges = |pixels: &[u32]| [pixels[..(size.0 * panel.y) as usize].to_vec(), pixels[(size.0 * (panel.y + panel.h)) as usize..].to_vec()];
+            assert_eq!(edges(tablet.screen.pixels()), edges(&bare), "{name} {mm}");
+            let inked = edges(&bare).map(|edge| edge.contains(&BLACK));
+            assert!(inked[0] && inked[1], "{name} {mm}: {inked:?}");
+            if mm == 21 {
+                tablet.shot(name);
+            }
+            // Beside the panel it closes, its cross leads back to the other settings.
+            tablet.press(Act::Open(Screen::Look));
+            tablet.press(Act::Open(Screen::Margins));
+            tablet.tap(size.0 / 2, 20);
+            assert_eq!(tablet.reader.screen, Screen::Page);
+        }
+    }
 }
 
 #[test]
