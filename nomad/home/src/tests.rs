@@ -1696,6 +1696,8 @@ fn links_are_not_followed() {
 
     // The folder shown is replaced by a link (a sync, a mistake): back to the top, and the link is a file.
     tablet.tile("Work");
+    // Its picture is made before the folder of pictures becomes a link, below.
+    tablet.settle();
     fs::remove_dir_all(env.files.join("Work")).unwrap();
     link(&outside, "Work");
     tablet.home.away = true;
