@@ -147,6 +147,8 @@ echo s2idle > /sys/power/mem_sleep 2>/dev/null
 # a shell first.
 [ -e "$L/by-hand" ] || load rk817_rs
 await '[ -e /dev/fb0 ]'
+# The kernel keeps the screen off until somebody asks for it, and what is drawn on /dev/fb0 until then is not shown.
+echo 0 > /sys/class/graphics/fb0/blank
 [ -e /dev/fb0 ] && echo 0 > /sys/class/graphics/fbcon/cursor_blink 2>/dev/null   # a blinking cursor would refresh the panel forever
 if [ -e /dev/fb0 ] && [ $SCREEN = rockchip_ebc ]; then   # the C driver: a page of text, whose refresh also gives it the temperature
   {
