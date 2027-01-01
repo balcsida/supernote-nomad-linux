@@ -10,3 +10,6 @@ ttyGS0::respawn:-/bin/sh
 ::respawn:/usr/bin/nc -lk -s 172.16.42.1 -p 2323 -e /bin/sh -l
 ::ctrlaltdel:/sbin/reboot
 ::shutdown:/sbin/openrc shutdown
+# After an update this very program still has the old files open, and OpenRC cannot make the data partition read-only.
+# The kernel can, and only then is the partition left clean for Android.
+::shutdown:/bin/echo u > /proc/sysrq-trigger
