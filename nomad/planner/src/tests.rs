@@ -912,34 +912,74 @@ fn writing_under_the_list_begins_a_to_do() {
 }
 
 #[test]
-fn an_event_is_written_by_hand_under_its_day() {
+fn an_hour_is_booked_by_drawing_a_box_and_writing_in_it() {
     let day = NaiveDate::from_ymd_opt(2027, 3, 9).unwrap();
-    let mut tablet = Tablet::new(UPRIGHT, Page::Day(day));
-    tablet.app.reads = |ink| Some(format!("{} ways", ink.split('/').count()));
-    let (paper, _) = tablet.app.ink().unwrap();
-    let y = paper.y + paper.h - 100;
-    tablet.pen(&[(300, y), (500, y)], false);
-    assert_eq!(tablet.app.page(), &Page::Ink(app::Text::Event(day)));
-    tablet.pen(&[(300, y - 130), (500, y - 130)], false);
-    tablet.pen_press("Save");
-    // The event is there at once, and gets its title when the writing is read.
-    let Page::Form(file) = tablet.app.page().clone() else { panic!("{:?}", tablet.app.page()) };
-    for _ in 0..300 {
+    for size in [UPRIGHT, LYING] {
+        // From the month, as a person gets there: the calendar is read by who looks at it.
+        let mut tablet = Tablet::new(size, Page::Calendar);
+        tablet.app.reads = |ink| Some(format!("{} ways", ink.split('/').count()));
+        tablet.app.act(app::Act::Open(Page::Day(day)));
+        tablet.app.draw(&mut tablet.screen.canvas());
+        let (grid, _) = tablet.app.ink().unwrap();
+        // The hours on the screen, from their lines: the day opens with eight o'clock on it.
+        let lines: Vec<i32> = (grid.y..grid.y + grid.h).filter(|&y| tablet.black(Rect::new(grid.x, y, 24, 1)) > 0 && tablet.black(Rect::new(grid.x, y - 1, 24, 1)) == 0).collect();
+        let hour = lines[1] - lines[0];
+        let first = 8 - 8 % lines.len() as i32;
+        let at = |clock: f32| grid.y + ((clock - first as f32) * hour as f32) as i32;
+        // A box from a little after nine to a little before half past ten, in one way.
+        let (top, bottom) = (at(9.0) + 6, at(10.5) - 5);
+        tablet.pen(&[(400, top), (900, top), (900, bottom), (400, bottom), (400, top + 3)], false);
+        assert_eq!(tablet.app.page(), &Page::Ink(app::Text::Slot(day)));
+        // Its lines are where they were, and the ink is on the screen.
+        assert_eq!(tablet.black(Rect::new(400, top, 501, 1)), 501);
+        assert!(tablet.black(Rect::new(grid.x, lines[1], 24, 1)) > 0);
+        tablet.pen(&[(500, top + 40), (600, top + 40)], false);
+        tablet.pen(&[(650, top + 40), (700, top + 40)], false);
+        // Once the pen rests, the event is there; its title comes when the writing is read.
+        tablet.app.pause = Duration::ZERO;
+        let title = |tablet: &mut Tablet, many: usize| {
+            for _ in 0..300 {
+                tablet.app.tick(&mut tablet.screen.canvas());
+                let events = tablet.app.store.events(day, day + TimeDelta::days(1));
+                if events.len() == many && events.iter().all(|event| !event.shown.title.is_empty()) {
+                    return events.into_iter().map(|event| (event.shown.title, event.shown.start.time().to_string(), event.shown.end.time().to_string())).collect::<Vec<_>>();
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            panic!("no title: {:?} {:?}", tablet.app.page(), tablet.app.store.events(day, day + TimeDelta::days(1)).iter().map(|e| (e.shown.title.clone(), e.shown.start)).collect::<Vec<_>>());
+        };
+        assert_eq!(title(&mut tablet, 1), [("2 ways".to_string(), "09:00:00".to_string(), "10:30:00".to_string())]);
+        assert_eq!(tablet.app.page(), &Page::Day(day));
+        // It stands in its hours, and a touch opens it.
+        assert!(tablet.black(Rect::new(grid.x, at(9.0), grid.w - 8, 3)) > grid.w as usize * 2);
+        tablet.pen_press("Event(");
+        assert!(matches!(tablet.app.page(), Page::Form(_)));
+        tablet.pen_press("Back");
+        // Writing with no box is an hour from the half hour it is written in, beside what is there.
         tablet.app.tick(&mut tablet.screen.canvas());
-        if tablet.app.store.event(&file).unwrap().title == "2 ways" {
-            break;
-        }
-        std::thread::sleep(std::time::Duration::from_millis(10));
+        let last = lines.len() as i32 - 1;
+        let y = at((first + last) as f32 + 0.75);
+        tablet.pen(&[(grid.x + grid.w - 300, y), (grid.x + grid.w - 200, y + 20)], false);
+        let hours = |clock: i32| format!("{:02}:30:00", first + clock);
+        assert!(title(&mut tablet, 2).contains(&("1 ways".to_string(), hours(last), hours(last + 1))));
+        // The other hours of the day are a touch away.
+        tablet.press("Sheet(");
     }
-    let form = tablet.app.store.event(&file).unwrap();
-    assert_eq!((form.title.as_str(), form.start.date()), ("2 ways", day));
-    // An empty sheet makes no event.
-    tablet.pen_press("Back");
-    let events = std::fs::read_dir(file.parent().unwrap()).unwrap().count();
-    tablet.pen(&[(300, y), (500, y)], false);
-    tablet.pen_press("Undo");
-    tablet.pen_press("Save");
-    assert_eq!((tablet.app.page(), std::fs::read_dir(file.parent().unwrap()).unwrap().count()), (&Page::Day(day), events));
+}
+
+#[test]
+fn a_box_is_told_from_writing() {
+    let way = |points: &[(i32, i32)]| points.iter().map(|&(x, y)| (x as f32, y as f32)).collect::<Vec<_>>();
+    // Four lines that do not quite meet, then a word: 200 pixels an hour from noon.
+    let sides = [way(&[(100, 105), (500, 100)]), way(&[(505, 100), (500, 395)]), way(&[(495, 400), (105, 405)]), way(&[(100, 400), (102, 110)])];
+    let word = way(&[(150, 200), (180, 240), (210, 200), (240, 240)]);
+    let all: Vec<_> = sides.iter().cloned().chain([word.clone()]).collect();
+    assert_eq!(app::slot(&all, 200, 12), Some((12 * 60 + 30, 14 * 60, Some("0:0 30:40 60:0 90:40".into()))));
+    // A box alone has no title; a word alone is no box, nor is a long line under it.
+    assert_eq!(app::slot(&sides, 200, 12), Some((12 * 60 + 30, 14 * 60, None)));
+    let lined = [word.clone(), way(&[(150, 260), (400, 262)])];
+    assert_eq!(app::slot(&lined, 200, 12).map(|(start, end, title)| (start, end, title.unwrap().matches('/').count())), Some((13 * 60, 14 * 60, 1)));
+    assert_eq!(app::slot(&[], 200, 12), None);
 }
 
 #[test]

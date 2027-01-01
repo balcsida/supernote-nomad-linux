@@ -34,6 +34,9 @@ const REST: Duration = Duration::from_secs(600);
 const HAND: Duration = Duration::from_millis(500);
 /// So long after the pen's last stroke a new to-do or event is kept by itself.
 const PAUSE: Duration = Duration::from_millis(2500);
+/// The least height of an hour of a day, and where its hours begin at the left.
+const HOUR: i32 = 110;
+const GUTTER: i32 = MARGIN + 110;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Page {
@@ -73,6 +76,8 @@ pub enum Text {
     List(Option<String>),
     /// A new event on that day.
     Event(NaiveDate),
+    /// The same, drawn into the hours of the day: only with the pen.
+    Slot(NaiveDate),
     EventTitle(PathBuf),
     EventPlace(PathBuf),
     Address,
@@ -203,6 +208,8 @@ pub struct Planner {
     pad: Pad,
     /// The free paper under the list of to-dos: what the pen writes there is a new to-do.
     paper: Option<Rect>,
+    /// The hours of the day on the screen: where, how high an hour is, and the first one.
+    grid: Option<(Rect, i32, u32)>,
     /// When the person last did something, and how long after it what they wrote is kept.
     stirred: Instant,
     pub pause: Duration,
@@ -286,6 +293,7 @@ impl Planner {
             keyboard: Keyboard::new(),
             pad: Pad::new(1, Rect::new(0, 0, 1, 1), None, None),
             paper: None,
+            grid: None,
             stirred: Instant::now(),
             pause: PAUSE,
             ask: None,
@@ -408,14 +416,22 @@ impl Planner {
     fn begins(&self) -> Option<Page> {
         match self.page() {
             Page::Todos => Some(Page::Ink(Text::Todo(0))),
-            Page::Day(day) => Some(Page::Ink(Text::Event(*day))),
+            Page::Day(day) => Some(Page::Ink(Text::Slot(*day))),
             _ => None,
         }
     }
 
     /// Something new is being written that is kept by itself once the pen rests.
     fn keeps(&self) -> bool {
-        matches!(self.page(), Page::Ink(Text::Todo(_))) && self.pad.written()
+        matches!(self.page(), Page::Ink(Text::Todo(_) | Text::Slot(_))) && self.pad.written()
+    }
+
+    /// The paper of the page that is written on.
+    fn sheet(&self, size: (i32, i32)) -> Rect {
+        match (self.page(), self.grid) {
+            (Page::Ink(Text::Slot(_)), Some((grid, ..))) => grid,
+            (page, _) => sheet(page, size),
+        }
     }
 
     fn open(&mut self, page: Page) {
@@ -430,7 +446,7 @@ impl Planner {
                 Text::EventPlace(file) => form(file).map(|form| form.place),
                 Text::FeedName(id) => self.store.feeds.iter().find(|feed| feed.id == *id).map(|feed| feed.name.clone()),
                 Text::Note(file) => self.store.digests.iter().find(|digest| digest.file == *file).map(|digest| digest.note.clone()),
-                Text::Todo(_) | Text::List(None) | Text::Event(_) | Text::Address => None,
+                Text::Todo(_) | Text::List(None) | Text::Event(_) | Text::Slot(_) | Text::Address => None,
             };
             // One line to type into: a text of several becomes one.
             self.field.set(&now.unwrap_or_default().replace(['\n', '\r'], " "));
@@ -441,8 +457,14 @@ impl Planner {
             let (before, ink) = before.unzip();
             let size = self.image.size();
             self.pad = Pad::new(size.0.max(size.1), sheet(&page, size), before, ink.flatten().as_deref());
+            if let (Text::Slot(_), Some((grid, hour, _))) = (what, self.grid) {
+                self.pad = Pad::new(size.0.max(size.1), grid, None, None);
+                self.pad.hours = Some(hour);
+            }
         }
-        self.pages.push((page, 0));
+        // The hours of a day stay the same ones under the pen.
+        let sheet = if let Page::Ink(Text::Slot(_)) = page { self.pages.last().map_or(0, |(_, sheet)| *sheet) } else { 0 };
+        self.pages.push((page, sheet));
     }
 
     fn back(&mut self) {
@@ -468,7 +490,7 @@ impl Planner {
         let ink = self.pad.ink();
         let written = if matches!(what, Text::Todo(_) | Text::TodoText(_)) { self.pad.packed().map(|png| (png, ink.clone())) } else { None };
         // Only what may be without words goes on without them.
-        let titled = matches!((&page, &what), (Page::Ink(_), Text::Event(_))) && ink.is_some();
+        let titled = matches!((&page, &what), (Page::Ink(_), Text::Event(_))) && ink.is_some() || matches!(what, Text::Slot(_));
         if text.is_empty() && written.is_none() && !titled && !matches!(what, Text::EventPlace(_) | Text::Note(_) | Text::FeedName(_)) {
             return self.back();
         }
@@ -532,6 +554,16 @@ impl Planner {
                         self.read(&file, ink);
                     }
                     self.open(Page::Form(file));
+                }
+            }
+            Text::Slot(day) => {
+                let (Some(ways), Some((_, hour, first))) = (self.pad.ways(), self.grid) else { return };
+                let Some((start, end, title)) = slot(&ways, hour, first) else { return };
+                let at = |minutes: i64| day.and_time(NaiveTime::MIN) + TimeDelta::minutes(minutes);
+                let went = self.store.add_event(&Form { title: String::new(), place: String::new(), day: false, start: at(start), end: at(end), repeat: Repeat::Never, until: None, count: None });
+                // What was written in it becomes its title in a moment (`heard`).
+                if let Some(file) = self.kept(went) {
+                    self.read(&file, title);
                 }
             }
             Text::EventTitle(file) => self.change(&file, |form| form.title = text),
@@ -853,21 +885,16 @@ impl Planner {
                     parts.push(self.from(source));
                 }
             }
+            // What has no hour on that day; the rest is among its hours (`paint_day`).
             Page::Day(day) => {
-                for event in self.store.events(*day, *day + Days::new(1)).into_iter().filter(|event| event.shown.on(*day)) {
-                    let act = match &event.feed {
-                        Some(_) => Act::Open(Page::Event(Box::new(event.clone()))),
-                        None => Act::Event(event.file.clone(), event.shown.nth),
-                    };
-                    parts.push(Part::Row(Item { label: titled(&event.shown.title), value: hours(&event, *day), act: Some(act), ..Item::default() }));
+                let night = (*day + Days::new(1)).and_time(NaiveTime::MIN);
+                for event in self.store.events(*day, *day + Days::new(1)).into_iter().filter(|event| event.shown.on(*day) && (event.shown.day || (event.shown.start < day.and_time(NaiveTime::MIN) && event.shown.end > night))) {
+                    parts.push(Part::Row(Item { label: titled(&event.shown.title), value: hours(&event, *day), act: Some(opens(&event)), ..Item::default() }));
                 }
-                let due: Vec<Part> = self.store.todos.iter().filter(|todo| todo.due == Some(*day)).map(|todo| self.todo(todo, "Today")).collect();
-                if !due.is_empty() {
-                    parts.push(Part::Head("To-dos".into()));
-                    parts.extend(due);
-                }
-                if parts.is_empty() {
-                    return Err(("calendar-blank", "Nothing on this day"));
+                // The to-dos that are due then are one line here: the room is for the hours.
+                let due = self.store.todos.iter().filter(|todo| todo.due == Some(*day) && todo.done.is_none()).count();
+                if due > 0 {
+                    parts.push(item(&format!("{} due", some(due, "to-do")), "", Act::Tab(Page::Todos)));
                 }
             }
             Page::Event(event) => {
@@ -1012,7 +1039,7 @@ impl Planner {
                     Text::Todo(_) => "New to-do",
                     Text::TodoText(_) => "To-do",
                     Text::List(None) => "New list",
-                    Text::Event(_) => "New event",
+                    Text::Event(_) | Text::Slot(_) => "New event",
                     Text::EventTitle(_) => "Title",
                     Text::EventPlace(_) => "Place",
                     Text::Address => "Address of the calendar",
@@ -1067,6 +1094,7 @@ impl Planner {
             Page::Date(what, month) => self.paint_days(c, what, month),
             Page::Time(file, begins) => self.paint_time(c, &file, begins),
             Page::Write(what) => self.paint_typing(c, &what),
+            Page::Day(day) | Page::Ink(Text::Slot(day)) => self.paint_day(c, top, day),
             page @ Page::Ink(_) => {
                 if let Page::Ink(Text::Todo(due)) = page {
                     self.paint_dues(c, BAR + 28, due);
@@ -1074,12 +1102,7 @@ impl Planner {
                 let sheet = sheet(&page, (w, h));
                 self.pad.show(c, sheet, Rect::new(0, 0, sheet.w, sheet.h));
             }
-            page => {
-                if let Page::Day(day) = page {
-                    top = self.stepper(c, top, &long(day, self.today), day - Days::new(1), day + Days::new(1), (day != self.today).then_some(self.today));
-                }
-                self.paint_parts(c, top);
-            }
+            _ => self.paint_parts(c, top),
         }
         if let Some(ask) = &self.ask {
             let (title, text, buttons) = self.question(ask);
@@ -1130,12 +1153,89 @@ impl Planner {
         // like the sheet that the first stroke opens, so that nothing moves under the pen.
         let free = Rect::new(0, y + 24, w, h - if sheets.len() > 1 { FOOT } else { 0 } - y - 24);
         if let Some(page) = writes.filter(|_| free.h >= 200) {
-            pad::rules(c, self::sheet(&page, (w, h)), free);
+            pad::rules(c, self::sheet(&page, (w, h)), free, None);
             self.paper = Some(free);
         }
         if sheets.len() > 1 {
             let (back, on) = kit::pager(c, Rect::new(MARGIN, h - FOOT, wide, FOOT), sheet + 1, sheets.len());
             self.hits.extend([(back, Act::Sheet(sheet.saturating_sub(1))), (on, Act::Sheet((sheet + 1).min(sheets.len() - 1)))]);
+        }
+    }
+
+    /// A day: what has no hour, then its hours with the events in them. The pen books an hour
+    /// by drawing a box there and writing in it (`slot`).
+    fn paint_day(&mut self, c: &mut Canvas, top: i32, day: NaiveDate) {
+        let (w, h) = (c.width(), c.height());
+        let (wide, inked, kept) = (w - 2 * MARGIN, matches!(self.page(), Page::Ink(_)), self.hits.len());
+        let mut y = self.stepper(c, top, &long(day, self.today), day - Days::new(1), day + Days::new(1), (day != self.today).then_some(self.today));
+        let (morning, page) = (day.and_time(NaiveTime::MIN), Page::Day(day));
+        let pages = std::mem::replace(&mut self.pages, vec![(page, 0)]);
+        let rows = self.parts(wide).unwrap_or_default();
+        self.pages = pages;
+        // The hours keep room for two of them, whatever else the day has.
+        for part in &rows {
+            let high = part.height(wide);
+            if y + high > h - FOOT - 2 * HOUR - 24 {
+                break;
+            }
+            self.paint_part(c, part, Rect::new(0, y, w, high));
+            y += high;
+        }
+        y += 24;
+        let room = h - FOOT - y;
+        let per = [8, 6, 4, 3, 2].into_iter().find(|per| room / per >= HOUR).unwrap_or(2);
+        let (hour, sheets) = (room / per, 24 / per as usize);
+        // The sheet that a day is opened on has eight o'clock; the number counts from there.
+        let turned = self.pages.last().map_or(0, |(_, sheet)| *sheet);
+        let sheet = turned.wrapping_add(8 / per as usize).min(sheets - 1);
+        let first = sheet as i32 * per;
+        let grid = Rect::new(GUTTER, y, w - GUTTER - MARGIN, hour * per);
+        if inked {
+            self.pad.show(c, grid, Rect::new(0, 0, grid.w, grid.h));
+        } else {
+            pad::rules(c, grid, grid, Some(hour));
+        }
+        for n in 0..per {
+            c.text(&format!("{:02}:00", first + n), MARGIN, grid.y + n * hour + 12, SMALL, BLACK);
+        }
+        // Events at the same time stand beside each other.
+        let mut events: Vec<(i64, i64, Event)> = self.store.events(day, day + Days::new(1)).into_iter().filter(|event| event.shown.on(day) && !event.shown.day).filter_map(|event| {
+            let (from, to) = ((event.shown.start - morning).num_minutes().max(0), (event.shown.end - morning).num_minutes().min(24 * 60));
+            (from < 24 * 60 && to - from < 24 * 60).then(|| (from, to.max(from + 30), event))
+        }).collect();
+        events.sort_by_key(|(from, ..)| *from);
+        let mut columns: Vec<i64> = Vec::new();
+        let placed: Vec<usize> = events.iter().map(|(from, to, _)| {
+            let column = columns.iter().position(|end| end <= from).unwrap_or(columns.len());
+            columns.resize(columns.len().max(column + 1), 0);
+            columns[column] = *to;
+            column
+        }).collect();
+        let down = |minutes: i64| (grid.y + ((minutes - first as i64 * 60) * hour as i64 / 60) as i32).clamp(grid.y, grid.y + grid.h);
+        for ((from, to, event), column) in events.iter().zip(placed) {
+            let side = grid.w / columns.len() as i32;
+            let place = Rect::new(grid.x + column as i32 * side, down(*from), side - 8, down(*to) - down(*from));
+            if place.h < 8 {
+                continue;
+            }
+            c.fill(place, WHITE);
+            c.frame(place, 3, BLACK);
+            let kind = if place.h >= 2 * BODY.cap() + 20 { BODY } else { SMALL };
+            if place.h >= kind.cap() + 12 {
+                c.text(&kind.fit(&titled(&event.shown.title), place.w - 32), place.x + 16, place.y + ((place.h - kind.cap()) / 2).min(20), kind, BLACK);
+            }
+            // A short one is still large enough for a finger.
+            let more = (110 - place.h).max(0) / 2;
+            self.hits.push((Rect::new(place.x, place.y - more, place.w, place.h + 2 * more), opens(event)));
+        }
+        if sheets > 1 {
+            let (back, on) = kit::pager(c, Rect::new(MARGIN, h - FOOT, wide, FOOT), sheet + 1, sheets);
+            self.hits.extend([(back, Act::Sheet(if sheet > 0 { turned.wrapping_sub(1) } else { turned })), (on, Act::Sheet(if sheet + 1 < sheets { turned.wrapping_add(1) } else { turned }))]);
+        }
+        (self.grid, self.paper) = (Some((grid, hour, first as u32)), Some(grid));
+        // While the pen writes, only the bar answers.
+        if inked {
+            self.hits.truncate(kept);
         }
     }
 
@@ -1390,11 +1490,8 @@ impl Planner {
         match self.page().clone() {
             Page::Calendar => self.act(Act::Month(months(self.month, days))),
             Page::Date(_, month) => self.act(Act::Month(months(month.with_day(1).unwrap_or(month), days))),
-            // Through the sheets of a full day, then to the next one.
-            Page::Day(day) if (on && sheet + 1 >= self.sheets) || (!on && sheet == 0) => {
-                self.act(Act::Sheet(0));
-                self.act(Act::Month(day + TimeDelta::days(days as i64)));
-            }
+            // The hours of the day stay the ones that are shown.
+            Page::Day(day) => self.act(Act::Month(day + TimeDelta::days(days as i64))),
             _ => self.act(Act::Sheet(if on { (sheet + 1).min(self.sheets - 1) } else { sheet.saturating_sub(1) })),
         }
     }
@@ -1405,6 +1502,61 @@ impl Planner {
 fn sheet(page: &Page, (w, h): (i32, i32)) -> Rect {
     let top = if let Page::Ink(Text::Todo(_)) = page { BAR + 28 + 118 + 28 } else { BAR };
     Rect::new(0, top, w, h - top)
+}
+
+/// What a touch of this event opens.
+fn opens(event: &Event) -> Act {
+    match &event.feed {
+        Some(_) => Act::Open(Page::Event(Box::new(event.clone()))),
+        None => Act::Event(event.file.clone(), event.shown.nth),
+    }
+}
+
+/// What the pen booked among the hours of a day, each `hour` pixels high from the `first` one:
+/// when it begins and ends, in minutes of the day, and the ways of what is written as its title.
+/// A box that is drawn says both times, to the quarter of an hour, and the rest is the title.
+/// Writing with no box around it is an hour from the half hour it stands in.
+pub fn slot(ways: &[Vec<(f32, f32)>], hour: i32, first: u32) -> Option<(i64, i64, Option<String>)> {
+    let ways: Vec<&Vec<(f32, f32)>> = ways.iter().filter(|way| !way.is_empty()).collect();
+    let bounds = |ways: &[&Vec<(f32, f32)>]| ways.iter().flat_map(|way| way.iter()).fold((f32::MAX, f32::MAX, f32::MIN, f32::MIN), |(l, t, r, b), &(x, y)| (l.min(x), t.min(y), r.max(x), b.max(y)));
+    // A box: the pen went along most of all four sides of what it drew, in up to four ways.
+    let boxed = |ways: &[&Vec<(f32, f32)>]| {
+        let (l, t, r, b) = bounds(ways);
+        let (wide, high) = (r - l, b - t);
+        let near = (wide.min(high) * 0.15).max(12.0);
+        let mut along = [[false; 10]; 4];
+        for way in ways {
+            for (n, &(x, y)) in way.iter().enumerate() {
+                let (fx, fy) = way[n.saturating_sub(1)];
+                let steps = ((x - fx).abs().max((y - fy).abs()) / 4.0).ceil().max(1.0) as usize;
+                for step in 0..=steps {
+                    let (x, y) = (fx + (x - fx) * step as f32 / steps as f32, fy + (y - fy) * step as f32 / steps as f32);
+                    let (across, down) = ((((x - l) / wide * 10.0) as usize).min(9), (((y - t) / high * 10.0) as usize).min(9));
+                    for (side, is, part) in [(0, y - t < near, across), (1, b - y < near, across), (2, x - l < near, down), (3, r - x < near, down)] {
+                        along[side][part] |= is;
+                    }
+                }
+            }
+        }
+        wide >= 120.0 && high >= 40.0 && along.iter().all(|side| side.iter().filter(|went| **went).count() >= 7)
+    };
+    let minute = |y: f32| first as f32 * 60.0 + y * 60.0 / hour as f32;
+    let (start, end, title) = match (1..=ways.len().min(4)).find(|&n| boxed(&ways[..n])) {
+        Some(n) => {
+            let (_, top, _, bottom) = bounds(&ways[..n]);
+            let start = (minute(top) / 15.0).round() as i64 * 15;
+            (start, ((minute(bottom) / 15.0).round() as i64 * 15).max(start + 15), &ways[n..])
+        }
+        None => {
+            let (_, top, _, bottom) = bounds(&ways);
+            let start = (minute((top + bottom) / 2.0) / 30.0).floor() as i64 * 30;
+            (start, start + 60, &ways[..])
+        }
+    };
+    let start = start.clamp(0, 24 * 60 - 15);
+    let (left, top, ..) = bounds(title);
+    let spelt = |way: &&Vec<(f32, f32)>| way.iter().map(|(x, y)| format!("{:.0}:{:.0}", x - left, y - top)).collect::<Vec<_>>().join(" ");
+    (!ways.is_empty()).then(|| (start, end.min(24 * 60), Some(title.iter().map(spelt).collect::<Vec<_>>().join("/")).filter(|ink| !ink.is_empty())))
 }
 
 fn months(from: NaiveDate, by: i32) -> NaiveDate {
@@ -1513,7 +1665,7 @@ impl App for Planner {
         if let (Some(_), None, None) = (self.begins(), &self.ask, self.pen) {
             return self.paper.map(|paper| (paper, NIB));
         }
-        (matches!(self.page(), Page::Ink(_)) && !self.pad.rubs && self.pen.is_none()).then(|| (sheet(self.page(), self.image.size()), NIB))
+        (matches!(self.page(), Page::Ink(_)) && !self.pad.rubs && self.pen.is_none()).then(|| (self.sheet(self.image.size()), NIB))
     }
 
     /// The pen's tip writes on the paper, if there is any, and is one more finger elsewhere. A
@@ -1521,13 +1673,13 @@ impl App for Planner {
     fn pen(&mut self, canvas: &mut Canvas, event: Pen) {
         // Writing on the free paper under the to-dos begins a new one, with no button before it.
         if let (&Pen::Down { x, y, eraser: false }, Some((paper, _)), Some(page)) = (&event, self.ink(), self.begins()) {
-            if paper.contains((x as i32, y as i32)) {
+            if paper.contains((x as i32, y as i32)) && !self.hits.iter().any(|(place, _)| place.contains((x as i32, y as i32))) {
                 self.open(page);
                 self.render(canvas);
             }
         }
         self.stirred = Instant::now();
-        let paper = sheet(self.page(), (canvas.width(), canvas.height()));
+        let paper = self.sheet((canvas.width(), canvas.height()));
         let on = |x: f64, y: f64| (x as i32 - paper.x, y as i32 - paper.y);
         let went = match event {
             // Also a tall letter that begins over the paper's edge, but not a button.

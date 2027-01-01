@@ -32,6 +32,8 @@ pub struct Pad {
     pub rubs: bool,
     /// The tip is down on the sheet.
     pub down: bool,
+    /// The sheet is a day: a line for every hour, which is so high. Ruled paper if not.
+    pub hours: Option<i32>,
 }
 
 impl Pad {
@@ -48,7 +50,7 @@ impl Pad {
                 ways.split('/').map(|way| way.split(' ').filter_map(point).collect()).collect()
             }),
         };
-        let mut pad = Self { before, known, room, strokes: Vec::new(), picture: Image::new(side, side), rubs: false, down: false };
+        let mut pad = Self { before, known, room, strokes: Vec::new(), picture: Image::new(side, side), rubs: false, down: false, hours: None };
         pad.draw();
         pad
     }
@@ -101,7 +103,7 @@ impl Pad {
         for y in top..bottom {
             let row = &self.picture.pixels()[(y * side + left) as usize..(y * side + right) as usize];
             for (x, &ink) in (left..).zip(row) {
-                let dot = ruled(x, y, sheet.w);
+                let dot = ruled(x, y, sheet.w, self.hours);
                 if ink != WHITE || dot {
                     canvas.dot(sheet.x + x, sheet.y + y, if ink != WHITE { ink } else { BLACK });
                 }
@@ -119,7 +121,19 @@ impl Pad {
     /// other. What the eraser passed over is cut out of them. Nothing if the ways of what was
     /// written before are not known.
     pub fn ink(&self) -> Option<String> {
-        let (part, mut ink) = (self.part()?, self.known.clone()?);
+        let (part, ink) = (self.part()?, self.ways()?);
+        let spelt = |way: &Vec<(f32, f32)>| way.iter().map(|(x, y)| format!("{:.0}:{:.0}", x - part.x as f32, y - part.y as f32)).collect::<Vec<_>>().join(" ");
+        Some(ink.iter().map(spelt).collect::<Vec<_>>().join("/")).filter(|ink| !ink.is_empty())
+    }
+
+    /// Whether the tip did anything here.
+    pub fn written(&self) -> bool {
+        !self.strokes.is_empty()
+    }
+
+    /// The pen's ways in the sheet's pixels, without what the eraser passed over.
+    pub fn ways(&self) -> Option<Vec<Vec<(f32, f32)>>> {
+        let mut ink = self.known.clone()?;
         for (rubs, way) in &self.strokes {
             if !rubs {
                 ink.push(way.iter().map(|&(x, y)| (x as f32, y as f32)).collect());
@@ -128,13 +142,7 @@ impl Pad {
             let gone = |point: &(f32, f32)| way.iter().enumerate().any(|(n, &to)| far(*point, way[n.saturating_sub(1)], to) < RUBBER as f32 / 2.0);
             ink = ink.iter().flat_map(|way| way.split(gone).filter(|piece| !piece.is_empty()).map(<[_]>::to_vec).collect::<Vec<_>>()).collect();
         }
-        let spelt = |way: &Vec<(f32, f32)>| way.iter().map(|(x, y)| format!("{:.0}:{:.0}", x - part.x as f32, y - part.y as f32)).collect::<Vec<_>>().join(" ");
-        Some(ink.iter().map(spelt).collect::<Vec<_>>().join("/")).filter(|ink| !ink.is_empty())
-    }
-
-    /// Whether the tip did anything here.
-    pub fn written(&self) -> bool {
-        !self.strokes.is_empty()
+        Some(ink)
     }
 
     /// The writing and nothing around it, as a PNG; nothing if the sheet is empty.
@@ -148,15 +156,19 @@ impl Pad {
     }
 }
 
-/// Whether a dot of a ruled line is here on a sheet that is so wide.
-fn ruled(x: i32, y: i32, wide: i32) -> bool {
-    y >= LINE && y % LINE < RULE && x % 12 < RULE && (MARGIN..wide - MARGIN).contains(&x)
+/// Whether a dot of a line is here on a sheet that is so wide: of ruled paper, or of a day
+/// whose `hours` are so high.
+fn ruled(x: i32, y: i32, wide: i32, hours: Option<i32>) -> bool {
+    x % 12 < RULE && match hours {
+        Some(hour) => y % hour < RULE,
+        None => y >= LINE && y % LINE < RULE && (MARGIN..wide - MARGIN).contains(&x),
+    }
 }
 
-/// The ruled lines of `sheet` in the `part` of the screen where nothing is written yet.
-pub fn rules(canvas: &mut Canvas, sheet: Rect, part: Rect) {
+/// The lines of `sheet` in the `part` of the screen where nothing is written yet.
+pub fn rules(canvas: &mut Canvas, sheet: Rect, part: Rect, hours: Option<i32>) {
     for y in part.y..part.y + part.h {
-        for x in (0..sheet.w).filter(|&x| ruled(x, y - sheet.y, sheet.w)) {
+        for x in (0..sheet.w).filter(|&x| ruled(x, y - sheet.y, sheet.w, hours)) {
             canvas.dot(sheet.x + x, y, BLACK);
         }
     }
