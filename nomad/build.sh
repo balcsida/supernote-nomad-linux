@@ -65,19 +65,35 @@ echo "65ae46cabebe8c72e99a81ffcdff53529b4850877dc362e4571f4879e9693cd7  $f" | sh
 mkdir -p dl/musl-dev && tar xzf $f -C dl/musl-dev usr/include 2>/dev/null
 export CC_aarch64_unknown_linux_musl=clang AR_aarch64_unknown_linux_musl=llvm-ar
 export CFLAGS_aarch64_unknown_linux_musl="--target=aarch64-linux-musl -nostdlibinc -isystem $PWD/dl/musl-dev/usr/include"
-(cd nomad/notes && cargo build -q --release --target aarch64-unknown-linux-musl)   # the notebook app
-cp nomad/notes/target/aarch64-unknown-linux-musl/release/notes $O/rootfs/usr/local/bin/
-# Supernote Cloud sync. Its TLS library has C and assembly in it, which clang builds (sncloud/.cargo/config.toml).
-(cd nomad/sncloud && cargo build -q --release --target aarch64-unknown-linux-musl)
-cp nomad/sncloud/target/aarch64-unknown-linux-musl/release/sncloud $O/rootfs/usr/local/bin/
-(cd nomad/settings && cargo build -q --release --target aarch64-unknown-linux-musl)   # the settings app
 (cd nomad/bootmenu && cargo build -q --release --target aarch64-unknown-linux-musl)   # Linux or Android, asked at power-on
 cp nomad/bootmenu/target/aarch64-unknown-linux-musl/release/bootmenu $O/rootfs/usr/local/bin/
-cp nomad/settings/target/aarch64-unknown-linux-musl/release/settings $O/rootfs/usr/local/bin/
-for app in home reader planner; do   # the first screen with the files; the reader for PDF and EPUB; to-dos, calendar, digests
-  (cd nomad/$app && cargo build -q --release --target aarch64-unknown-linux-musl)
-  cp nomad/$app/target/aarch64-unknown-linux-musl/release/$app $O/rootfs/usr/local/bin/
-done
+# The programs with a screen are packages, so that a tablet can have newer ones without a new image (dev/release.sh,
+# docs/updating.md). The image has those of its own build with it, and local.d/nomad.start installs them where there
+# are none or older ones. Their version is the time of the build: a later build is always the newer one.
+# shortcut: a package does not say which image it needs. Give it a dependency once a program needs a driver's newer
+# request and cannot do without.
+APK=dl/apk.static   # Alpine's package program, which makes them
+[ -s $APK ] || curl -fsS -o $APK https://gitlab.alpinelinux.org/api/v4/projects/5/packages/generic/v3.0.15/x86_64/apk.static
+echo "77d2ce97f739b54eb82162b34c66275df37add1c02c2c6a51c0a130d8f198c41  $APK" | sha256sum -c --quiet && chmod 755 $APK
+APPS=$O/rootfs/usr/local/share/apps V=$(date -u +%Y.%m.%d.%H%M)
+mkdir -p $APPS
+pack() {   # pack DESCRIPTION PROGRAM...: builds them and makes the package nomad-(the first one's name)
+  rm -rf $O/pack && mkdir -p $O/pack/usr/bin; about=$1 name=$2; shift
+  for app; do
+    (cd nomad/$app && cargo build -q --release --target aarch64-unknown-linux-musl)
+    cp nomad/$app/target/aarch64-unknown-linux-musl/release/$app $O/pack/usr/bin/
+  done
+  # unshare: as root in name only, whose the files then are. deflate: Alpine's own apk reads no zstd here
+  unshare -r $APK mkpkg --compression deflate:9 -F $O/pack -I name:nomad-$name -I version:$V -I "description:$about" -I arch:aarch64 \
+    -I license:Apache-2.0 -I origin:nomad -I url:https://github.com/balcsida/supernote-nomad-linux -o $APPS/nomad-$name-$V.apk
+}
+pack "The Nomad's first screen, with the files" home
+pack "Notebooks for the Nomad" notes
+pack "Reader for PDF and EPUB on the Nomad" reader
+pack "To-dos, calendar and digests for the Nomad" planner
+# With Supernote Cloud sync, whose TLS library has C and assembly in it, which clang builds (sncloud/.cargo/config.toml).
+pack "The Nomad's settings, and its sync with Supernote Cloud" settings sncloud
+$APK mkndx -q --allow-untrusted -o $APPS/packages.adb $APPS/nomad-*.apk
 # KOReader itself is too large for this image: nomad/koreader/pack.sh puts it on the cache partition. Its start
 # script and what makes it fit the tablet are ours and come with the image.
 cp nomad/koreader/koreader $O/rootfs/usr/local/bin/
