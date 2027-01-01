@@ -622,10 +622,12 @@ fn recent_and_favourites() {
     ui::last::keep(&state, &tablet.root.join("files/Note/Work/b.notes")).unwrap();
     tablet.home.away = true;
     assert!(tablet.tick() && names(&tablet.home.entries)[0] == "b");
+    // It stays so after a restart.
+    assert_eq!(Kept::load(&state).recent[0], "Note/Work/b.notes");
     ui::last::keep(&state, Path::new("/elsewhere/x.notes")).unwrap();
     tablet.tick();
     assert_eq!(names(&tablet.home.entries), ["b", "d.docx", "c", "Plan", "Plan"]);
-    // A touch opens; and that KOReader does not say what it opened puts nothing else in front.
+    // A touch opens; and as long as KOReader has not said what it opened, nothing else comes in front.
     tablet.tile("d.docx");
     assert!((0..3).all(|_| tablet.tick() || !tablet.home.entries.is_empty()));
     assert_eq!(names(&tablet.home.entries), ["d.docx", "b", "c", "Plan", "Plan"]);
@@ -827,10 +829,11 @@ fn a_start_opens_what_was_opened_last() {
     let tablet = Tablet::start(root.clone(), env.clone(), 1404, 1872);
     assert!(tablet.home.view == View::Recent && tablet.home.said.is_none() && tablet.home.entries.is_empty());
     // It does too when what was opened is closed: not its folder, but what was opened, with that in front.
+    fs::write(env.state.join("home.txt"), "recent=Note/Garden plan.notes\nrecent=Document/Manual.pdf\n").unwrap();
     ui::last::keep(&env.state, &manual).unwrap();
     assert_eq!(resume(&env, long), Some(()));
     let again = Tablet::start(root, env, 1404, 1872);
-    assert!(again.home.view == View::Recent && names(&again.home.entries) == ["Manual"]);
+    assert!(again.home.view == View::Recent && names(&again.home.entries) == ["Manual", "Garden plan"]);
 }
 
 #[test]

@@ -527,10 +527,8 @@ impl Home {
         let last = ui::last::kept(&self.env.state);
         if last != self.last {
             if let Some(path) = last.as_deref().and_then(|path| self.below(&files::tile(path))) {
-                // At the start it may be long known, and older than a book opened with KOReader, which says nothing.
-                if self.last.is_some() || !self.kept.recent.contains(&path) {
-                    self.kept.opened(&path);
-                }
+                self.kept.opened(&path);
+                self.keep();
             }
             self.last = last;
         }
