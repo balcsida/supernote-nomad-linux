@@ -10,10 +10,13 @@
 //!   ([`TITLE`], [`BODY`], [`STRONG`], [`SMALL`], [`HEAD`]); [`icon`]: the Phosphor icons by name.
 //! - [`kit`]: what screens are made of: `bar`, `row`, `heading`, `note`, `button`, `choice`,
 //!   `switch`, `panel`, `ask`, `notice`, `pager`, `empty`, and the measures they share.
-//! - [`Keyboard`]: letters, digits, punctuation, accented letters, shift, backspace, enter.
+//! - [`Keyboard`]: letters, digits, punctuation, accented letters, shift, backspace, enter, in
+//!   the layout chosen in Settings (one of [`LAYOUTS`]).
 //!   `draw(canvas, rect)` and `touch(rect, at) -> Option<Key>`; after `Key::Layout` draw it again.
+//!   `suit(field)` has it show digits alone for a field of numbers.
 //! - [`Field`]: one line of text. `key(key)` types, `touch(rect, at)` moves the cursor,
-//!   `draw(canvas, rect, active)`; `Field::secret()` shows dots, `clear()` wipes it.
+//!   `draw(canvas, rect, active)`; `Field::secret()` shows dots, `clear()` wipes it;
+//!   `Field::numbers(signs)` takes digits and those signs alone.
 //! - [`lock`]: which files the Supernote software has locked with a password (`locked`,
 //!   `guards`), and what to say of them; they stay shut in every program.
 //! - [`App`] and [`window::run`]: a full-screen Wayland window for a program that implements
@@ -72,7 +75,7 @@ pub mod wide;
 pub mod window;
 
 pub use field::Field;
-pub use keyboard::{Key, Keyboard};
+pub use keyboard::{Key, Keyboard, LAYOUTS};
 pub use text::{Align, Face, Type, BODY, HEAD, SMALL, STRONG, TITLE};
 use std::time::Duration;
 

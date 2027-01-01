@@ -96,10 +96,15 @@ fn chosen(settings: &str, program: &str, swipe: Strip) -> Does {
     choices(program).iter().copied().find(|does| PROGRAMS.contains(&program) && Some(does.word()) == said).unwrap_or(usual(program, swipe))
 }
 
+/// The kept settings as they are now; nothing if there are none yet.
+pub(crate) fn settings() -> String {
+    let folder = env::var_os("NOMAD_STATE").map_or(PathBuf::from("/cache/mainline/settings"), Into::into);
+    fs::read_to_string(folder.join("settings.txt")).unwrap_or_default()
+}
+
 /// What `swipe` does in `program` now.
 pub fn does(program: &str, swipe: Strip) -> Does {
-    let folder = env::var_os("NOMAD_STATE").map_or(PathBuf::from("/cache/mainline/settings"), Into::into);
-    chosen(&fs::read_to_string(folder.join("settings.txt")).unwrap_or_default(), program, swipe)
+    chosen(&settings(), program, swipe)
 }
 
 /// Has the whole panel drawn anew (the tablet's `ebc-refresh`), without waiting for it.
