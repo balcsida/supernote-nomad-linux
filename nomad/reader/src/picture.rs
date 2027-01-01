@@ -217,21 +217,6 @@ impl Grey {
         }
     }
 
-    /// Gives letters and lines a hard edge, before `four`: a tone beside pure white or pure black
-    /// becomes the nearer of the two. Tones among tones, which is what a photograph has, stay. Two
-    /// rounds, because in the corner of a letter an edge can be two pixels wide.
-    pub fn sharp(&mut self) {
-        for _ in 0..2 {
-            let (w, before) = (self.w, self.data.clone());
-            let flat = |at: usize| before.get(at).is_some_and(|&v| v <= 8 || v >= 247);
-            for (at, pixel) in self.data.iter_mut().enumerate() {
-                if !flat(at) && (flat(at.wrapping_sub(1)) || flat(at + 1) || flat(at.wrapping_sub(w)) || flat(at + w)) {
-                    *pixel = if *pixel < 128 { 0 } else { 255 };
-                }
-            }
-        }
-    }
-
     /// Lays the picture's rows from `from` on into a screen's `pixels` (`width` wide), its
     /// left top corner at (`x`, `y`); what does not fit is left out.
     pub fn onto(&self, pixels: &mut [u32], width: usize, x: usize, y: usize, from: usize) {

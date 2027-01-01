@@ -192,6 +192,22 @@ fn four(shade: u32) -> u32 {
     (shade + 42) / 85 * 85
 }
 
+/// Gives the letters and lines of a picture (rows of `width` greys) a hard edge: a tone beside
+/// pure white or pure black becomes the nearer of the two. Tones among tones, which is what a
+/// photograph has, stay, and so does every tone that `stays` names. Two rounds, because in the
+/// corner of a letter an edge can be two pixels wide.
+pub fn sharp(greys: &mut [u8], width: usize, stays: impl Fn(u8) -> bool) {
+    for _ in 0..2 {
+        let before = greys.to_vec();
+        let flat = |at: usize| before.get(at).is_some_and(|&v| v <= 8 || v >= 247);
+        for (at, pixel) in greys.iter_mut().enumerate() {
+            if !flat(at) && !stays(*pixel) && (flat(at.wrapping_sub(1)) || flat(at + 1) || flat(at.wrapping_sub(width)) || flat(at + width)) {
+                *pixel = if *pixel < 128 { 0 } else { 255 };
+            }
+        }
+    }
+}
+
 impl Canvas<'_> {
     /// Lays `colour` over the pixel, `cover` parts of 255; a part-covered pixel becomes one of
     /// the four quick greys.
