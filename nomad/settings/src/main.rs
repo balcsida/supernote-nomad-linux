@@ -4,6 +4,7 @@
 //! the rules in `ui/DESIGN.md`.
 //!
 //!     settings             the pages
+//!     settings power       the power menu (`power`)
 //!     settings get NAME    prints a kept setting (see `store`); `tz` is the time zone's rule
 //!     settings sway        prints the lines for sway's configuration (how the screen is turned,
 //!                          a keyboard's layout)
@@ -35,6 +36,7 @@
 //! shortcut: English only, one thing at a time (a second request while a program runs is refused).
 
 mod bluetooth;
+mod power;
 mod store;
 mod system;
 mod wifi;
@@ -1838,15 +1840,7 @@ impl Settings {
                 self.facts.progress = None;
                 self.took(Doing::Upgrade, started);
             }
-            // A restart in the middle would leave half of them.
-            Act::Restart(_) if upgrading(&self.sys) => self.said = "Updates are being installed. Try again in a moment.".into(),
-            Act::Restart(android) => {
-                let out = self.sys.run("restart", if android { &["android"] } else { &[] });
-                if !out.ok {
-                    log("no restart", &out);
-                }
-                self.said = if out.ok { "Restarting…" } else { "The tablet did not restart. Try again." }.into();
-            }
+            Act::Restart(android) => self.said = power::go_down(&self.sys, if android { &["android"] } else { &[] }).into(),
             Act::Login => {
                 let account = self.fields[0].text().trim().to_string();
                 if account.is_empty() || self.fields[1].text().is_empty() {
@@ -2523,6 +2517,13 @@ fn main() {
                 std::process::exit(1);
             }
         }
+        ["power"] => {
+            ui::text::warm();
+            if let Err(e) = ui::window::run(power::Menu::new(sys), "Power", "power") {
+                eprintln!("settings: {e}");
+                std::process::exit(1);
+            }
+        }
         ["first", ref rest @ ..] if matches!(rest, [] | ["again"]) => {
             ui::text::warm();
             if let Err(e) = first(sys, store, !rest.is_empty()) {
@@ -2556,7 +2557,7 @@ fn main() {
             }
         }
         _ => {
-            eprintln!("usage: settings | settings first [again] | settings get NAME | settings set NAME VALUE | settings sway | settings apply | settings sync | settings status | settings wifi on|off | settings bluetooth on|off|list|search|pair ID|connect ID|disconnect ID|forget ID");
+            eprintln!("usage: settings | settings power | settings first [again] | settings get NAME | settings set NAME VALUE | settings sway | settings apply | settings sync | settings status | settings wifi on|off | settings bluetooth on|off|list|search|pair ID|connect ID|disconnect ID|forget ID");
             std::process::exit(2);
         }
     }

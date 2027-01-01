@@ -63,8 +63,9 @@ State: **done**, **partly**, **not done** with the reason.
 | Battery level | shows the percentage | **done** where the power chip's driver is there (`/sys/class/power_supply/rk817-battery`): a "Battery" row with the level, and a page with level, state and health (what it holds now against when new); no row without the driver |
 | Charge limit | not offered | **done**, ours: "Stop charging at 80 %" writes the driver's `charge_control_end_threshold` and keeps `charge_limit=80` (or `100`) for the system's start, which hands it to the chip again |
 | Auto sleep | time without use before sleep; a list with "never" (values not readable) | **done** where `sleepd` runs: "When not used" under "Display", never, after 5 or after 15 minutes (`auto_sleep=`); ours: "Stay awake while plugged in" (`awake_plugged=on`), with which these minutes do not pass on a charger. The power key and the cover still put it to sleep |
-| Auto power off | time without use before shutting down | **not done**: power-off needs the same missing power-chip driver |
+| Auto power off | time without use before shutting down | **not done**: `restart off` would do it, nothing counts the time yet |
 | No-load shutdown | a power-saving switch (meaning not readable) | **not done**: unknown what it does |
+| Power menu | not looked up | **done**, ours: the power key held for a second and a half (`sleepd`) shows "Restart" and "Shut down" (`settings power`) |
 | Restart | restart with a question first | **done**: "Restart" (`restart`) and "Restart into Android" (`restart android`), each after a question |
 | What a start opens | not looked up | **done**, ours: "Continue where I left off" under "At start", on unless switched off (`open_last=`); the home screen reads it when the tablet starts and opens the notebook or document that `notes` or `reader` opened last, in place of the recent files |
 
