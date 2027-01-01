@@ -32,6 +32,8 @@ const OLD: Duration = Duration::from_secs(3600);
 const REST: Duration = Duration::from_secs(600);
 /// For so long after the pen was at the screen a touch is the hand that holds it, as in `notes`.
 const HAND: Duration = Duration::from_millis(500);
+/// So long after the pen's last stroke a new to-do or event is kept by itself.
+const PAUSE: Duration = Duration::from_millis(2500);
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Page {
@@ -201,6 +203,9 @@ pub struct Planner {
     pad: Pad,
     /// The free paper under the list of to-dos: what the pen writes there is a new to-do.
     paper: Option<Rect>,
+    /// When the person last did something, and how long after it what they wrote is kept.
+    stirred: Instant,
+    pub pause: Duration,
     ask: Option<Ask>,
     /// The day of the series that an event was opened from.
     nth: Option<DateTime<Utc>>,
@@ -281,6 +286,8 @@ impl Planner {
             keyboard: Keyboard::new(),
             pad: Pad::new(1, Rect::new(0, 0, 1, 1), None, None),
             paper: None,
+            stirred: Instant::now(),
+            pause: PAUSE,
             ask: None,
             nth: None,
             said: String::new(),
@@ -404,6 +411,11 @@ impl Planner {
             Page::Day(day) => Some(Page::Ink(Text::Event(*day))),
             _ => None,
         }
+    }
+
+    /// Something new is being written that is kept by itself once the pen rests.
+    fn keeps(&self) -> bool {
+        matches!(self.page(), Page::Ink(Text::Todo(_))) && self.pad.written()
     }
 
     fn open(&mut self, page: Page) {
@@ -554,6 +566,7 @@ impl Planner {
     }
 
     pub fn act(&mut self, act: Act) {
+        self.stirred = Instant::now();
         match act {
             Act::Back => self.back(),
             Act::Tab(page) => self.pages = vec![(page, 0)],
@@ -1513,6 +1526,7 @@ impl App for Planner {
                 self.render(canvas);
             }
         }
+        self.stirred = Instant::now();
         let paper = sheet(self.page(), (canvas.width(), canvas.height()));
         let on = |x: f64, y: f64| (x as i32 - paper.x, y as i32 - paper.y);
         let went = match event {
@@ -1565,11 +1579,16 @@ impl App for Planner {
     /// `notes` and `reader` put things here while the planner is open under them, and the day
     /// becomes the next one.
     fn wait(&self) -> Option<Duration> {
-        Some(if self.fetching.is_some() { Duration::from_millis(300) } else { Duration::from_secs(4) })
+        Some(if self.fetching.is_some() || self.keeps() { Duration::from_millis(300) } else { Duration::from_secs(4) })
     }
 
     fn tick(&mut self, canvas: &mut Canvas) {
-        if self.hear() | self.heard() | self.look() {
+        // The pen rests: what it wrote is a to-do or an event now, with nothing to press.
+        let rests = self.keeps() && !self.pad.down && self.pen.is_none() && self.ask.is_none() && self.stirred.elapsed() >= self.pause;
+        if rests {
+            self.save();
+        }
+        if rests | self.hear() | self.heard() | self.look() {
             self.render(canvas);
         }
     }

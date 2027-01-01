@@ -132,6 +132,11 @@ impl Pad {
         Some(ink.iter().map(spelt).collect::<Vec<_>>().join("/")).filter(|ink| !ink.is_empty())
     }
 
+    /// Whether the tip did anything here.
+    pub fn written(&self) -> bool {
+        !self.strokes.is_empty()
+    }
+
     /// The writing and nothing around it, as a PNG; nothing if the sheet is empty.
     pub fn packed(&self) -> Option<Vec<u8>> {
         let side = self.picture.size().0;

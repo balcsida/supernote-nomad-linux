@@ -555,6 +555,8 @@ impl Tablet {
     fn of(folder: Folder, size: (i32, i32), page: Page) -> Self {
         let mut app = Planner::new(folder.store(), page);
         app.reads = |_| None;
+        // Nothing is kept by itself unless a test waits for that.
+        app.pause = Duration::MAX;
         let started = Rc::new(RefCell::new(Vec::new()));
         let to = started.clone();
         app.start = Box::new(move |program, arguments| {
@@ -938,6 +940,26 @@ fn an_event_is_written_by_hand_under_its_day() {
     tablet.pen_press("Undo");
     tablet.pen_press("Save");
     assert_eq!((tablet.app.page(), std::fs::read_dir(file.parent().unwrap()).unwrap().count()), (&Page::Day(day), events));
+}
+
+#[test]
+fn a_to_do_is_kept_when_the_pen_rests() {
+    let mut tablet = Tablet::new(UPRIGHT, Page::Todos);
+    let (paper, _) = tablet.app.ink().unwrap();
+    tablet.pen(&[(300, paper.y + 300), (500, paper.y + 300)], false);
+    // Not while the person is still at it.
+    tablet.app.pause = Duration::from_secs(60);
+    tablet.app.tick(&mut tablet.screen.canvas());
+    assert!(matches!(tablet.app.page(), Page::Ink(_)) && tablet.app.store.todos.is_empty());
+    tablet.app.pause = Duration::ZERO;
+    tablet.app.tick(&mut tablet.screen.canvas());
+    assert_eq!((tablet.app.page(), tablet.app.store.todos.iter().filter(|todo| todo.picture.is_some()).count()), (&Page::Todos, 1));
+    // What is written again on a to-do waits for the person.
+    tablet.pen_press("Open(Todo(");
+    tablet.pen_press("Open(Ink(TodoText");
+    tablet.pen(&[(300, 900), (500, 900)], false);
+    tablet.app.tick(&mut tablet.screen.canvas());
+    assert!(matches!(tablet.app.page(), Page::Ink(_)));
 }
 
 #[test]
