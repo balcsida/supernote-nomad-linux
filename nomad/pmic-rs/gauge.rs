@@ -42,6 +42,9 @@ pub(crate) struct Raw {
     pub(crate) charge: u32,
     pub(crate) voltage: u16,
     pub(crate) current: i16,
+    /// The current measurement's zero: the one in use, and what the chip last measured it as.
+    pub(crate) zero: u16,
+    pub(crate) measured_zero: u16,
     pub(crate) input: u16,
     /// The voltage readings at 2.3 V and at 4.025 V.
     pub(crate) calib: (u16, u16),
@@ -89,6 +92,8 @@ pub(crate) struct Reading {
     pub(crate) level: i32,
     pub(crate) volt_uv: i32,
     pub(crate) cur_ua: i32,
+    /// The battery feeds the tablet. With a cable in, a current that may be the zero's error is none.
+    pub(crate) draining: bool,
     pub(crate) input_uv: i32,
     pub(crate) charge_volt_uv: i32,
     pub(crate) charge_cur_ua: i32,
@@ -127,11 +132,31 @@ pub(crate) fn reading(raw: &Raw, board: &Board) -> Reading {
         level: if full_uah > 0 { ((now_uah as i64 * 100 + full_uah as i64 / 2) / full_uah as i64) as i32 } else { 0 },
         volt_uv: volts(raw.voltage, raw.calib),
         cur_ua: (raw.current as i64 * 172 / res_div) as i32,
+        draining: raw.sys_sts & 0x40 == 0 || raw.current < -ZERO_STEPS,
         // The input is measured through a divider; readings of 0 and 1 mean nothing is there.
         input_uv: if raw.input > 1 { (volts(raw.input, raw.calib) as i64 * 60 / 46) as i32 } else { 0 },
         charge_volt_uv: 4_100_000 + (raw.chrg_out >> 4 & 7) as i32 * 50_000,
         charge_cur_ua: [1_000_000, 1_500_000, 2_000_000, 2_500_000, 2_750_000, 3_000_000, 3_500_000, 500_000][(raw.chrg_out & 7) as usize],
     }
+}
+
+/// How far the current's zero may be from the one the chip measures, in steps of 172 uA: 26 mA.
+const ZERO_STEPS: i16 = 150;
+
+/// What the current's zero is to be set to, if it is to change. The one the chip measures is off:
+/// on the owner's tablet an idle battery read as charging with 12 mA, and the charge counter climbed
+/// by half a percent an hour. So while the charger is in and has finished, when no current flows,
+/// the zero goes one step a look to where the reading is none: a moment's real current does no harm.
+/// The chip keeps it over sleep and restarts. Its own (`fresh`: it has measured anew) is taken over
+/// only where the one in use cannot be right.
+pub(crate) fn zero(raw: &Raw, fresh: bool) -> Option<u16> {
+    let near = |zero: u16| zero.abs_diff(raw.measured_zero) <= ZERO_STEPS as u16;
+    if !near(raw.zero) {
+        return fresh.then_some(raw.measured_zero);
+    }
+    let idle = raw.sys_sts & 0x40 != 0 && raw.chrg_sts >> 4 & 7 == 4;
+    let new = raw.zero.wrapping_add_signed(raw.current.signum());
+    (idle && raw.current != 0 && (-ZERO_STEPS..=ZERO_STEPS).contains(&raw.current) && near(new)).then_some(new)
 }
 
 /// The lowest voltage the chip charges to; where the level is held, it is told to charge to
@@ -161,7 +186,7 @@ mod tests {
     use super::*;
 
     /// The registers of the owner's tablet on 25 December 2026: full, on a charger.
-    const FULL: Raw = Raw { charge: 0x0362_e837, voltage: 0xf25e, current: 0x0045, input: 0xd178, calib: (0x8001, 0xdfa9), full_mah: 2700, chrg_out: 0xe1, chrg_sts: 0xc3 | 0x40, sys_sts: 0xc0 };
+    const FULL: Raw = Raw { charge: 0x0362_e837, voltage: 0xf25e, current: 0x0045, zero: 0x8298, measured_zero: 0x8298, input: 0xd178, calib: (0x8001, 0xdfa9), full_mah: 2700, chrg_out: 0xe1, chrg_sts: 0xc3 | 0x40, sys_sts: 0xc0 };
     const BOARD: Board = Board { design_uah: 2_700_000, res_div: 1, min_uv: 3_400_000, max_uv: 4_400_000, charge_uv: 4_400_000 };
 
     #[test]
@@ -191,6 +216,36 @@ mod tests {
         assert_eq!(reading(&raw, &Board { res_div: 2, ..BOARD }).cur_ua, -86_000);
         // Without calibration there is no voltage.
         assert_eq!(reading(&Raw { calib: (5, 5), ..raw }, &BOARD).volt_uv, 0);
+    }
+
+    #[test]
+    fn the_currents_zero_is_learned_while_nothing_flows() {
+        // The chip as measured on 1 January 2027: with the zero at 0x82df the reading is none.
+        let mut raw = FULL;
+        for look in 0.. {
+            raw.current = (0x82df - raw.zero as i32) as i16;
+            let Some(new) = zero(&raw, look % 60 == 59) else { break };
+            raw.zero = new;
+        }
+        assert_eq!((raw.zero, raw.current), (0x82df, 0));
+        // The chip measures its own anew: the learned one stays.
+        assert_eq!(zero(&Raw { measured_zero: 0x8295, ..raw }, true), None);
+        // Android or a new battery left something else: the chip's own, once it has one.
+        let strange = Raw { zero: 0, ..raw };
+        assert_eq!((zero(&strange, false), zero(&strange, true)), (None, Some(0x8298)));
+        // Nothing is learned from a battery that charges, feeds the tablet or is off the cable...
+        for other in [Raw { chrg_sts: 0xb0, ..FULL }, Raw { current: -ZERO_STEPS - 1, ..FULL }, Raw { sys_sts: 0x80, ..FULL }] {
+            assert_eq!(zero(&other, true), None);
+        }
+        // ...and never more than the chip's own can be wrong by.
+        assert_eq!(zero(&Raw { zero: 0x8298 + ZERO_STEPS as u16, ..FULL }, true), None);
+    }
+
+    #[test]
+    fn the_zeros_error_is_no_draining() {
+        let draining = |current, sys_sts| reading(&Raw { current, sys_sts, ..FULL }, &BOARD).draining;
+        assert_eq!([draining(1, 0xc0), draining(-1, 0xc0), draining(-ZERO_STEPS, 0xc0), draining(-ZERO_STEPS - 1, 0xc0)], [false, false, false, true]);
+        assert!(draining(0, 0x80)); // no cable: what runs, runs from the battery
     }
 
     #[test]
