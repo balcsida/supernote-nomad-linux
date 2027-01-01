@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Reads one column of text out of one table of an SQLite database, and knows no more of
-//! SQLite than that takes. It is here for the Supernote software's list of what is locked
-//! (see `lock`). It only reads, and only bytes that it is handed: it opens no file, takes no
-//! lock, makes no `-journal` or `-shm`, moves nothing from the log into the database.
+//! Reads columns of text out of one table of an SQLite database, and knows no more of
+//! SQLite than that takes. It is here for the Supernote software's list of what is locked and
+//! the password it is locked with (see `lock`). It only reads, and only bytes that it is
+//! handed: it opens no file, takes no lock, makes no `-journal` or `-shm`, moves nothing from
+//! the log into the database.
 //!
 //! What it knows (sqlite.org/fileformat2.html): the header on page 1; the list of tables on
 //! page 1, for the table's top page and the order of its columns; a table's pages, those that
@@ -249,10 +250,10 @@ impl<'a> Database<'a> {
     }
 }
 
-/// The text in `column` of every row of `table`, in the table's order; rows that have nothing
-/// (NULL) there are left out. `main` is the database's file as it was read, `log` its
-/// write-ahead log (the file with `-wal` after the name), empty if there is none.
-pub fn texts(main: &[u8], log: &[u8], table: &str, column: &str) -> Result<Vec<String>, Fault> {
+/// The text in `columns` of every row of `table`, in the table's order; `None` where a row has
+/// nothing (NULL). `main` is the database's file as it was read, `log` its write-ahead log
+/// (the file with `-wal` after the name), empty if there is none.
+pub fn texts<const N: usize>(main: &[u8], log: &[u8], table: &str, columns: [&str; N]) -> Result<Vec<[Option<String>; N]>, Fault> {
     let (mut size, newer) = newer(log)?;
     let stated = |page: &[u8]| number(page, 16, 2).map(|size| if size == 1 { 65536 } else { size as usize });
     if newer.is_empty() {
@@ -282,13 +283,22 @@ pub fn texts(main: &[u8], log: &[u8], table: &str, column: &str) -> Result<Vec<S
     for about in &tables {
         if let (Value::Text(b"table"), Value::Text(name), Value::Number(top), Value::Text(sql)) = (value(about, 0)?, value(about, 1)?, value(about, 3)?, value(about, 4)?) {
             if name.eq_ignore_ascii_case(table.as_bytes()) {
-                let place = std::str::from_utf8(sql).ok().and_then(|sql| place(sql, column)).ok_or("the table has no such column")?;
+                let sql = std::str::from_utf8(sql).unwrap_or_default();
+                let mut places = [0; N];
+                for (at, column) in places.iter_mut().zip(columns) {
+                    *at = place(sql, column).ok_or("the table has no such column")?;
+                }
                 database.rows(u64::try_from(top).map_err(|_| SHORT)?, 0, &mut rows)?;
-                return rows.iter().filter_map(|row| match value(row, place) {
-                    Ok(Value::Text(text)) => Some(String::from_utf8(text.to_vec()).map_err(|_| "text that is not UTF-8")),
-                    Ok(Value::Nothing) => None,
-                    Ok(_) => Some(Err("a value that is not text")),
-                    Err(fault) => Some(Err(fault)),
+                return rows.iter().map(|row| {
+                    let mut texts = [const { None }; N];
+                    for (text, place) in texts.iter_mut().zip(places) {
+                        *text = match value(row, place)? {
+                            Value::Text(text) => Some(String::from_utf8(text.to_vec()).map_err(|_| "text that is not UTF-8")?),
+                            Value::Nothing => None,
+                            _ => return Err("a value that is not text"),
+                        };
+                    }
+                    Ok(texts)
                 }).collect();
             }
         }
@@ -306,8 +316,12 @@ mod tests {
     const DELETED: (&[u8], &[u8]) = (include_bytes!("../fixtures/wal-deleted.db"), include_bytes!("../fixtures/wal-deleted.db-wal"));
     const STALE: (&[u8], &[u8]) = (include_bytes!("../fixtures/wal-stale.db"), include_bytes!("../fixtures/wal-stale.db-wal"));
 
+    fn column(main: &[u8], log: &[u8], table: &str, column: &str) -> Result<Vec<String>, Fault> {
+        Ok(texts(main, log, table, [column])?.into_iter().flatten().flatten().collect())
+    }
+
     fn paths(main: &[u8], log: &[u8]) -> Result<Vec<String>, Fault> {
-        texts(main, log, "encryption_file", "path")
+        column(main, log, "encryption_file", "path")
     }
 
     fn notes(names: &[&str]) -> Result<Vec<String>, Fault> {
@@ -324,11 +338,14 @@ mod tests {
         assert_eq!(paths(JOURNAL, &[]).unwrap(), ["/storage/emulated/0/Note/Diary.note", "/storage/emulated/0/Document/Private", "/sdcard/Document/Letter.pdf", "/storage/1234-5678/Note/Card.note"]);
         assert!(holds(JOURNAL, "Note/Unlocked.note"));
         // Another column, found by its name; the row's number is not kept in the record.
-        assert_eq!(texts(JOURNAL, &[], "ENCRYPTION_FILE", "suffix").unwrap(), ["note", "", "pdf", "note", "note"]);
-        assert_eq!(texts(JOURNAL, &[], "encryption_file", "id"), Ok(vec![]));
-        assert_eq!(texts(JOURNAL, &[], "sqlite_sequence", "seq"), Err("a value that is not text"));
-        assert_eq!(texts(JOURNAL, &[], "encryption_file", "colour"), Err("the table has no such column"));
-        assert_eq!(texts(JOURNAL, &[], "other", "path"), Err("no such table"));
+        assert_eq!(column(JOURNAL, &[], "ENCRYPTION_FILE", "suffix").unwrap(), ["note", "", "pdf", "note", "note"]);
+        assert_eq!(column(JOURNAL, &[], "encryption_file", "id"), Ok(vec![]));
+        // Two columns stay side by side, also where a row has nothing in one of them.
+        let both = texts(JOURNAL, &[], "encryption_file", ["suffix", "path"]).unwrap();
+        assert!(both[2] == [Some("pdf".into()), Some("/sdcard/Document/Letter.pdf".into())] && both[3] == [Some("note".into()), None]);
+        assert_eq!(column(JOURNAL, &[], "sqlite_sequence", "seq"), Err("a value that is not text"));
+        assert_eq!(column(JOURNAL, &[], "encryption_file", "colour"), Err("the table has no such column"));
+        assert_eq!(column(JOURNAL, &[], "other", "path"), Err("no such table"));
     }
 
     #[test]

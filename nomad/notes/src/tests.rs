@@ -3000,9 +3000,9 @@ fn real_supernote_notebooks_are_written_on() {
     }
     println!("{notebooks} notebooks: {same} the same when nothing was done, taken or not; a line rubbed out of {rubbed} pages left their other records as they were; {merged} written on and read back, {kept} left as they were; of {pages} pages {untouched} are the model they were, and the {records} records of the others stayed byte for byte");
 }
-/// The password that is right in these tests; nothing in the program knows one.
-fn sesame(typed: &str) -> bool {
-    typed == "sesame"
+/// The password that is right in these tests.
+fn sesame(_: &std::path::Path) -> Option<String> {
+    Some("sesame".into())
 }
 
 /// A folder with a notebook of ours (`test`, by `app`) and what the Supernote software has
@@ -3048,9 +3048,8 @@ fn a_locked_notebook_stays_shut_where_no_password_can_be_checked() {
     crate::copy(&[folder.join("mine.notes").into_os_string(), folder.join("plain.notes").into_os_string()]).unwrap();
     assert!(folder.join("plain.note").exists() && !folder.join("mine.note").exists());
 
-    // In the program: as the program is built, nothing checks a password.
+    // In the program: there is no Supernote software here, so no password to check.
     let mut app = app(&folder);
-    assert!(app.check.is_none());
     pen(&mut app, &[(200, 900), (600, 900)]);
     let shut = |app: &mut App, name: &str| {
         assert_eq!((app.said.clone(), app.file.clone(), app.book.paper.clone()), (ui::lock::shut(name), folder.join("test.notes"), None), "{name}");
@@ -3115,7 +3114,7 @@ fn a_locked_notebook_stays_shut_where_no_password_can_be_checked() {
 fn a_locked_notebook_asks_for_its_password_at_every_way_in() {
     let folder = locked_things("locked-asks");
     let mut app = app(&folder);
-    app.check = Some(sesame);
+    app.password = sesame;
     pen(&mut app, &[(200, 900), (600, 900)]);
     // Nothing of the notebook is there while its password is asked for: the one that was
     // open is still the program's.

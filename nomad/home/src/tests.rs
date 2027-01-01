@@ -1846,6 +1846,21 @@ fn what_the_supernote_software_locked_is_locked_here() {
     assert_eq!(tablet.log("opened", 1), [format!("notes {}", plans.display())]);
     assert!(tablet.log("thumbed", 1).iter().all(|line| !line.contains("Diary")) && diary.exists());
     tablet.shot("locked-by-supernote");
+
+    // With that software's password there to check, `notes` is started and asks for it; what
+    // else a lock keeps from happening still does not, and no start of the tablet opens it.
+    let settings = root.join("android/data/com.ratta.settings");
+    for folder in ["databases", "files"] {
+        fs::create_dir_all(settings.join(folder)).unwrap();
+    }
+    fs::copy(Path::new(env!("CARGO_MANIFEST_DIR")).join("../ui/fixtures/settings.db"), settings.join("databases/settings.db")).unwrap();
+    fs::write(settings.join("files/secure_field.key"), (0..32).collect::<Vec<u8>>()).unwrap();
+    tablet.tile("Diary");
+    assert_eq!(tablet.log("opened", 2)[1], format!("notes {}", diary.display()));
+    assert_eq!(files::delete(&files::entry(&diary).unwrap()), Err(ui::lock::kept("Diary")));
+    let env = tablet.home.env.clone();
+    ui::last::keep(&env.state, &diary).unwrap();
+    assert_eq!(resume(&env, Duration::from_secs(60)), None);
 }
 
 /// The home screen as its window holds it: under the shutter (`ui::shutter`). Fingers come as

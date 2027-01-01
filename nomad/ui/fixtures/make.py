@@ -3,7 +3,8 @@
 """Makes the databases in this folder that the tests of `ui::sqlite` and `ui::lock` read.
 
 They are made-up copies of the Supernote software's `file_manage.db`: its table of what is
-locked, with invented paths. Nothing here comes from anybody's tablet.
+locked, with invented paths; and one of its `settings.db`, with an invented password. Nothing
+here comes from anybody's tablet.
 
 Run it with Python 3 (its own sqlite3 module, nothing else) from anywhere:
 
@@ -142,3 +143,14 @@ lock(db, THEIRS + "Note/Diary.note")
 keep(db, "utf16.db", [THEIRS + "Note/Diary.note"])
 
 shutil.rmtree(work)
+
+# The settings, a name and a value in each row: another password and a row without a value
+# before the one that locks files. That is "Made-up!1" as the Supernote software keeps it since
+# 2026, made with OpenSSL's AES-256-GCM: the key is the bytes 0 to 31, the nonce 100 to 111.
+SEALED = "v1$ZGVmZ2hpamtsbW5vBXq6A1ScJr8PhdUzXEjASMTa5iJ0GbcBCw=="
+db = sqlite3.connect(os.path.join(work, "settings.db"), isolation_level=None)
+db.execute("CREATE TABLE t_varchar(_id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, value TEXT )")
+db.executemany("INSERT INTO t_varchar (name, value) VALUES (?, ?)", [("lock_screen_password", "not this one"), ("token", None), ("file_lock_password", SEALED), ("refresh_state", "1")])
+db.close()
+shutil.copy(os.path.join(work, "settings.db"), HERE)
+print("settings.db: 4 rows")
