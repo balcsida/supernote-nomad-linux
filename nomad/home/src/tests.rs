@@ -623,6 +623,33 @@ fn recent_and_favourites() {
     fs::remove_dir_all(tablet.root.join("files/Download")).unwrap();
     tablet.tick();
 
+    // The notebooks, from every folder but the programs' own; one and its companion once.
+    for path in ["Work/Deep/b.notes", "Android/data/a.notes", ".hidden/h.note", "Work/old.sdr/o.note"] {
+        put(&tablet.root.clone(), path, 2);
+    }
+    tablet.hit(Hit::Go(View::Notes));
+    let told: Vec<(String, String)> = tablet.home.entries.iter().map(|entry| (entry.name.clone(), tablet.home.line(entry).0)).collect();
+    assert_eq!(told, [("b", "Work"), ("b", "Deep"), ("Plan", "Note"), ("Plan", "Work"), ("top", "")].map(|(name, folder)| (name.to_string(), folder.to_string())));
+    assert!(tablet.home.top() && tablet.home.recent_row());
+    // What was written in one shows at the next look, and so does one that `notes` has just made.
+    tablet.home.away = true;
+    put(&tablet.root.clone(), "top.notes", 1);
+    tablet.tick();
+    assert_eq!((tablet.home.entries.len(), tablet.home.entries[4].changed), (5, NOW - 1));
+    ui::last::keep(&state, &put(&tablet.root.clone(), "Note/Work/fresh.notes", 0)).unwrap();
+    tablet.tick();
+    assert_eq!(names(&tablet.home.entries), ["b", "b", "fresh", "Plan", "Plan", "top"]);
+    // What is gone goes at the next look, too; and the Supernote copy takes the tile over here as well.
+    fs::remove_dir_all(tablet.root.join("files/Work")).unwrap();
+    put(&tablet.root.clone(), "Note/Work/fresh.note", 0);
+    tablet.tick();
+    assert_eq!(names(&tablet.home.entries), ["b", "fresh", "Plan", "Plan", "top"]);
+    assert!(tablet.home.entries[1].path.ends_with("Note/Work/fresh.note"));
+    for name in ["fresh.note", "fresh.notes"] {
+        fs::remove_file(tablet.root.join("files/Note/Work").join(name)).unwrap();
+    }
+    tablet.hit(Hit::Go(View::Folder));
+
     // To-dos and the calendar are one touch away, on the first page and nowhere else.
     tablet.hit(Hit::Planner);
     assert_eq!(tablet.log("opened", 3)[2], "planner ");
@@ -1134,6 +1161,10 @@ fn screens(width: i32, height: i32) {
     tablet.hit(Hit::Up);
     let above = |tablet: &Tablet| tablet.screen.pixels()[(BAR * width) as usize..((BAR + RECENT) * width) as usize].to_vec();
     let recent = above(&tablet);
+    tablet.hit(Hit::Go(View::Notes));
+    tablet.settle();
+    tablet.shot("notes");
+    assert!(tablet.home.entries.len() == 15 && tablet.home.entries.iter().all(|entry| entry.kind == Kind::Notebook));
     tablet.hit(Hit::Go(View::Books));
     tablet.settle();
     assert!(above(&tablet) == recent, "the row over the choice changed with it");
@@ -1202,6 +1233,10 @@ fn first_day(width: i32, height: i32) {
     tablet.settle();
     tablet.shot("first-day");
     assert!(!tablet.home.recent_row());
+    // The way to the first notebook is there among all files and among the notes.
+    assert!(tablet.home.hits.iter().any(|(_, hit)| *hit == Hit::NewNotebook));
+    tablet.hit(Hit::Go(View::Notes));
+    tablet.shot("no-notes");
     // The button leads to the form; the notebook goes to Note and is opened.
     tablet.hit(Hit::NewNotebook);
     assert_eq!(tablet.home.field.text(), "Notebook 1");
