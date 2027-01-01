@@ -22,9 +22,9 @@ These work today only because Android runs now and then, or because flashing goe
   never tried), or Rockchip's USB download mode (I do not know how to enter it on this tablet and have never
   used it).
 - The way back: a forced restart before the desktop is up lands in Android today. With Linux in `boot` there is nothing behind it.
-- The Wi-Fi chip's clock: its 32 kHz clock comes from the power chip (RK817). Linux does not turn it on. It
-  runs because Android leaves it on and a restart does not reset the chip. Started cold, straight into Linux,
-  Wi-Fi may not come up. Fixing it means describing more of the RK817 to Linux, which has its own trap
+- The Wi-Fi chip's clock: its 32 kHz clock comes from the power chip (RK817). Android
+  leaves it on and a restart does not reset the chip. Started cold, straight into Linux, our driver turns it on, but
+  perhaps too late for that start, and Wi-Fi may not come up. Fixing it means describing more of the RK817 to Linux, which has its own trap
   ([hardware.md](hardware.md), "The boot loader and the device tree").
 - The battery gauge's kept values: our driver reads the charge counter and the learned capacity and never
   writes them, because Android's driver keeps them. Without Android nobody keeps them. I do not know how far
@@ -36,7 +36,7 @@ These work today only because Android runs now and then, or because flashing goe
 
 ## What is not there yet and would hurt
 
-- Power off. Linux cannot switch the tablet off yet.
+- Power off. It is written (hold the power key, "Shut down") but not tried yet.
 - A lock screen.
 - System updates from Ratta, and all of Ratta's apps, would be gone for good unless you restore your backups.
 

@@ -25,16 +25,19 @@ pub(crate) mod reg {
     /// Bit 3: the alarm may raise the interrupt line.
     pub(crate) const RTC_INT: u8 = 0x0f;
     pub(crate) const RTC_INT_ALARM: u8 = 1 << 3;
-    /// Bits 5:4 and 6: the temperatures at which the chip warns and switches off. (Bit 7 is the
-    /// 32 kHz output that the Wi-Fi chip runs on; it is never touched.)
+    /// Bits 5:4 and 6: the temperatures at which the chip warns and switches off.
     pub(crate) const SYS_CFG1: u8 = 0xf2;
     pub(crate) const HOT_MASK: u8 = 0x70;
     /// Warn at 105 degrees, off at 140.
     pub(crate) const HOT_105_OFF_140: u8 = 0x20;
+    /// Bit 7: the 32 kHz output that the Wi-Fi chip runs on.
+    pub(crate) const CLK32K_OUT2: u8 = 1 << 7;
     /// Bits 4:3: what the chip does when its sleep pin is pulled: 0 nothing, 1 the rails' sleep
     /// settings, 2 power off, 3 reset. Only read here.
     pub(crate) const SYS_CFG3: u8 = 0xf4;
     pub(crate) const SLPPIN_MASK: u8 = 3 << 3;
+    /// Bit 0: written with a 1, the chip switches the tablet off at once.
+    pub(crate) const DEV_OFF: u8 = 1 << 0;
     /// Three pairs: what has happened (written with a 1, a bit is forgotten), and next to each
     /// the bits that may not raise the interrupt line.
     pub(crate) const INT_STS0: u8 = 0xf8;

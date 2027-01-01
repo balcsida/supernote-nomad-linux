@@ -24,11 +24,12 @@
 //! arms the line then), and so does pulling the charger in the light sleep. Every write to the chip names the line of the C driver it is from.
 //!
 //! Left out of rk8xx-core.c, each for a reason of its own:
-//! - the rails (regulators) and the 32 kHz output: they stay as the boot loader set them, and a
-//!   node that described them would be taken by the boot loader (see above);
-//! - switching off and restarting through the chip (`system-power-controller`): a restart
-//!   through the chip clears the register that tells the boot loader where to start, which the
-//!   boot menu needs, and the property belongs to the node name the boot loader takes;
+//! - the rails (regulators): they stay as the boot loader set them, and a node that described
+//!   them would be taken by the boot loader (see above). Of the two 32 kHz outputs the Wi-Fi
+//!   chip's is switched on, which Android does too: it is off after the chip itself was;
+//! - restarting through the chip (`system-power-controller`): that clears the register that tells
+//!   the boot loader where to start, which the boot menu needs, and the property belongs to the
+//!   node name the boot loader takes. Switching off goes through the chip (`power_off`);
 //! - the sleep pin's function (the C driver sets "sleep" at suspend, "none" at resume, "power
 //!   down" at shutdown): with "sleep" the rails follow settings in the chip that Android wrote
 //!   last. This driver only reads the field and refuses deep sleep unless it says "none";
@@ -524,6 +525,17 @@ fn register_key(dev: *mut bindings::device) -> Result<*mut bindings::input_dev> 
     }
 }
 
+/// Linux has ended and every device is shut down: the chip takes the tablet's power away
+/// (rk8xx-core.c, rk808_power_off). The C driver does this a step later, where nothing may sleep.
+unsafe extern "C" fn power_off(data: *mut bindings::sys_off_data) -> c_int {
+    // SAFETY: The kernel hands over the device that `probe` registered this for, still bound.
+    let client = unsafe { client_of((*data).dev) };
+    if let Err(e) = update(client, sys::SYS_CFG3, sys::DEV_OFF, sys::DEV_OFF) {
+        pr_err!("rk817_rs: not switched off: {:?}\n", e);
+    }
+    bindings::NOTIFY_DONE as c_int // still on: the firmware is asked next
+}
+
 // ---- The clock: drivers/rtc/rtc-rk808.c. Its callbacks get the chip's device and need nothing
 // but the bus, so they do not depend on the rest of the driver being there.
 
@@ -943,6 +955,20 @@ impl i2c::Driver for Rk817 {
             slots.battery = from_err_ptr(bindings::power_supply_register(raw_dev, &BATTERY.0, &config))?;
             slots.charger = from_err_ptr(bindings::power_supply_register(raw_dev, &CHARGER.0, &config))?;
         }
+
+        // clk-rk808.c, rk817_clkout2_enable.
+        supplies.chip.update(sys::SYS_CFG1, sys::CLK32K_OUT2, sys::CLK32K_OUT2)?;
+        // SAFETY: The callback is static and uses nothing but the device, which outlives its
+        // registration: the kernel takes that back when the driver is unbound.
+        to_result(unsafe {
+            bindings::devm_register_sys_off_handler(
+                raw_dev,
+                bindings::sys_off_mode_SYS_OFF_MODE_POWER_OFF_PREPARE,
+                bindings::SYS_OFF_PRIO_HIGH as c_int,
+                Some(power_off),
+                ptr::null_mut(),
+            )
+        })?;
 
         // The interrupt line, and with it the power key and the clock. A device tree without
         // the line gives the gauge alone, as before.
