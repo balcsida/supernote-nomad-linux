@@ -109,10 +109,11 @@ pack "The Nomad's settings, and its sync with Supernote Cloud" settings sncloud
 $APK mkndx -q --allow-untrusted -o $APPS/packages.adb $APPS/nomad-*.apk
 # The browser is not in the image: it needs Firefox from Alpine's servers, and a tablet that starts without a network
 # could then install none of ours. dev/release.sh publishes it with the others; Settings, System installs it.
-rm -rf $O/extra $O/pack; mkdir -p $O/extra $O/pack/usr/bin $O/pack/usr/share/nomad-browser $O/pack/usr/lib/firefox-esr/browser/defaults/preferences
+rm -rf $O/extra $O/pack; mkdir -p $O/extra $O/pack/usr/bin $O/pack/usr/share/nomad-browser $O/pack/usr/lib/firefox-esr/browser/defaults/preferences $O/pack/usr/lib/mozilla/managed-storage
 install -m 755 nomad/browser/browser nomad/keyboard/target/aarch64-unknown-linux-musl/release/keyboard $O/pack/usr/bin/
 for f in nomad/browser/firefox/*; do
-  case $f in */prefs.js) to=lib/firefox-esr/browser/defaults/preferences/nomad.js ;; */nomad.cfg) to=lib/firefox-esr/nomad.cfg ;; *) to=share/nomad-browser/${f##*/} ;; esac
+  case $f in */prefs.js) to=lib/firefox-esr/browser/defaults/preferences/nomad.js ;; */nomad.cfg) to=lib/firefox-esr/nomad.cfg ;;
+    */ublock.json) to=lib/mozilla/managed-storage/uBlock0@raymondhill.net.json ;; *) to=share/nomad-browser/${f##*/} ;; esac
   install -m 644 $f $O/pack/usr/$to
 done
 # Alpine puts the ad blocker where its other Firefox looks.

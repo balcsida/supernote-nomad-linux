@@ -20,6 +20,7 @@ E=/usr/lib/firefox-esr F=/nomad/browser/firefox
 install -m 755 /nomad/browser/browser /shots/keyboard /usr/bin/
 mkdir -p /usr/share/nomad-browser && cp $F/chrome.manifest $F/*.mjs $F/*.css /usr/share/nomad-browser/
 mkdir -p $E/browser/extensions && ln -s ../../../firefox/browser/extensions/uBlock0@raymondhill.net.xpi $E/browser/extensions/
+mkdir -p /usr/lib/mozilla/managed-storage && cp $F/ublock.json /usr/lib/mozilla/managed-storage/uBlock0@raymondhill.net.json
 cp $F/nomad.cfg $E/; cp $F/prefs.js $E/browser/defaults/preferences/nomad.js
 echo 'pref("remote.prefs.recommended", false);' > $E/browser/defaults/preferences/zz-test.js # else the test protocol changes settings
 # The tablet's folders, and a stand-in for the screen driver's program.
