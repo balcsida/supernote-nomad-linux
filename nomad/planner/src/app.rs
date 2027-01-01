@@ -34,6 +34,8 @@ const REST: Duration = Duration::from_secs(600);
 const HAND: Duration = Duration::from_millis(500);
 /// So long after the pen's last stroke a new to-do or event is kept by itself.
 const PAUSE: Duration = Duration::from_millis(2500);
+/// So long after the pen's last stroke on a to-do a tick or a line through it counts.
+const MARK: Duration = Duration::from_millis(700);
 /// The least height of an hour of a day, and where its hours begin at the left.
 const HOUR: i32 = 110;
 const GUTTER: i32 = MARGIN + 110;
@@ -207,11 +209,15 @@ pub struct Planner {
     keyboard: Keyboard,
     pad: Pad,
     /// The free paper under the list of to-dos: what the pen writes there is a new to-do.
-    paper: Option<Rect>,
+    pub paper: Option<Rect>,
     /// The hours of the day on the screen: where, how high an hour is, and the first one.
     grid: Option<(Rect, i32, u32)>,
     /// Where the choice of the day is, beside a to-do that is being written under the list.
     dues: Option<Rect>,
+    /// Where the to-dos of the list begin on the screen.
+    rows: i32,
+    /// The pen drew on a to-do: what that does, if anything, and when it last did.
+    mark: Option<(Option<Act>, Instant)>,
     /// When the person last did something, and how long after it what they wrote is kept.
     stirred: Instant,
     pub pause: Duration,
@@ -297,6 +303,8 @@ impl Planner {
             paper: None,
             grid: None,
             dues: None,
+            rows: 0,
+            mark: None,
             stirred: Instant::now(),
             pause: PAUSE,
             ask: None,
@@ -441,6 +449,13 @@ impl Planner {
         let x = paper.w - MARGIN - wide;
         let line = ((top + bottom) as i32 / 2 / LINE).max((bottom as i32 - LINE / 3) / LINE) + 1;
         Some(Rect::new(paper.x + x, paper.y + line.min(paper.h / LINE - 1).max(0) * LINE + 10, wide, 116))
+    }
+
+    /// The to-do of the list that is at this place: whether the place is in its box, and what
+    /// ticking it does.
+    fn row(&self, at: (i32, i32)) -> Option<(bool, Act)> {
+        let listed = matches!(self.page(), Page::Todos | Page::Done | Page::Ink(Text::Todo(_)));
+        self.hits.iter().find(|(place, act)| listed && matches!(act, Act::Tick(..)) && (place.y..place.y + place.h).contains(&at.1)).map(|(place, act)| (place.contains(at), act.clone()))
     }
 
     /// The paper of the page that is written on.
@@ -1174,6 +1189,7 @@ impl Planner {
             (_, Page::Digests) => 20,
             _ => 0,
         };
+        self.rows = top;
         let heights: Vec<i32> = parts.iter().map(|part| part.height(wide)).collect();
         // Under the to-dos two lines stay free on every sheet, to write the next one on.
         let kept = if writes { 24 + 280 } else { 0 };
@@ -1703,6 +1719,11 @@ impl App for Planner {
 
     /// Nowhere either while the pen is on a button: it may slide onto the paper from there.
     fn ink(&self) -> Option<(Rect, i32)> {
+        // On the list of to-dos the pen also ticks and strikes out, and that is seen as ink too.
+        if matches!(self.page(), Page::Todos | Page::Ink(Text::Todo(_))) && self.ask.is_none() {
+            let marks = self.pen.is_none_or(|(from, _)| self.row(from).is_some());
+            return self.paper.filter(|_| marks).map(|paper| (Rect::new(paper.x, self.rows.min(paper.y), paper.w, paper.y + paper.h - self.rows.min(paper.y)), NIB));
+        }
         if let (Some(_), None, None) = (self.begins(), &self.ask, self.pen) {
             return self.paper.map(|paper| (paper, NIB));
         }
@@ -1713,7 +1734,7 @@ impl App for Planner {
     /// pen that hovers is nothing at all.
     fn pen(&mut self, canvas: &mut Canvas, event: Pen) {
         // Writing on the free paper under the to-dos begins a new one, with no button before it.
-        if let (&Pen::Down { x, y, eraser: false }, Some((paper, _)), Some(page)) = (&event, self.ink(), self.begins()) {
+        if let (&Pen::Down { x, y, eraser: false }, Some(paper), Some(page), None) = (&event, self.paper, self.begins(), &self.ask) {
             if paper.contains((x as i32, y as i32)) && !self.hits.iter().any(|(place, _)| place.contains((x as i32, y as i32))) {
                 // The list stays as it is under the pen; a day gets the bar of what is written.
                 let day = matches!(page, Page::Ink(Text::Slot(_)));
@@ -1756,7 +1777,17 @@ impl App for Planner {
             (Pen::Move { x, y }, Some((from, _))) => self.pen = Some((from, (x as i32, y as i32))),
             (Pen::Up, Some((from, to))) => {
                 self.pen = None;
-                self.release(canvas, from, to, Duration::ZERO);
+                // What the pen draws on a to-do: a tick or a cross in its box, or a line through
+                // it. It counts once the pen rests, so that a cross can have its second stroke.
+                let (across, down) = ((to.0 - from.0).abs(), (to.1 - from.1).abs());
+                match self.row(from).filter(|_| across.max(down) > 16) {
+                    Some((boxed, act)) => {
+                        let struck = across >= 250 && down < 90 && matches!(act, Act::Tick(_, true));
+                        let before = self.mark.take().and_then(|(act, _)| act);
+                        self.mark = Some((before.or((boxed || struck).then_some(act)), Instant::now()));
+                    }
+                    None => self.release(canvas, from, to, Duration::ZERO),
+                }
             }
             _ => {}
         }
@@ -1783,7 +1814,7 @@ impl App for Planner {
     /// `notes` and `reader` put things here while the planner is open under them, and the day
     /// becomes the next one.
     fn wait(&self) -> Option<Duration> {
-        Some(if self.fetching.is_some() || self.keeps() { Duration::from_millis(300) } else { Duration::from_secs(4) })
+        Some(if self.fetching.is_some() || self.keeps() || self.mark.is_some() { Duration::from_millis(300) } else { Duration::from_secs(4) })
     }
 
     fn tick(&mut self, canvas: &mut Canvas) {
@@ -1792,7 +1823,11 @@ impl App for Planner {
         if rests {
             self.save();
         }
-        if rests | self.hear() | self.heard() | self.look() {
+        let marked = self.pen.is_none() && self.mark.as_ref().is_some_and(|(_, at)| at.elapsed() >= MARK);
+        if let Some((Some(act), _)) = self.mark.take_if(|_| marked) {
+            self.act(act);
+        }
+        if rests | marked | self.hear() | self.heard() | self.look() {
             self.render(canvas);
         }
     }

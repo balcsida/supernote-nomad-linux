@@ -731,7 +731,7 @@ fn a_to_do_is_written_by_hand_and_written_on_again() {
         let size_of = |tablet: &Tablet| tablet.app.store.todos[0].picture.as_deref().map(|png| picture::size(png).unwrap());
         // The empty list is ruled paper. What the pen writes there is a to-do, and the page
         // stays the list: the driver draws on the paper alone, the program draws the same line.
-        let (paper, thick) = tablet.app.ink().unwrap();
+        let (paper, thick) = (tablet.app.paper.unwrap(), tablet.app.ink().unwrap().1);
         assert!(tablet.app.hits.iter().all(|(place, _)| place.y + place.h <= paper.y) && (paper.x, paper.w, paper.y + paper.h) == (0, size.0, size.1));
         assert!(tablet.black(Rect::new(300, paper.y + 130, 24, 2)) > 0);
         let y = paper.y + 220;
@@ -870,7 +870,7 @@ fn writing_under_the_list_begins_a_to_do() {
                 tablet.app.store.forget();
                 tablet.app.tick(&mut tablet.screen.canvas());
             }
-            let (paper, _) = tablet.app.ink().unwrap();
+            let paper = tablet.app.paper.unwrap();
             assert!(tablet.app.hits.iter().all(|(place, _)| place.y + place.h <= paper.y) && paper.y + paper.h == size.1, "{paper:?}");
             // The ruled lines stay where they are under the pen.
             let rules = |tablet: &Tablet| (paper.y + 60..size.1).filter(|&y| tablet.black(Rect::new(100, y, 24, 1)) > 0).collect::<Vec<_>>();
@@ -1000,6 +1000,48 @@ fn handwriting_from_a_notebook_is_read() {
         std::thread::sleep(std::time::Duration::from_millis(10));
     }
     panic!("{:?}", tablet.app.store.todos.first().map(|todo| &todo.text));
+}
+
+#[test]
+fn the_pen_ticks_crosses_and_strikes_out() {
+    let mut tablet = Tablet::new(UPRIGHT, Page::Todos);
+    for text in ["Post the parcel", "Mend the fence", "Call the dentist", "Water the seedlings"] {
+        tablet.app.store.add_todo(GENERAL, text, None, None).unwrap();
+    }
+    tablet.app.store.forget();
+    tablet.app.tick(&mut tablet.screen.canvas());
+    let open = |tablet: &Tablet| tablet.app.store.todos.iter().filter(|todo| todo.done.is_none()).count();
+    let place = |tablet: &Tablet, act: &str| tablet.app.hits.iter().find(|(_, one)| format!("{one:?}").starts_with(act)).unwrap().0;
+    let rest = |tablet: &mut Tablet| {
+        std::thread::sleep(Duration::from_millis(750));
+        tablet.app.tick(&mut tablet.screen.canvas());
+    };
+    // A tick drawn in the box, which is ink like all that the pen draws on the list.
+    let tick = place(&tablet, "Tick(");
+    assert!(tablet.app.ink().unwrap().0.contains((tick.x, tick.y)));
+    tablet.pen(&[(tick.x + 30, tick.y + 60), (tick.x + 50, tick.y + 90), (tick.x + 110, tick.y + 20)], false);
+    assert!(tablet.app.ink().is_some());
+    // It counts when the pen rests: a cross has two strokes, and is one to-do.
+    tablet.app.tick(&mut tablet.screen.canvas());
+    assert_eq!(open(&tablet), 4);
+    rest(&mut tablet);
+    assert_eq!(open(&tablet), 3);
+    let cross = place(&tablet, "Tick(");
+    tablet.pen(&[(cross.x + 30, cross.y + 30), (cross.x + 90, cross.y + 90)], false);
+    tablet.pen(&[(cross.x + 90, cross.y + 30), (cross.x + 30, cross.y + 90)], false);
+    rest(&mut tablet);
+    assert_eq!(open(&tablet), 2);
+    // A line through the words; a short stroke on them is nothing, and no touch either.
+    let row = place(&tablet, "Open(Todo(");
+    tablet.pen(&[(row.x + 300, row.y + 60), (row.x + 340, row.y + 70)], false);
+    rest(&mut tablet);
+    assert_eq!((open(&tablet), tablet.app.page()), (2, &Page::Todos));
+    tablet.pen(&[(row.x + 200, row.y + 60), (row.x + 700, row.y + 75)], false);
+    rest(&mut tablet);
+    assert_eq!((open(&tablet), tablet.app.page()), (1, &Page::Todos));
+    // The pen's tap is still a finger's.
+    tablet.pen_press("Open(Todo(");
+    assert!(matches!(tablet.app.page(), Page::Todo(_)));
 }
 
 /// With the real reader: PLANNER_NOTES names the folder of a `notes` built for this computer and
