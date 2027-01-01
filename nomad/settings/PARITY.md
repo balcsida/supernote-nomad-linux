@@ -28,9 +28,10 @@ State: **done**, **partly**, **not done** with the reason.
 | Setting | What the Supernote does | State here |
 |---|---|---|
 | Bluetooth switch | (?) not described in what was read | **done** as far as a PC can show: off until switched on, kept for the next start (`bluetooth=`); the `bluetooth` script of the system does the work |
-| Keyboards | (?) | **done** as far as a PC can show: search, pair (the code to type on the keyboard is shown), connect, disconnect, forget after a question; one that is paired comes back by itself |
+| Devices | (?) headphones, page turners | **done** as far as a PC can show: search finds every device that says its name; pair (the code to type or to compare is shown), connect, disconnect, forget after a question; one that is paired comes back by itself |
 | Keyboard layout | (?) | **done**, ours, on the "Display" page: English (US) or Hungarian (`keyboard_layout=`), for every program at once, on real keyboards and on the one on the screen (`ui::LAYOUTS`) |
-| Other devices | (?) headphones, page turners | **not done**: only what says that it is a keyboard is listed |
+| Receive files | over Wi-Fi, from a browser | **done** as far as a PC can show, ours, over Bluetooth: "Receive files", then a question for each file; notebooks go to `Note`, all else to `Document` |
+| Send files | (?) | **done** as far as a PC can show, ours: "Send" among what is ticked in Home opens this program with the paired devices that take files |
 
 ## Display
 
@@ -112,9 +113,9 @@ No page for the others: none of them has a meaning in this system yet.
 
 ## Not in this system at all
 
-Bluetooth (the chip's Bluetooth half has no driver setup), screen lock, setting the password that locks files,
-the app store and plugins, sideloading, the sidebar's contents, handwriting recognition,
-sending files from a phone or browser, screen mirroring, screenshots, search, the usage-report switch.
+Screen lock, setting the password that locks files, the app store and plugins, sideloading,
+the sidebar's contents, handwriting recognition, sending files from a browser, the internet through a phone's Bluetooth,
+screen mirroring, screenshots, search, the usage-report switch.
 
 ## Unfinished in what is here
 
