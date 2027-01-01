@@ -14,7 +14,7 @@ pub enum Set {
     Lines,
     /// White between two paragraphs, in percent of a line.
     Apart,
-    /// Two columns; lines flush at the right too; words divided; bold and italic letters;
+    /// Two columns on a lying screen; lines flush at the right too; words divided; bold and italic letters;
     /// letters with soft (grey) edges.
     Columns,
     Flush,
@@ -48,7 +48,7 @@ pub const KINDS: [Kind; 10] = [
     steps(Set::Ends, "ends", "Top/bottom margin", [0, 41, 2, 0]),
     steps(Set::Lines, "lines", "Line spacing", [100, 220, 5, 145]),
     steps(Set::Apart, "apart", "Paragraph spacing", [0, 200, 25, 0]),
-    switch(Set::Columns, "columns", "Two columns", 0),
+    switch(Set::Columns, "columns", "Two columns in landscape", 0),
     switch(Set::Flush, "flush", "Justify text", 1),
     switch(Set::Divide, "divide", "Hyphenation", 1),
     switch(Set::Faces, "faces", "Bold and italics", 1),
@@ -58,6 +58,10 @@ pub const KINDS: [Kind; 10] = [
 impl Kind {
     pub fn is_switch(&self) -> bool {
         self.most == 1
+    }
+
+    pub fn is_margin(&self) -> bool {
+        matches!(self.set, Set::Sides | Set::Ends)
     }
 }
 
@@ -91,7 +95,7 @@ impl Style {
     /// the 11 mm that it about is, and never back to it: that is what "Set all to default" is for.
     pub fn step(self, set: Set, up: bool) -> Option<Self> {
         let kind = &KINDS[set as usize];
-        let margin = matches!(set, Set::Sides | Set::Ends);
+        let margin = kind.is_margin();
         let from = if margin && !self.on(set) { 11 } else { self.get(set) };
         let to = from + if up { kind.step } else { -kind.step };
         (kind.least + margin as i32..=kind.most).contains(&to).then(|| self.with(set, to))
