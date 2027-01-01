@@ -63,6 +63,7 @@ static ALLOCATOR: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
 pub mod last;
 pub mod lock;
+pub mod mouse;
 pub mod panel;
 pub mod plan;
 pub mod shutter;

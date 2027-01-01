@@ -50,7 +50,7 @@ mod ink;
 mod tests;
 
 use app::{turn, Job, PANEL};
-use ui::strips::Does;
+use ui::{mouse, strips::Does};
 use std::{
     env,
     ffi::{c_char, c_int, c_long, c_uint, c_ulong, c_void, OsStr, OsString},
@@ -70,6 +70,7 @@ use wayland_client::{
         wl_callback::{self, WlCallback},
         wl_compositor::WlCompositor,
         wl_output::{self, Transform, WlOutput},
+        wl_pointer::{self, WlPointer},
         wl_registry::WlRegistry,
         wl_keyboard::{self, WlKeyboard},
         wl_seat::{self, WlSeat},
@@ -172,8 +173,9 @@ struct App {
     /// It also takes requests to clean a part of the screen; an older one does not.
     cleans: bool,
     running: bool,
-    /// The seat's touch screen and keyboard have been asked for.
-    taken: (bool, bool),
+    /// The seat's touch screen, keyboard and pointer have been asked for.
+    taken: (bool, bool, bool),
+    mouse: mouse::Mouse,
     /// What is typed on a real keyboard.
     typed: ui::typed::Typed,
     /// The notebook written down as the last one opened (`ui::last`).
@@ -418,14 +420,17 @@ impl Dispatch<WlSeat, ()> for App {
         if let wl_seat::Event::Capabilities { capabilities: WEnum::Value(capabilities) } = event {
             // This comes again whenever a device joins or leaves: each kind is taken once, or
             // every touch would arrive twice, and again after the last device of it was gone.
-            let (touch, keyboard) = (capabilities.contains(wl_seat::Capability::Touch), capabilities.contains(wl_seat::Capability::Keyboard));
+            let (touch, keyboard, pointer) = (capabilities.contains(wl_seat::Capability::Touch), capabilities.contains(wl_seat::Capability::Keyboard), capabilities.contains(wl_seat::Capability::Pointer));
             if touch && !window.taken.0 {
                 seat.get_touch(qh, ());
             }
             if keyboard && !window.taken.1 {
                 seat.get_keyboard(qh, ());
             }
-            window.taken = (touch, keyboard);
+            if pointer && !window.taken.2 {
+                seat.get_pointer(qh, ());
+            }
+            window.taken = (touch, keyboard, pointer);
         }
     }
 }
@@ -470,6 +475,22 @@ impl Dispatch<WlTouch, ()> for App {
             wl_touch::Event::Frame => app.show(qh),
             _ => {}
         }
+    }
+}
+
+/// A mouse is a finger here as everywhere: what is written comes from the pen alone.
+impl Dispatch<WlPointer, ()> for App {
+    fn event(app: &mut Self, pointer: &WlPointer, event: wl_pointer::Event, _: &(), _: &Connection, qh: &QueueHandle<Self>) {
+        app.app.now = app.start.elapsed().as_millis() as u64;
+        match app.mouse.event(pointer, &event, app.scale, qh) {
+            Some(mouse::Does::Down(at)) => app.top.down(&mut app.app, mouse::FINGER, at),
+            Some(mouse::Does::Motion(at)) => app.top.motion(&mut app.app, mouse::FINGER, at),
+            // Taken away or let go: in neither case may the page go on waiting for this finger.
+            Some(mouse::Does::Up | mouse::Does::Cancel) => app.top.up(&mut app.app, mouse::FINGER),
+            Some(mouse::Does::Key(key)) => app.top.key(&mut app.app, key),
+            None => return,
+        }
+        app.show(qh);
     }
 }
 
@@ -689,8 +710,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     toplevel.set_app_id("notes".into());
     toplevel.set_fullscreen(None);
 
+    let shm: WlShm = globals.bind(&qh, 1..=1, ())?;
     let mut app = App {
-        shm: globals.bind(&qh, 1..=1, ())?,
+        mouse: mouse::Mouse::new(compositor, shm.clone()),
+        shm,
         surface,
         scale: 1,
         size: (0, 0),
@@ -705,7 +728,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         card: OpenOptions::new().read(true).write(true).open("/dev/dri/card0").ok(),
         cleans: true,
         running: true,
-        taken: (false, false),
+        taken: (false, false, false),
         typed: ui::typed::Typed::default(),
         kept: PathBuf::new(),
         readers: Vec::new(),
