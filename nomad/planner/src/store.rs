@@ -5,14 +5,16 @@
 //!
 //!     todos/LIST/displayname         the list's name; the list `general` is there from the start
 //!     todos/LIST/UID.ics             a to-do (VTODO): SUMMARY, DUE (a day), STATUS, COMPLETED
+//!     typed                          there if the last new to-do was begun on the keyboard, not with the pen
 //!     calendar/UID.ics               an event of our own (VEVENT), with its changed days
 //!     digests/UID.ics                an excerpt (VJOURNAL): DESCRIPTION, and COMMENT for the note on it
 //!     subscriptions/ID/address       where a calendar is fetched from. A secret: mode 600, and
 //!                                    nothing prints it or shows more of it than the computer's name
 //!     subscriptions/ID/displayname, calendar.ics       what it is called, and what was fetched last
 //!
-//! A to-do or an excerpt that came from a page says so in properties of our own, and may have a
-//! picture of the writing in it (ATTACH, a PNG in four greys):
+//! A to-do that was written by hand, here or on a page, has a picture of the writing in it
+//! (ATTACH, a PNG in four greys), and so may an excerpt. What came from a page says so in
+//! properties of our own:
 //!
 //!     X-NOMAD-FILE     the notebook or document, from the files' folder down if it is in there
 //!     X-NOMAD-PLACE    where in it, in the words of the program that opens it (`notes`, `reader`)
@@ -200,6 +202,10 @@ fn when(calendar: &ICalendar, part: &ICalendarComponent, what: Prop, zone: Tz) -
 
 fn picture(part: &ICalendarComponent) -> Option<Vec<u8>> {
     part.property(&Prop::Attach)?.values.iter().find_map(|value| value.as_binary()).map(<[u8]>::to_vec)
+}
+
+fn attached(png: Vec<u8>) -> ICalendarEntry {
+    ICalendarEntry::new(Prop::Attach).with_param(ICalendarParameter::fmttype("image/png".to_string())).with_value(Value::Binary(png))
 }
 
 /// What is said when something could not be written.
@@ -392,9 +398,11 @@ impl Store {
         Ok(file)
     }
 
-    pub fn add_todo(&self, list: &str, text: &str, due: Option<NaiveDate>) -> io::Result<PathBuf> {
+    /// A new to-do: its text, the picture of what was written by hand, or both.
+    pub fn add_todo(&self, list: &str, text: &str, written: Option<Vec<u8>>, due: Option<NaiveDate>) -> io::Result<PathBuf> {
         self.make(&format!("todos/{list}"), Kind::VTodo, |part| {
             cal::set_text(part, Prop::Summary, text);
+            cal::set(part, Prop::Attach, written.map(attached));
             cal::set(part, Prop::Status, Some(ICalendarEntry::new(Prop::Status).with_value(Status::NeedsAction)));
             cal::set(part, Prop::Due, due.map(|day| cal::at(Prop::Due, self.zone, true, [day.and_time(NaiveTime::MIN)])));
         })
@@ -402,6 +410,10 @@ impl Store {
 
     pub fn todo_text(&self, file: &Path, text: &str) -> io::Result<()> {
         self.change(file, Kind::VTodo, |part| cal::set_text(part, Prop::Summary, text))
+    }
+
+    pub fn todo_written(&self, file: &Path, written: Option<Vec<u8>>) -> io::Result<()> {
+        self.change(file, Kind::VTodo, |part| cal::set(part, Prop::Attach, written.map(attached)))
     }
 
     pub fn todo_due(&self, file: &Path, due: Option<NaiveDate>) -> io::Result<()> {
@@ -537,7 +549,7 @@ impl Store {
             }
             match what {
                 What::Text(text) => cal::set_text(part, if digest { Prop::Description } else { Prop::Summary }, text),
-                What::Picture(png) => cal::set(part, Prop::Attach, Some(ICalendarEntry::new(Prop::Attach).with_param(ICalendarParameter::fmttype("image/png".to_string())).with_value(Value::Binary(png.clone())))),
+                What::Picture(png) => cal::set(part, Prop::Attach, Some(attached(png.clone()))),
             }
             for (name, value) in [("FILE", kept.as_str()), ("PLACE", place), ("SOURCE", words)] {
                 cal::set_text(part, own(name), value);

@@ -23,6 +23,7 @@
 mod app;
 mod cal;
 mod feed;
+mod pad;
 mod picture;
 mod store;
 #[cfg(test)]

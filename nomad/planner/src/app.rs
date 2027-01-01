@@ -6,6 +6,7 @@
 use crate::{
     cal::{self, Form, Repeat, REPEATS},
     feed,
+    pad::{Pad, NIB},
     picture::{self, Grey},
     store::{self, Digest, Event, Source, Store, Todo, GENERAL},
 };
@@ -29,6 +30,8 @@ const WRITING: i32 = 200;
 /// and how long to leave it after that failed.
 const OLD: Duration = Duration::from_secs(3600);
 const REST: Duration = Duration::from_secs(600);
+/// For so long after the pen was at the screen a touch is the hand that holds it, as in `notes`.
+const HAND: Duration = Duration::from_millis(500);
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Page {
@@ -52,12 +55,14 @@ pub enum Page {
     Import,
     Digest(PathBuf),
     Write(Text),
+    /// The same with the pen, for a to-do (`Text::Todo`, `Text::TodoText`).
+    Ink(Text),
     Date(Date, NaiveDate),
     /// The time at which an event begins (`true`) or ends.
     Time(PathBuf, bool),
 }
 
-/// What is typed.
+/// What is typed or written.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Text {
     /// A new to-do, and which of `DUES` it is due.
@@ -117,6 +122,10 @@ pub enum Act {
     /// The button of that number, of the question that is asked.
     Answer(usize),
     Save,
+    /// From the pen to the keyboard, or back.
+    Swap,
+    Eraser,
+    Undo,
     Source(Source),
     Import(PathBuf),
     Update,
@@ -189,6 +198,7 @@ pub struct Planner {
     month: NaiveDate,
     field: Field,
     keyboard: Keyboard,
+    pad: Pad,
     ask: Option<Ask>,
     /// The day of the series that an event was opened from.
     nth: Option<DateTime<Utc>>,
@@ -199,6 +209,8 @@ pub struct Planner {
     /// A key was typed when the finger came down: its leaving is nothing.
     typing: bool,
     pen: Option<((i32, i32), (i32, i32))>,
+    /// When the pen was last at the screen.
+    penned: Option<Instant>,
     image: Image,
     /// The day it was when the page was drawn.
     today: NaiveDate,
@@ -259,6 +271,7 @@ impl Planner {
             month: today.with_day(1).unwrap_or(today),
             field: Field::new(),
             keyboard: Keyboard::new(),
+            pad: Pad::new(1, Rect::new(0, 0, 1, 1), None),
             ask: None,
             nth: None,
             said: String::new(),
@@ -266,6 +279,7 @@ impl Planner {
             sheets: 1,
             typing: false,
             pen: None,
+            penned: None,
             image: Image::new(1, 1),
             today,
             fetching: None,
@@ -345,7 +359,7 @@ impl Planner {
     }
 
     fn open(&mut self, page: Page) {
-        if let Page::Write(what) = &page {
+        if let Page::Write(what) | Page::Ink(what) = &page {
             (self.field, self.keyboard) = (Field::new(), Keyboard::new());
             self.field.limit = 1000;
             let form = |file| self.store.event(file);
@@ -360,6 +374,12 @@ impl Planner {
             };
             // One line to type into: a text of several becomes one.
             self.field.set(&now.unwrap_or_default().replace(['\n', '\r'], " "));
+            let before = match what {
+                Text::TodoText(file) => self.store.todo(file.clone()).and_then(|todo| picture::unpacked(&todo.picture?)),
+                _ => None,
+            };
+            let size = self.image.size();
+            self.pad = Pad::new(size.0.max(size.1), sheet(&page, size), before);
         }
         self.pages.push((page, 0));
     }
@@ -381,10 +401,12 @@ impl Planner {
     }
 
     fn save(&mut self) {
-        let Page::Write(what) = self.page().clone() else { return };
+        let page = self.page().clone();
+        let (Page::Write(what) | Page::Ink(what)) = page.clone() else { return };
         let text = self.field.text().trim().to_string();
+        let written = if matches!(what, Text::Todo(_) | Text::TodoText(_)) { self.pad.packed() } else { None };
         // Only what may be without words goes on without them.
-        if text.is_empty() && !matches!(what, Text::EventPlace(_) | Text::Note(_) | Text::FeedName(_)) {
+        if text.is_empty() && written.is_none() && !matches!(what, Text::EventPlace(_) | Text::Note(_) | Text::FeedName(_)) {
             return self.back();
         }
         if let Text::Address = what {
@@ -406,14 +428,19 @@ impl Planner {
         match what {
             Text::Todo(due) => {
                 let day = [None, Some(self.today), Some(self.today + Days::new(1)), None][due];
-                let went = self.store.add_todo(self.view.as_deref().unwrap_or(GENERAL), &text, day);
-                if let (Some(file), 3) = (self.kept(went), due) {
-                    self.open(Page::Date(Date::Due(file), self.today));
+                let went = self.store.add_todo(self.view.as_deref().unwrap_or(GENERAL), &text, written, day);
+                match self.kept(went) {
+                    Some(file) if due == 3 => self.open(Page::Date(Date::Due(file), self.today)),
+                    Some(_) => {}
+                    // What was written is still there, to try again.
+                    None => self.pages.push((page, 0)),
                 }
             }
             Text::TodoText(file) => {
-                let went = self.store.todo_text(&file, &text);
-                self.kept(went);
+                let went = if let Page::Ink(_) = page { self.store.todo_written(&file, written) } else { self.store.todo_text(&file, &text) };
+                if self.kept(went).is_none() {
+                    self.pages.push((page, 0));
+                }
             }
             Text::List(id) => {
                 let went = self.store.name_list(id.as_deref(), &text);
@@ -492,7 +519,7 @@ impl Planner {
                 }
             }
             Act::Due(due) => {
-                if let Page::Write(Text::Todo(now)) = &mut self.pages.last_mut().expect("there is always a page").0 {
+                if let Page::Write(Text::Todo(now)) | Page::Ink(Text::Todo(now)) = &mut self.pages.last_mut().expect("there is always a page").0 {
                     *now = due;
                 }
             }
@@ -556,6 +583,23 @@ impl Planner {
                 }
             }
             Act::Save => self.save(),
+            Act::Swap => {
+                let (page, typed) = (&mut self.pages.last_mut().expect("there is always a page").0, self.store.root.join("typed"));
+                // The next new to-do begins the same way. If that cannot be kept, nothing is lost.
+                let _ = match page.clone() {
+                    Page::Ink(what) => {
+                        *page = Page::Write(what);
+                        store::write(&typed, b"", 0o600)
+                    }
+                    Page::Write(what) => {
+                        *page = Page::Ink(what);
+                        std::fs::remove_file(typed)
+                    }
+                    _ => Ok(()),
+                };
+            }
+            Act::Eraser => self.pad.rubs = !self.pad.rubs,
+            Act::Undo => self.pad.undo(),
             Act::Source(source) => {
                 let Some(file) = &source.file else { return };
                 // Asked again: it may have been locked since the page was drawn.
@@ -719,6 +763,7 @@ impl Planner {
                     }
                     parts.push(Part::Text(String::new(), SMALL));
                     parts.push(item("Text", if todo.text.is_empty() { "None" } else { "" }, Act::Open(Page::Write(Text::TodoText(file.clone())))));
+                    parts.push(item("Handwriting", if todo.picture.is_none() { "None" } else { "" }, Act::Open(Page::Ink(Text::TodoText(file.clone())))));
                 }
                 parts.push(item("Due", todo.due.map_or("No date".into(), |due| short(due, self.today)), Act::Open(Page::Date(Date::Due(file.clone()), todo.due.unwrap_or(self.today)))));
                 parts.push(item("List", self.list(&todo.list), Act::Open(Page::Put(file.clone()))));
@@ -845,7 +890,7 @@ impl Planner {
                 parts.extend(digest.source.as_ref().map(|source| self.from(source)));
                 parts.push(Part::Row(Item { label: "Added".into(), value: digest.made.map_or(String::new(), |made| stamp(made, self.today)), ..Item::default() }));
             }
-            Page::Calendar | Page::Write(_) | Page::Date(..) | Page::Time(..) => {}
+            Page::Calendar | Page::Write(_) | Page::Ink(_) | Page::Date(..) | Page::Time(..) => {}
         }
         Ok(parts)
     }
@@ -862,9 +907,11 @@ impl Planner {
     /// The bar's title, and at its right what can be done here.
     fn bar(&self) -> (String, Vec<(&'static str, Act)>) {
         let write = |what| Act::Open(Page::Write(what));
+        // A new to-do is begun as the last one was: with the pen, unless the keyboard was chosen.
+        let new = if self.store.root.join("typed").exists() { Page::Write } else { Page::Ink };
         // A new event is for the day that is looked at, or for today.
         let (title, right) = match self.page() {
-            Page::Todos => (self.view.as_ref().map_or("Planner", |list| self.list(list)), vec![("list-bullets", Act::Open(Page::Lists)), ("plus", write(Text::Todo(0)))]),
+            Page::Todos => (self.view.as_ref().map_or("Planner", |list| self.list(list)), vec![("list-bullets", Act::Open(Page::Lists)), ("plus", Act::Open(new(Text::Todo(0))))]),
             Page::Calendar => ("Planner", vec![("list-bullets", Act::Open(Page::Calendars)), ("plus", write(Text::Event(if self.month <= self.today && self.today < self.month + Months::new(1) { self.today } else { self.month })))]),
             Page::Digests => ("Planner", if self.store.digests.is_empty() { vec![] } else { vec![("export", Act::Export)] }),
             Page::Done => ("Done", vec![("trash", Act::Ask(Ask::Done))]),
@@ -880,7 +927,7 @@ impl Planner {
             Page::Feed(id) => ("Calendar", vec![("trash", Act::Ask(Ask::Feed(id.clone())))]),
             Page::Import => ("Calendar files", vec![]),
             Page::Digest(file) => ("Digest", vec![("trash", Act::Ask(Ask::Digest(file.clone())))]),
-            Page::Write(what) => (
+            Page::Write(what) | Page::Ink(what) => (
                 match what {
                     Text::Todo(_) => "New to-do",
                     Text::TodoText(_) => "To-do",
@@ -892,7 +939,17 @@ impl Planner {
                     Text::List(_) | Text::FeedName(_) => "Name",
                     Text::Note(_) => "Note",
                 },
-                vec![("check", Act::Save)],
+                match (self.page(), what) {
+                    (Page::Ink(_), what) => {
+                        let mut right = vec![(if self.pad.rubs { "!eraser" } else { "eraser" }, Act::Eraser), ("arrow-u-up-left", Act::Undo), ("check", Act::Save)];
+                        if let Text::Todo(_) = what {
+                            right.insert(2, ("keyboard", Act::Swap));
+                        }
+                        right
+                    }
+                    (_, Text::Todo(_)) => vec![("pen-nib", Act::Swap), ("check", Act::Save)],
+                    _ => vec![("check", Act::Save)],
+                },
             ),
             Page::Date(what, _) => (
                 match what {
@@ -915,7 +972,7 @@ impl Planner {
         self.hits.clear();
         self.sheets = 1;
         let (title, right) = self.bar();
-        let close = matches!(self.page(), Page::Write(_));
+        let close = matches!(self.page(), Page::Write(_) | Page::Ink(_));
         let places = kit::bar(c, &title, if close { "x" } else { "caret-left" }, &right.iter().map(|(icon, _)| *icon).collect::<Vec<_>>());
         self.hits.push((places.left, Act::Back));
         self.hits.extend(places.right.into_iter().zip(right).map(|(place, (_, act))| (place, act)));
@@ -930,6 +987,13 @@ impl Planner {
             Page::Date(what, month) => self.paint_days(c, what, month),
             Page::Time(file, begins) => self.paint_time(c, &file, begins),
             Page::Write(what) => self.paint_typing(c, &what),
+            page @ Page::Ink(_) => {
+                if let Page::Ink(Text::Todo(due)) = page {
+                    self.paint_dues(c, BAR + 28, due);
+                }
+                let sheet = sheet(&page, (w, h));
+                self.pad.show(c, sheet, Rect::new(0, 0, sheet.w, sheet.h));
+            }
             page => {
                 if let Page::Day(day) = page {
                     top = self.stepper(c, top, &long(day, self.today), day - Days::new(1), day + Days::new(1), (day != self.today).then_some(self.today));
@@ -1174,13 +1238,17 @@ impl Planner {
         Rect::new(8, c.height() - KEYS - 8, c.width() - 16, KEYS)
     }
 
+    fn paint_dues(&mut self, c: &mut Canvas, y: i32, due: usize) {
+        let boxes = kit::choice(c, Rect::new(MARGIN, y, c.width() - 2 * MARGIN, 118), &DUES, due, BODY);
+        self.hits.extend(boxes.into_iter().enumerate().map(|(n, place)| (place, Act::Due(n))));
+    }
+
     fn paint_typing(&mut self, c: &mut Canvas, what: &Text) {
         let place = Self::field_box(c);
         self.field.draw(c, place, true);
         let below = place.y + place.h;
         if let Text::Todo(due) = what {
-            let boxes = kit::choice(c, Rect::new(place.x, below + 36, place.w, 118), &DUES, *due, BODY);
-            self.hits.extend(boxes.into_iter().enumerate().map(|(n, place)| (place, Act::Due(n))));
+            self.paint_dues(c, below + 36, *due);
         }
         if let Text::Address = what {
             kit::note(c, below, "It begins with https. Whoever knows it can read the calendar, so it is not shown again.");
@@ -1236,6 +1304,13 @@ impl Planner {
             _ => self.act(Act::Sheet(if on { (sheet + 1).min(self.sheets - 1) } else { sheet.saturating_sub(1) })),
         }
     }
+}
+
+/// The paper of a page that is written on, on a screen of this size: all that is under the bar,
+/// or under the choice of the day.
+fn sheet(page: &Page, (w, h): (i32, i32)) -> Rect {
+    let top = if let Page::Ink(Text::Todo(_)) = page { BAR + 28 + 118 + 28 } else { BAR };
+    Rect::new(0, top, w, h - top)
 }
 
 fn months(from: NaiveDate, by: i32) -> NaiveDate {
@@ -1302,7 +1377,13 @@ impl App for Planner {
             _ if self.ask.is_some() => return,
             (Key::Escape, _) => self.act(Act::Back),
             (Key::Enter, Page::Write(_)) => self.act(Act::Save),
+            (Key::Enter, Page::Ink(_)) => self.act(Act::Save),
             (key, Page::Write(_)) => drop(self.field.key(key)),
+            // Who types wants the keyboard.
+            (Key::Char(_), Page::Ink(Text::Todo(_))) => {
+                self.act(Act::Swap);
+                self.field.key(key);
+            }
             (Key::PageDown | Key::Right | Key::Down, _) => self.turn(true),
             (Key::PageUp | Key::Left | Key::Up, _) => self.turn(false),
             _ => return,
@@ -1312,6 +1393,9 @@ impl App for Planner {
 
     fn release(&mut self, canvas: &mut Canvas, from: (i32, i32), to: (i32, i32), _held: Duration) {
         if std::mem::take(&mut self.typing) {
+            return;
+        }
+        if matches!(self.page(), Page::Ink(_)) && self.penned.is_some_and(|at| at.elapsed() < HAND) {
             return;
         }
         self.said.clear();
@@ -1330,9 +1414,37 @@ impl App for Planner {
         self.render(canvas);
     }
 
-    /// The pen's tip is one more finger. A pen that hovers is nothing at all.
+    /// Nowhere either while the pen is on a button: it may slide onto the paper from there.
+    fn ink(&self) -> Option<(Rect, i32)> {
+        (matches!(self.page(), Page::Ink(_)) && !self.pad.rubs && self.pen.is_none()).then(|| (sheet(self.page(), self.image.size()), NIB))
+    }
+
+    /// The pen's tip writes on the paper, if there is any, and is one more finger elsewhere. A
+    /// pen that hovers is nothing at all.
     fn pen(&mut self, canvas: &mut Canvas, event: Pen) {
+        let paper = sheet(self.page(), (canvas.width(), canvas.height()));
+        let on = |x: f64, y: f64| (x as i32 - paper.x, y as i32 - paper.y);
+        let went = match event {
+            // Also a tall letter that begins over the paper's edge, but not a button.
+            Pen::Down { x, y, eraser } if matches!(self.page(), Page::Ink(_)) && !self.hits.iter().any(|(place, _)| place.contains((x as i32, y as i32))) => {
+                if !self.said.is_empty() {
+                    self.said.clear();
+                    self.render(canvas);
+                }
+                self.pad.begin(eraser || self.pad.rubs);
+                self.pad.go(on(x, y))
+            }
+            Pen::Move { x, y } => self.pad.go(on(x, y)),
+            _ => None,
+        };
+        if let Some(part) = went {
+            self.pad.show(canvas, paper, part);
+        }
+        // The pen's own tap is not the hand's.
+        self.penned = None;
         match (event, self.pen) {
+            (Pen::Up, _) if self.pad.down => self.pad.down = false,
+            _ if self.pad.down => {}
             (Pen::Down { x, y, .. }, _) => {
                 let at = (x as i32, y as i32);
                 self.pen = Some((at, at));
@@ -1345,6 +1457,7 @@ impl App for Planner {
             }
             _ => {}
         }
+        self.penned = Some(Instant::now());
     }
 
     fn strip(&mut self, canvas: &mut Canvas, does: Does) {
