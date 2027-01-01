@@ -20,8 +20,11 @@ add() {
   apk add "$@"
 }
 if [ "$(cat $HAVE 2>/dev/null)" != "$PKGS" ]; then
-  # without a network the desktop of last time still does
-  if add $PKGS; then echo "$PKGS" > $HAVE; else command -v sway > /dev/null; fi
+  new() { add $PKGS && echo "$PKGS" > $HAVE; }
+  # The desktop of last time does not wait for what is new in the list, nor for a network to fetch it over.
+  if command -v sway > /dev/null; then
+    (for n in $(seq 60); do ip route | grep -q '^default' && break; sleep 1; done; new) &
+  else new; fi
 fi
 [ "${APP%% *}" != rnote ] || command -v rnote > /dev/null || add rnote
 # The compositor draws with the GPU (Mali-G52, driver panfrost): it turns every picture by a quarter for the panel,
