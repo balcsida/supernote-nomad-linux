@@ -115,7 +115,10 @@ for f in nomad/browser/firefox/*; do
   case $f in */prefs.js) to=lib/firefox-esr/browser/defaults/preferences/nomad.js ;; */nomad.cfg) to=lib/firefox-esr/nomad.cfg ;; *) to=share/nomad-browser/${f##*/} ;; esac
   install -m 644 $f $O/pack/usr/$to
 done
-about="Firefox for the Nomad's screen" name=browser; package $O/extra -I depends:firefox-esr
+# Alpine puts the ad blocker where its other Firefox looks.
+mkdir -p $O/pack/usr/lib/firefox-esr/browser/extensions
+ln -s ../../../firefox/browser/extensions/uBlock0@raymondhill.net.xpi $O/pack/usr/lib/firefox-esr/browser/extensions/
+about="Firefox for the Nomad's screen" name=browser; package $O/extra -I "depends:firefox-esr ublock-origin"
 # KOReader itself is too large for this image: nomad/koreader/pack.sh puts it on the cache partition. Its start
 # script and what makes it fit the tablet are ours and come with the image.
 cp nomad/koreader/koreader $O/rootfs/usr/local/bin/

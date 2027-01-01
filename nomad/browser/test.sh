@@ -13,12 +13,13 @@ if [ "$1" != inside ]; then
   exec $ENGINE run --rm $OPTIONS --cap-add ALL --memory 3G --volume "$PWD/nomad:/nomad:ro" --volume "$S:/shots" docker.io/library/alpine:3.25 sh /nomad/browser/test.sh inside
 fi
 sed -i s/https/http/ /etc/apk/repositories # the packages are signed; and some networks open https on its way
-apk add -q sway foot grim jq firefox-esr font-dejavu mesa-dri-gallium python3 > /dev/null 2>&1 || { echo "FAILED: the packages could not be installed"; exit 1; }
+apk add -q sway foot grim jq firefox-esr ublock-origin font-dejavu mesa-dri-gallium python3 > /dev/null 2>&1 || { echo "FAILED: the packages could not be installed"; exit 1; }
 # Everything where the package puts it (nomad/build.sh).
 E=/usr/lib/firefox-esr F=/nomad/browser/firefox
 [ -e /shots/keyboard ] || { apk add -q cargo > /dev/null && cargo build -q --release --locked --manifest-path /nomad/keyboard/Cargo.toml --target-dir /tmp/target && cp /tmp/target/release/keyboard /shots/; }
 install -m 755 /nomad/browser/browser /shots/keyboard /usr/bin/
 mkdir -p /usr/share/nomad-browser && cp $F/chrome.manifest $F/*.mjs $F/*.css /usr/share/nomad-browser/
+mkdir -p $E/browser/extensions && ln -s ../../../firefox/browser/extensions/uBlock0@raymondhill.net.xpi $E/browser/extensions/
 cp $F/nomad.cfg $E/; cp $F/prefs.js $E/browser/defaults/preferences/nomad.js
 echo 'pref("remote.prefs.recommended", false);' > $E/browser/defaults/preferences/zz-test.js # else the test protocol changes settings
 # The tablet's folders, and a stand-in for the screen driver's program.

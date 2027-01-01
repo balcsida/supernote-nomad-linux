@@ -82,8 +82,10 @@ class Mouse:
 
 def picture(name): subprocess.run(["grim", f"/shots/{name}.png"])
 
-PAGE = """<!doctype html><meta name=viewport content="width=device-width"><title>Test</title><style>body { background: #eee; color: #777 } header { position: sticky; top: 0; height: 40px; background: #ccc }</style>
-<header>Site</header><form onsubmit="document.title = 'Sent'; return false"><input id=text><input id=secret type=password><button>Send</button></form>""" + "".join(f"<p>Paragraph {n} of a long page, to see what a turn does with it." for n in range(200))
+PAGE = """<!doctype html><meta name=viewport content="width=device-width"><title>Test</title><style>body { background: #eee; color: #777 } header { position: sticky; top: 0; height: 40px; background: #ccc }
+@media all { .icon { mask: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg'><circle r='9'/></svg>"); background: #08f } }
+.sign::before { content: ""; --i: url(x.svg); mask: var(--i); background-color: currentColor } .fade { mask-image: linear-gradient(black, transparent); background: #08f }</style>
+<header>Site <i class=icon></i><i class=sign></i><i class=fade>fade</i></header><form onsubmit="document.title = 'Sent'; return false"><input id=text><input id=secret type=password><button>Send</button></form>""" + "".join(f"<p>Paragraph {n} of a long page, to see what a turn does with it." for n in range(200))
 open("/tmp/page.html", "w").write(PAGE); os.chmod("/tmp/page.html", 0o644)
 
 # Its way in: a workspace of its own, a user of its own.
@@ -98,6 +100,9 @@ LOOK = "const b = Services.prefs.getDefaultBranch(''), n = %s; return {32: () =>
 is_("every default holds", [name for name, value in defaults if firefox.window(LOOK % json.dumps(name)) != json.loads(value)], [])
 is_("the bar has a Close button, at its left", firefox.window("return document.querySelector('#nav-bar-customization-target').firstElementChild.id"), "nomad-close")
 is_("pages get black on white", firefox.page("const s = getComputedStyle(document.body); return [s.color, s.backgroundColor, matchMedia('(forced-colors: active)').matches]"), ["rgb(0, 0, 0)", "rgb(255, 255, 255)", True])
+
+is_("icons that are cut out with a mask are black, a fade is not", firefox.page("const c = (s, p) => getComputedStyle(document.querySelector(s), p).backgroundColor; return [c('.icon'), c('.sign', '::before'), c('.fade')]"), ["rgb(0, 0, 0)", "rgb(0, 0, 0)", "rgb(255, 255, 255)"])
+is_("the ad blocker is on", until(lambda: firefox.window("return WebExtensionPolicy.getByID('uBlock0@raymondhill.net')?.active")))
 
 # What keeps Firefox from scrolling with a real finger, which there is none of here. Its own menus do scroll.
 is_("a finger scrolls no page by itself", (firefox.page("return getComputedStyle(document.querySelector('p')).touchAction"), firefox.window("return getComputedStyle(document.documentElement).touchAction")), ("pinch-zoom", "auto"))
