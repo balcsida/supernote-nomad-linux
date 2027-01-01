@@ -1,0 +1,3 @@
+# Our own programs, from the project's newest release (dev/release.sh). Comes with the boot image, see /etc/inittab.
+# Its packages are signed with our key, keys/supernote-nomad-linux.pub.
+https://github.com/balcsida/supernote-nomad-linux/releases/latest/download/packages.adb
