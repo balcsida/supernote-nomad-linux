@@ -32,45 +32,21 @@ mkdir -p dl
 [ -s dl/alpine-minirootfs.tar.gz ] || curl -fsS -o dl/alpine-minirootfs.tar.gz https://dl-cdn.alpinelinux.org/alpine/v3.25/releases/aarch64/alpine-minirootfs-3.25.1-aarch64.tar.gz ||
   die "could not fetch Alpine's minirootfs for aarch64: put it at dl/alpine-minirootfs.tar.gz by hand"
 tar xzf dl/alpine-minirootfs.tar.gz -C $O/rootfs 2>/dev/null   # device nodes can't be made without root; devtmpfs provides them
-cp nomad/initramfs/init $O/rootfs/init
-mkdir -p $O/rootfs/usr/local/bin && cp nomad/initramfs/desktop nomad/initramfs/screen-driver nomad/initramfs/wifi nomad/initramfs/bluetooth nomad/initramfs/restart nomad/initramfs/ask-next-start nomad/initramfs/sleep-test $O/rootfs/usr/local/bin/
-cp nomad/initramfs/resolvconf $O/rootfs/sbin/
-# Wi-Fi has to work before the tablet can fetch packages by itself, so what it needs comes with the image:
-# iwd and what it depends on, and the table of each country's radio rules, unpacked from Alpine's package files.
-# shortcut: a fixed list with the dependencies written out and the versions pinned (Alpine removes old versions:
-# on a 404, take the current ones from its APKINDEX), and no entry in apk's database, so apk will not update
-# them. Let apk itself do it once the build can run it (qemu-user, or an Alpine container).
-mkdir -p dl/apk
-for p in community/iwd-3.12-r0 main/dbus-1.16.6-r0 main/dbus-libs-1.16.6-r0 main/libexpat-2.11.0-r0 main/readline-8.3.3-r1 \
+cp nomad/initramfs/init nomad/initramfs/install-system $O/rootfs/
+cp -r nomad/system $O/rootfs/   # what of the installed system's settings is ours
+mkdir -p $O/rootfs/usr/local/bin && cp nomad/initramfs/desktop nomad/initramfs/screen-driver nomad/initramfs/wifi nomad/initramfs/bluetooth nomad/initramfs/restart nomad/initramfs/ask-next-start nomad/initramfs/sleep-test nomad/initramfs/resolvconf $O/rootfs/usr/local/bin/
+# Wi-Fi has to work before the tablet can fetch packages by itself, so what it needs comes with the image, and OpenRC,
+# which runs the system: as Alpine's package files, which install-system installs at the first start (apk checks their
+# signatures then).
+# shortcut: a fixed list with the dependencies written out and the versions pinned (Alpine removes old versions: on a
+# 404, take the current ones from its APKINDEX). The installed system updates them like any other package.
+mkdir -p dl/apk $O/rootfs/apks
+for p in main/openrc-0.64.3-r1 main/openrc-user-0.64.3-r1 main/busybox-ifupdown-1.38.0-r13 main/libcap2-2.78-r1 community/iwd-3.12-r0 community/iwd-openrc-3.12-r0 \
+    main/dbus-1.16.6-r0 main/dbus-openrc-1.16.6-r0 main/dbus-libs-1.16.6-r0 main/libexpat-2.11.0-r0 main/readline-8.3.3-r1 \
     main/libncursesw-6.6_p20261114-r0 main/ncurses-terminfo-base-6.6_p20261114-r0 main/wireless-regdb-2025.10.07-r0; do
   f=dl/apk/${p#*/}.apk
   [ -s $f ] || curl -fsS -o $f https://dl-cdn.alpinelinux.org/alpine/v3.25/${p%%/*}/aarch64/${p#*/}.apk
-  tar xzf $f -C $O/rootfs --exclude='.SIGN.*' --exclude='.PKGINFO' --exclude='.pre-*' --exclude='.post-*' --exclude='.trigger' 2>/dev/null
-done
-# what dbus's install script would have done
-echo 'messagebus:x:101:101:messagebus:/dev/null:/sbin/nologin' >> $O/rootfs/etc/passwd; echo 'messagebus:x:101:messagebus' >> $O/rootfs/etc/group
-# Bluetooth, for keyboards: of BlueZ the daemon, its command line tool and its rules for D-Bus. The libraries it needs
-# besides those above lie in a folder of their own, where only it looks (LD_LIBRARY_PATH, in initramfs/bluetooth): the
-# desktop's image has its own of the same names, which would be hidden by ours. Not its file for being started by
-# D-Bus: `bluetooth` starts it. Pinned as above, and checked.
-rm -rf dl/bluez && mkdir -p dl/bluez $O/rootfs/usr/lib/bluetooth
-while read -r sum p; do
-  f=dl/apk/$p.apk
-  [ -s $f ] || curl -fsS -o $f https://dl-cdn.alpinelinux.org/alpine/v3.25/main/aarch64/$p.apk
-  echo "$sum  $f" | sha256sum -c --quiet
-  tar xzf $f -C dl/bluez 2>/dev/null
-done <<'APK'
-e3566cce7da4ffe5e67208fa1295b36294e1e05d8f815d0e4f3594e1101be2c5 bluez-5.88-r0
-d3ec88221047146884832095b62cce14815842b9b3ceb302626a182b6a2ac2e3 glib-2.90.2-r0
-2494e90c936d5902c33e938841f7211c6fcf2f1557e81e5aab633ae4cea7ebb9 libintl-1.0-r0
-7d05ae7554ef131759c854469af8229ee9ba23ce0cd6f382f1b91a1ec1781430 pcre2-10.49-r0
-db268daadcd30475e68d51360d1a77be58148eecbcf40fd698cbc2eac385061c eudev-libs-3.2.15-r1
-APK
-cp dl/bluez/usr/lib/bluetooth/bluetoothd $O/rootfs/usr/lib/bluetooth/
-cp dl/bluez/usr/bin/bluetoothctl $O/rootfs/usr/bin/
-cp dl/bluez/usr/share/dbus-1/system.d/bluetooth.conf $O/rootfs/usr/share/dbus-1/system.d/
-for l in libglib-2.0.so.0 libintl.so.8 libpcre2-8.so.0 libudev.so.1; do   # the file under the name that is asked for
-  cp -L "$(find dl/bluez -name $l | head -1)" $O/rootfs/usr/lib/bluetooth/$l
+  cp $f $O/rootfs/apks/
 done
 # The Wi-Fi chip's own firmware: Broadcom's files from the tablet's vendor partition, see fw/README.md; and that
 # of its Bluetooth half.

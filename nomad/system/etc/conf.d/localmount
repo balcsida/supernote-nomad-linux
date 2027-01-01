@@ -1,0 +1,4 @@
+# Comes with the boot image, see /etc/inittab.
+# Nothing is unmounted at a stop, as the system itself lies on the data partition: everything is ended (killprocs) and
+# the partitions are then made read-only (mount-ro), which leaves them as clean.
+no_umounts="/android:/cache:/lib/firmware/brcm:/lib/firmware/rockchip:/lib/modules:/run/koreader:/tmp:/usr/local"

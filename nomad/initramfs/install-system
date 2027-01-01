@@ -1,0 +1,18 @@
+#!/bin/sh
+# Installs the base of the system into a new folder:   install-system FOLDER
+# init runs it at the first start, without a network: the image runs on Alpine's base itself, so that is copied, and the
+# packages in /apks (OpenRC, and what Wi-Fi needs) are added. `desktop` fetches the rest later. All under another name
+# until it is whole, so an installation that was cut off begins anew.
+set -e -o pipefail
+rm -rf "$1.new"; mkdir -p "$1.new"; cd "$1.new"
+tar c -C / --exclude lib/modules --exclude lib/firmware --exclude usr/local bin etc home lib media mnt opt root sbin srv usr var | tar x
+mkdir -p android cache dev proc run sys tmp
+apk add --root . --no-network --repositories-file /dev/null /apks/*.apk
+# apk ties a package that was given as a file to that very file, and would never update it: by name instead
+sed -i '/></d' etc/apk/world; printf '%s\n' iwd openrc wireless-regdb >> etc/apk/world
+# Alpine's usual services would load every driver the device tree names, untested ones too: only these
+mkdir -p etc/runlevels/sysinit etc/runlevels/boot etc/runlevels/default etc/runlevels/shutdown
+ln -s /etc/init.d/devfs etc/runlevels/sysinit/
+ln -s /etc/init.d/local etc/runlevels/default/
+ln -s /etc/init.d/killprocs /etc/init.d/savecache /etc/init.d/mount-ro etc/runlevels/shutdown/
+sync; mv "$1.new" "$1"

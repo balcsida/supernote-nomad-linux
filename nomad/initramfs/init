@@ -1,7 +1,7 @@
 #!/bin/sh
-# Test init for the first boots of a mainline kernel on the Supernote Nomad.
-# Nobody can see the screen yet, so it reports through the cache partition (which Android mounts at /cache)
-# and through USB (a serial shell and a network shell), then reboots by itself, which lands in Android again.
+# The image's own init: loads the drivers, asks "Linux or Android", and hands over to the system that is installed on
+# the data partition (start_system). It reports through the cache partition (which Android mounts at /cache) and through
+# USB (a serial shell and a network shell). If there is nothing to hand over to, it restarts, which lands in Android.
 export PATH=/usr/local/bin:/sbin:/bin:/usr/sbin:/usr/bin
 mount -t proc proc /proc
 mount -t sysfs sysfs /sys
@@ -59,6 +59,23 @@ save() {   # write the current state; called repeatedly, so a later hang still l
 await() {
   n=0
   until eval "$1" 2>/dev/null; do n=$((n + 1)); [ $n -gt $((${2:-30} * 5)) ] && { echo "nomad: gave up waiting for: $1" > /dev/kmsg; return 1; }; sleep 0.02; done
+}
+
+# The system: Alpine Linux in a folder of its own on Android's data partition (/data/linux there), run by OpenRC. What
+# is installed in it with apk stays. The kernel's modules, the chips' firmware and our own programs are not in it: they
+# belong together and come with this image, which shows them there. /install-system puts it there at the first start.
+SYSTEM=/android/linux
+# Ends everything that was started here and goes on as the system's own init. If that cannot be run, the kernel gives
+# up and restarts the tablet, with Android.
+start_system() {
+  cp -a /system/. $SYSTEM/   # its settings that are ours, always those of this image
+  mkdir -p /new && mount --bind $SYSTEM /new && cd /new || return
+  kill -9 -1
+  for d in usr/local lib/modules lib/firmware/brcm lib/firmware/rockchip; do mkdir -p $d; mount --bind /$d $d; done
+  for d in usr/local lib/modules; do mount -o remount,bind,ro $d; done   # not to be changed: a restart would undo it
+  for d in android cache proc sys dev; do mount --move /$d $d; done
+  mount -t tmpfs tmpfs tmp
+  mount --move . / && exec chroot . /sbin/init
 }
 
 # USB gadget: a serial port (shell on it) and a network card (shell on 172.16.42.1 port 2323)
@@ -148,11 +165,6 @@ if [ -e /dev/fb0 ] && [ $SCREEN = rockchip_ebc ]; then   # the C driver: a page 
 fi
 echo "nomad: screen and input are up" > /dev/kmsg
 save "after loading the screen modules" & SAVED=$!
-# Wi-Fi, in the background: nothing above waits for it. The file is the switch to keep the radio off.
-[ -e "$L/wifi-off" ] || [ "$(NOMAD_STATE=$L/settings settings get wifi)" = off ] || wifi > /tmp/wifi.log 2>&1 &
-# Bluetooth the same way, once it was switched on in Settings. Not with $L/by-hand (see above), and not if the last
-# start with it never got to its end.
-[ "$(NOMAD_STATE=$L/settings settings get bluetooth)" != on ] || [ -e "$L/by-hand" ] || [ -e "$L/bluetooth/starting" ] || bluetooth > /tmp/bluetooth.log 2>&1 &
 
 # The question at power-on: Linux or Android (nomad/bootmenu). What was chosen last time starts by itself
 # after 5 s. Without a screen nobody can answer, and the test behaviour below stands.
@@ -162,60 +174,29 @@ if [ -e /dev/fb0 ] && command -v bootmenu > /dev/null; then
   if [ "$OS" != linux ]; then   # a plain restart: the boot control block was cleared above, so the bootloader starts Android
     wait $SAVED; save "before Android"; umount /cache; reboot -f
   fi
-  touch /tmp/stay
+  echo "nomad: $OS chosen" > /dev/kmsg
   # Android's own storage, for writing: notebooks and documents are the same files in both systems (the desktop
-  # takes the folder if it is there). Android's kernel is far older than this one, so the file system is left the way
-  # a clean stop leaves it as soon as can be: its state is written down every 5 s, not every minute, and `restart`
-  # lets go of it. What is made here belongs to root and has no label of Android's; Android's side puts that right
-  # at its start (dev/android-boot-menu.sh).
+  # takes the folder if it is there), and our system lies there too. Android's kernel is far older than this one, so the
+  # file system is left the way a clean stop leaves it as soon as can be: its state is written down every 5 s, not
+  # every minute, and a restart lets go of it. What is made here belongs to root and has no label of Android's;
+  # Android's side puts that right at its start (dev/android-boot-menu.sh).
   for u in /sys/class/block/*/uevent; do grep -q '^PARTNAME=userdata$' "$u" && U=$(basename "$(dirname "$u")"); done
   if [ -n "$U" ] && mkdir -p /android && mount -t f2fs -o rw,noatime /dev/$U /android; then
     echo 5 > /sys/fs/f2fs/$U/cp_interval
     echo "nomad: Android's storage is shared" > /dev/kmsg
+    wait $SAVED
+    [ -d $SYSTEM ] || { echo "nomad: installing the system" > /dev/kmsg; /install-system $SYSTEM > ${L:-/tmp}/install.log 2>&1; }
+    [ -d $SYSTEM ] && start_system
   fi
-  # This image got as far as asking, so a restart may come back to it: its checksum is what `restart` here and
-  # dev/android-boot-menu.sh on Android's side compare the recovery partition with before they send the bootloader to it.
-  [ -n "$L" ] && [ -n "$R" ] && (sha256sum < $R | cut -c1-64 > $L/boot-menu-image.new && mv $L/boot-menu-image.new $L/boot-menu-image) &
-  # The desktop, at once from what is kept on the tablet. A first start has nothing kept and fetches it: over a
-  # network that iwd knows (it joins about half a minute after power-on), else the screen asks for one. The screen
-  # asks again for as long as there is no desktop. Then one full redraw: the menu's black box otherwise stays on
-  # the page as a shadow.
-  echo "nomad: $OS chosen" > /dev/kmsg
-  (if ! [ -s $L/desktop.sqfs ] && ! ls $L/apk/*.apk > /dev/null 2>&1; then
-     for n in $(seq 15); do timeout 2 iwctl station wlan0 show > /dev/null 2>&1 && break; sleep 1; done
-     if ls $L/iwd 2>/dev/null | grep -qE '\.(psk|open)$'; then
-       for n in $(seq 30); do ip route | grep -q '^default' && break; sleep 1; done
-     fi
-     NOMAD_STATE=$L/settings settings first
-   fi
-   desktop > /tmp/desktop.log 2>&1
-   until command -v sway > /dev/null; do
-     sleep 3; NOMAD_STATE=$L/settings settings first again; desktop >> /tmp/desktop.log 2>&1
-   done
-   echo "nomad: desktop started" > /dev/kmsg; sleep 3; ebc-refresh
-   # A good start: from now on every next one asks again, after a forced restart or an empty battery too. Before
-   # this point the bootloader is left with Android, the way out of an image that does not get here.
-   sleep 30; pgrep -x sway > /dev/null && ask-next-start) &
-  # Sleep: after a short press of the power key, when the cover closes, and after the minutes chosen in Settings
-  # (nomad/sleepd). The deep kind; the light one if the file asks for it or the firmware did not take its settings.
-  if ! [ -e "$L/by-hand" ]; then
-    # With the file ultra-sleep it is the firmware's deepest sleep, "ultra", instead of the ordinary deep one.
-    [ -e "$L/light-sleep" ] || load rockchip_pm_rs $([ -e "$L/ultra-sleep" ] && echo ultra=1)
-    if [ -d /sys/module/rockchip_pm_rs ]; then
-      echo deep > /sys/power/mem_sleep; sleepd --mem > /tmp/sleepd.log 2>&1 &
-    else
-      sleepd > /tmp/sleepd.log 2>&1 &
-    fi
-  fi
-  # The clock in the power chip gives the time at the start (it is Android's too, and is only read here); the
-  # network puts it right whenever that is there.
-  (for n in $(seq 120); do ip route | grep -q '^default' && break; sleep 1; done; ntpd -n -q -p pool.ntp.org > /dev/null 2>&1) &
+  # Only without the system does it get here. The bootloader was left with Android above.
+  echo "nomad: no system to start" > /dev/kmsg
+  printf '\n\n   Linux could not be started. Android starts in 3 minutes.\n' > /dev/tty0
 fi
 
-# Without Linux chosen (no screen, so no menu): stay up for 3 minutes ("touch /tmp/stay" from a shell keeps it up),
-# saving the log every 30 s: but not once somebody uses the tablet, whose storage would be written to all day
+# No system, or no screen to ask on: stay up for 3 minutes ("touch /tmp/stay" from a shell keeps it up), saving the
+# log every 30 s
 t=0
-while [ $t -lt 180 ] || [ "$OS" = linux ] || [ -e /tmp/stay ]; do
+while [ $t -lt 180 ] || [ -e /tmp/stay ]; do
   sleep 10; t=$((t + 10))
   [ $((t % 30)) -eq 0 ] && [ ! -e /tmp/stay ] && save "after $t s"
 done

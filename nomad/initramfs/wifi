@@ -1,10 +1,9 @@
 #!/bin/sh
-# Starts Wi-Fi: the chip's driver, then iwd, which joins the networks it knows and gets an address for itself.
-# init runs it at boot, unless the file /cache/mainline/wifi-off exists.
+# Starts Wi-Fi: the chip's driver, then iwd, which joins the networks it knows and gets an address for itself. Done
+# twice it does nothing. It runs at every start (local.d/nomad.start), unless the file /cache/mainline/wifi-off exists.
 #   iwctl station wlan0 scan; iwctl station wlan0 get-networks        what is in the air
 #   iwctl --passphrase PASSWORD station wlan0 connect NAME            join; needed once per network
 #   iwctl station wlan0 show                                          how it stands
-# iwd keeps the networks it has joined, with their passwords, in /cache/mainline/iwd (readable by root only).
 # The chip has no address of its own stored: Android takes the one the bootloader passes on, and so do we. It goes
 # into the settings the driver hands the chip at each start: there is one after every deep sleep.
 MAC=$(tr ' ' '\n' < /proc/cmdline | sed -n 's/^androidboot.productwifimac=//p')
@@ -13,16 +12,9 @@ modprobe brcmfmac
 for i in $(seq 50); do [ -e /sys/class/net/wlan0 ] && break; sleep 0.2; done
 [ -e /sys/class/net/wlan0 ] || { echo "wifi: no wlan0; see dmesg | grep -iE 'brcmf|mmc1'" >&2; exit 1; }
 mkdir -p /etc/iwd
-# The D-Bus daemon, once for iwd and BlueZ: `bluetooth` does the same, maybe at the same moment.
-(flock 9; mkdir -p /run/dbus; dbus-uuidgen --ensure; pgrep -x dbus-daemon > /dev/null || dbus-daemon --system 9>&-) 9> /run/dbus.lock
-# shortcut: iwd's own address handling, and our four-line /sbin/resolvconf for the name servers it is given
+# shortcut: iwd's own address handling, and our four-line resolvconf for the name servers it is given
 # WPA3 needs our change to the driver (patches-7.4/brcmfmac-wpa3.patch): without it iwd waits forever.
 # No remembered WPA3 logins: the chip loses its half of them in deep sleep, and iwd then waits for it forever.
 printf '[General]\nEnableNetworkConfiguration=true\nDisablePMKSA=true\n[Network]\nNameResolvingService=resolvconf\n' > /etc/iwd/main.conf
-if mountpoint -q /cache; then mkdir -p /cache/mainline/iwd && export STATE_DIRECTORY=/cache/mainline/iwd; fi
-# iwd died once, on 2026-12-31, just after it had joined again after a deep sleep; not seen in the 25 or so sleeps
-# around it. So it is started again when it dies, and the kernel log then says where (of any program that crashes).
-echo 1 > /proc/sys/kernel/print-fatal-signals
-until pgrep -x iwd > /dev/null || /usr/libexec/iwd >> /tmp/iwd.log 2>&1; do
-  echo "wifi: iwd ended by itself, starting it again" > /dev/kmsg; sleep 1
-done > /dev/null 2>&1 < /dev/null &
+mkdir -p /cache/mainline/iwd
+rc-service iwd start   # Alpine's own service, set up in conf.d/iwd

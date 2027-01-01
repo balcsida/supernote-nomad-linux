@@ -1,0 +1,12 @@
+# The files of ours in /etc (this one, and in conf.d and local.d those that say so) come with
+# the boot image, which puts them here at every start: a change made on the tablet does not last.
+::sysinit:/sbin/openrc sysinit
+::sysinit:/sbin/openrc boot
+# Not waited for: the shells below are there even if something in it hangs.
+::once:/sbin/openrc default
+# Root shells over USB, without a password: on the serial port, and on port 2323 of the cable's own address, never on
+# Wi-Fi. -lk: one shell per connection, so a stuck one blocks nobody.
+ttyGS0::respawn:-/bin/sh
+::respawn:/usr/bin/nc -lk -s 172.16.42.1 -p 2323 -e /bin/sh -l
+::ctrlaltdel:/sbin/reboot
+::shutdown:/sbin/openrc shutdown
