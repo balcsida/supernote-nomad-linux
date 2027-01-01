@@ -34,7 +34,7 @@ mkdir -p dl
 tar xzf dl/alpine-minirootfs.tar.gz -C $O/rootfs 2>/dev/null   # device nodes can't be made without root; devtmpfs provides them
 cp nomad/initramfs/init nomad/initramfs/install-system $O/rootfs/
 cp -r nomad/system $O/rootfs/   # what of the installed system's settings is ours
-mkdir -p $O/rootfs/usr/local/bin && cp nomad/initramfs/desktop nomad/initramfs/screen-driver nomad/initramfs/wifi nomad/initramfs/bluetooth nomad/initramfs/restart nomad/initramfs/upgrade nomad/initramfs/ask-next-start nomad/initramfs/sleep-test nomad/initramfs/resolvconf $O/rootfs/usr/local/bin/
+mkdir -p $O/rootfs/usr/local/bin && cp nomad/initramfs/desktop nomad/initramfs/screen-driver nomad/initramfs/wifi nomad/initramfs/bluetooth nomad/initramfs/restart nomad/initramfs/upgrade nomad/initramfs/ask-next-start nomad/initramfs/charging-light nomad/initramfs/sleep-test nomad/initramfs/resolvconf $O/rootfs/usr/local/bin/
 # Wi-Fi has to work before the tablet can fetch packages by itself, so what it needs comes with the image, and OpenRC,
 # which runs the system: as Alpine's package files, which install-system installs at the first start (apk checks their
 # signatures then).

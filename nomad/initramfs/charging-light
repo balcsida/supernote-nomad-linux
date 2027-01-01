@@ -1,0 +1,27 @@
+#!/bin/sh
+# The two charging lights. Both breathe while the battery charges; with a cable in and nothing to charge (the battery
+# is full, or held at the charge limit) one is lit steadily; without a cable both are dark. udev runs this whenever the
+# battery has something new to say (the rule is in "desktop"). It only tells the kernel what to do and does not stay.
+cd "/sys/class/leds/green:charging" || exit 1
+P=/sys/class/power_supply
+MAX=$(cat max_brightness) QUARTER=$(($(cat max_brightness) / 4))   # a quarter is as bright as they get
+if [ "$(cat $P/rk817-battery/status)" = Charging ]; then
+  grep -q '\[pattern\]' trigger && exit   # they breathe already, and a new percent must not start the breath anew
+  # One breath of Apple's sleep light, five seconds long, as measured in avital.ca/notes/a-closer-look-at-apples-breathing-light:
+  # half a Gaussian up, a wider one down. In steps of 25 ms; each is given twice, the second time for 0 ms, or the kernel
+  # would blend from one step to the next, and that only every 50 ms.
+  BREATH=$(awk -v max=$MAX 'BEGIN {
+    for (i = 0; i < 200; i++) {
+      x = i * 0.025 - 2.47; s = x < 0 ? 0.53 : 0.75
+      b = int(max * exp(-x * x / (2 * s * s)) + 0.5)
+      printf "%d 25 %d 0 ", b, b
+    }
+  }')
+  echo pattern > trigger
+  echo "$QUARTER $QUARTER" > multi_intensity
+  echo "$BREATH" > hr_pattern   # with echo: the kernel needs all of it in one write
+else
+  echo none > trigger
+  echo "0 $QUARTER" > multi_intensity
+  if [ "$(cat $P/rk817-charger/online)" = 1 ]; then echo $MAX > brightness; else echo 0 > brightness; fi
+fi

@@ -17,6 +17,7 @@ details and the reasons in its comments.
 | Power chip | Rockchip RK817 on I2C bus 0, address 0x20: rails, charger, battery gauge, clock | `rk817_rs` (Rust) | level, state, a charge limit, clock and power key work; rails are not driven |
 | CPU regulator | Silergy SYR827 on I2C bus 0, address 0x41 | mainline `fan53555` | works |
 | Battery | 2700 mAh, charged to 4.4 V | | |
+| Lights | Three green LEDs on GPIO2 C0, B7 and C1, on or off only | mainline `pwm-gpio` and `leds-pwm-multicolor`, which dim the two charging lights in software (`/sys/class/leds/green:charging`); `leds-gpio` for the third | `charging-light` chooses what the two show; dark in sleep. The third (`/sys/class/leds/green:status`) has no job yet |
 | Wi-Fi and Bluetooth | AP6256 module (Broadcom BCM43456) on SDIO | mainline `brcmfmac` with the tablet's own firmware | Wi-Fi works with WPA2 and WPA3, at 50 MHz bus speed; Bluetooth starts when it is switched on in Settings |
 | Graphics | Mali-G52 | mainline `panfrost` | works |
 | Turn sensor | MEMSIC MXC6655XA accelerometer on I2C bus 4, address 0x15 | none; `autorotate` reads it from userspace | works |

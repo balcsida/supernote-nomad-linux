@@ -51,6 +51,7 @@ The programs have their own, longer lists next to the stock software's features:
 | | State | Notes |
 |---|---|---|
 | Battery level and charging state | works | |
+| Charging lights | works | two green lights breathe while charging, one is lit steadily when the battery is full or held at 80 %, none without a cable or asleep. The breathing was started by hand, not watched during a real charge yet |
 | Stop charging at 80 % | works | not watched over a whole discharge and recharge yet |
 | Wi-Fi, WPA2 | works | |
 | Wi-Fi, WPA3 | works | with a change to the driver; tested against one access point, not while roaming; after a deep sleep it logs in from scratch |
