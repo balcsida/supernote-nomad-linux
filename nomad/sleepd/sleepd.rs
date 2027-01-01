@@ -10,7 +10,8 @@
 //! storage out (`sync`) and then `freeze` to /sys/power/state: the light sleep, in which Linux
 //! itself idles. With `--mem` it writes `mem`, the kind chosen in /sys/power/mem_sleep, and
 //! afterwards takes the USB connection off and on again: after the deep sleep the computer sees
-//! the tablet but gets no answer; and starts Bluetooth anew if it was on. The
+//! the tablet but gets no answer; and starts Bluetooth anew if it was on. While a charger is
+//! plugged in it is the light sleep with `--mem` too: there is no battery to save then. The
 //! picture for a sleeping tablet is the screen driver's business: it shows it when the kernel
 //! announces the sleep, and the page again after it.
 //!
@@ -24,6 +25,9 @@
 //! - the key inside a closed cover: the kernel wakes the tablet, and two seconds later it sleeps
 //!   again unless the cover has opened. If a sleep fails with the cover closed it is tried again,
 //!   after twice as long each time (up to four minutes);
+//! - the charger is pulled out of a sleeping tablet: the power chip's driver wakes it from the
+//!   light sleep, and two seconds later it sleeps again, now deep. The key pressed before that
+//!   keeps it awake;
 //! - the cover's state when this starts decides nothing: only a cover seen closing sends the
 //!   tablet to sleep (a tablet started inside its cover stays awake);
 //! - a key pressed, or the cover moved, while the tablet is on its way to sleep calls the sleep
@@ -53,12 +57,15 @@ use std::{
 const LONG_MS: u64 = 1500;
 /// After a sleep, a key going down within this time belongs to the waking.
 const QUIET_MS: u64 = 1000;
-/// Woken inside a closed cover, the tablet sleeps again after this; twice as long after each
-/// sleep that failed, up to 2^7 times.
+/// Woken inside a closed cover, or by the charger being pulled, the tablet sleeps again after
+/// this; twice as long after each sleep that failed, up to 2^7 times.
 const AGAIN_MS: u64 = 2000;
 /// What the program in front gets to save its things after KEY_SLEEP.
 // shortcut: a time, not an answer. A program that needs longer ends its work after the waking.
 const SAVE_MS: u64 = 150;
+/// What the power chip's driver gets after a light sleep to see whether the charger is still there.
+// shortcut: a time, not an answer; its look takes a few milliseconds.
+const LOOK_MS: u64 = 200;
 /// How often to look for new input devices and at Settings' file.
 const SCAN_MS: u64 = 5000;
 
@@ -73,6 +80,8 @@ enum Input {
     Used,
     /// A sleep is over (true), or did not happen.
     Slept(bool),
+    /// A sleep is over because the charger was pulled.
+    Pulled,
     /// Time has passed.
     Tick,
 }
@@ -85,8 +94,10 @@ struct Policy {
     pressed: Option<u64>,
     /// Until when a key going down belongs to the waking.
     quiet: u64,
-    /// When to sleep again because the cover is still closed.
+    /// When to sleep again because the cover is still closed, or nobody asked for the waking.
     again: Option<u64>,
+    /// Awake only because the charger was pulled.
+    pulled: bool,
     /// Sleeps in a row that failed.
     failed: u32,
     /// When the tablet was last used.
@@ -100,21 +111,25 @@ impl Policy {
         match input {
             Input::Key(true) => {
                 self.used = now;
-                self.pressed = (!self.closed && now >= self.quiet).then_some(now);
+                self.pressed = (!self.closed && !self.pulled && now >= self.quiet).then_some(now);
+                if !self.closed {
+                    (self.pulled, self.again) = (false, None);
+                }
             }
             Input::Key(false) => {
                 self.used = now;
                 return self.pressed.take().is_some_and(|down| now - down < LONG_MS);
             }
             Input::Lid(closed) => {
-                (self.closed, self.pressed, self.again, self.used) = (closed, None, None, now);
+                (self.closed, self.pressed, self.again, self.pulled, self.used) = (closed, None, None, false, now);
                 return closed;
             }
             Input::Used => self.used = now,
-            Input::Slept(slept) => {
-                self.failed = if slept { 0 } else { self.failed + 1 };
+            Input::Slept(_) | Input::Pulled => {
+                self.failed = if input == Input::Slept(false) { self.failed + 1 } else { 0 };
+                self.pulled = input == Input::Pulled || self.pulled && self.failed > 0;
                 (self.pressed, self.quiet, self.used) = (None, now + QUIET_MS, now);
-                self.again = self.closed.then(|| now + (AGAIN_MS << self.failed.min(7)));
+                self.again = (self.closed || self.pulled).then(|| now + (AGAIN_MS << self.failed.min(7)));
             }
             Input::Tick => {
                 if self.again.is_some_and(|at| now >= at) || auto.is_some_and(|auto| now - self.used >= auto) {
@@ -138,10 +153,15 @@ fn auto_sleep(settings: &str) -> Option<u64> {
     (minutes > 0).then(|| minutes.saturating_mul(60_000))
 }
 
-/// Whether the tablet is to stay awake now: `awake_plugged=on` in Settings' file, and `online`, the
-/// charger's file of that name, says that it is plugged in.
-fn stays_awake(settings: &str, online: &str) -> bool {
-    settings.lines().any(|line| line.trim() == "awake_plugged=on") && online.trim() == "1"
+/// Whether the tablet is to stay awake now: `awake_plugged=on` in Settings' file, and a charger is
+/// plugged in.
+fn stays_awake(settings: &str, plugged: bool) -> bool {
+    plugged && settings.lines().any(|line| line.trim() == "awake_plugged=on")
+}
+
+/// Whether a charger is plugged in.
+fn plugged() -> bool {
+    fs::read_to_string("/sys/class/power_supply/rk817-charger/online").is_ok_and(|online| online.trim() == "1")
 }
 
 const EV_KEY: u16 = 1;
@@ -253,16 +273,18 @@ fn wakeup_count() -> Option<String> {
     receive.recv_timeout(Duration::from_secs(2)).ok()?.ok()
 }
 
-/// Sleeps, and comes back when the tablet is awake again; false if it did not sleep.
-fn sleep(state: &str, devices: &[(String, File)]) -> bool {
+/// Sleeps, and comes back when the tablet is awake again, with what `Policy` is to hear of it.
+fn sleep(state: &str, devices: &[(String, File)]) -> Input {
     if Path::new("/tmp/awake").exists() {
         eprintln!("sleepd: would sleep now, but /tmp/awake exists");
-        return false;
+        return Input::Slept(false);
     }
     let Some(count) = wakeup_count() else {
         eprintln!("sleepd: something holds the tablet awake (see /sys/kernel/debug/wakeup_sources)");
-        return false;
+        return Input::Slept(false);
     };
+    let charging = plugged();
+    let state = if charging { "freeze" } else { state };
     press(devices, KEY_SLEEP);
     thread::sleep(Duration::from_millis(SAVE_MS));
     let slept = suspend(state, &count);
@@ -271,7 +293,13 @@ fn sleep(state: &str, devices: &[(String, File)]) -> bool {
         thread::spawn(replug);
         thread::spawn(bluetooth_again);
     }
-    slept
+    if slept && charging {
+        thread::sleep(Duration::from_millis(LOOK_MS));
+        if !plugged() {
+            return Input::Pulled;
+        }
+    }
+    Input::Slept(slept)
 }
 
 /// Does what pulling the USB cable and putting it back does.
@@ -329,11 +357,10 @@ fn main() {
     loop {
         if scanned.map_or(true, |at| now() - at >= SCAN_MS) {
             scan(&mut devices, &mut policy);
-            let read = |file: &str| fs::read_to_string(file).unwrap_or_default();
-            let settings = read("/cache/mainline/settings/settings.txt");
+            let settings = fs::read_to_string("/cache/mainline/settings/settings.txt").unwrap_or_default();
             auto = auto_sleep(&settings);
             // Counts as use, so the minutes start anew when the charger is pulled.
-            if stays_awake(&settings, &read("/sys/class/power_supply/rk817-charger/online")) {
+            if stays_awake(&settings, plugged()) {
                 policy.step(now(), Input::Used, auto);
             }
             scanned = Some(now());
@@ -359,8 +386,8 @@ fn main() {
         devices.retain(|(_, device)| !gone.contains(&device.as_raw_fd()));
         to_sleep |= policy.step(now(), Input::Tick, auto);
         if to_sleep {
-            let slept = sleep(state, &devices);
-            policy.step(now(), Input::Slept(slept), auto);
+            let over = sleep(state, &devices);
+            policy.step(now(), over, auto);
         }
     }
 }
@@ -488,9 +515,37 @@ mod tests {
     #[test]
     fn awake_on_the_charger_only_if_chosen() {
         let on = "auto_sleep=5\nawake_plugged=on\n";
-        assert!(stays_awake(on, "1\n"));
-        assert!(!stays_awake(on, "0\n") && !stays_awake(on, ""));
-        assert!(!stays_awake("auto_sleep=5\n", "1\n") && !stays_awake("awake_plugged=off\n", "1\n"));
+        assert!(stays_awake(on, true) && !stays_awake(on, false));
+        assert!(!stays_awake("auto_sleep=5\n", true) && !stays_awake("awake_plugged=off\n", true));
+    }
+
+    #[test]
+    fn the_charger_pulled_from_a_sleeping_tablet() {
+        let asleep = || {
+            let mut policy = Policy::default();
+            assert!(!policy.step(0, Input::Key(true), None) && policy.step(100, Input::Key(false), None));
+            assert!(!policy.step(200, Input::Pulled, None));
+            policy
+        };
+        // It sleeps again by itself, also after a sleep that failed, and then only once.
+        let mut policy = asleep();
+        assert!(!policy.step(199 + AGAIN_MS, Input::Tick, None) && policy.step(200 + AGAIN_MS, Input::Tick, None));
+        policy.step(3000, Input::Slept(false), None);
+        assert_eq!(policy.due(None), Some(3000 + 2 * AGAIN_MS));
+        assert!(policy.step(3000 + 2 * AGAIN_MS, Input::Tick, None));
+        policy.step(8000, Input::Slept(true), None);
+        assert_eq!(policy.due(None), None);
+        // The key before that wakes: no sleep at its release, and none later.
+        let mut policy = asleep();
+        assert_eq!(run(&mut policy, &[(1500, Input::Key(true)), (1600, Input::Key(false)), (60_000, Input::Tick)]), []);
+        // Inside a closed cover the key changes nothing; opening the cover does.
+        let mut policy = Policy::default();
+        assert!(policy.step(0, Input::Lid(true), None));
+        policy.step(100, Input::Pulled, None);
+        policy.step(200, Input::Key(true), None);
+        assert_eq!(policy.due(None), Some(100 + AGAIN_MS));
+        policy.step(300, Input::Lid(false), None);
+        assert_eq!(policy.due(None), None);
     }
 
     #[test]

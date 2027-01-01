@@ -1,0 +1,56 @@
+# Builds the boot image. Without the Wi-Fi and Bluetooth firmware, which is not ours to share: what a public
+# repository builds, anybody can download. nomad/add-firmware.sh puts it in afterwards (docs/building.md).
+name: image
+on:
+  push:
+    paths: [nomad/**, '!nomad/**.md', '!nomad/add-firmware.sh', tools/**, .github/workflows/image.yml]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: image-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  image:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    container:
+      image: archlinux:base-devel
+      options: --privileged # build.sh makes the packages in a namespace of their own (unshare)
+    env:
+      CCACHE_DIR: /var/cache/ccache
+      CCACHE_MAXSIZE: 2G
+      CARGO_HOME: /var/cache/cargo
+    steps:
+      - name: Install the tools
+        run: |
+          pacman -Syu --noconfirm --needed git clang lld llvm ccache rustup rust-bindgen android-tools cpio lz4 kmod bc python
+          rustup toolchain install 1.99.0 --profile minimal --component rust-src --target aarch64-unknown-linux-musl
+          rustup default 1.99.0
+          echo /usr/lib/ccache/bin >> "$GITHUB_PATH" # its clang and gcc go through ccache
+          echo "TOOLS=$( (clang --version; rustc --version) | sha256sum | cut -c1-12)" >> "$GITHUB_ENV"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # What the kernel's C files and the programs' libraries were compiled to. Our own code is always compiled.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            /var/cache/ccache
+            /var/cache/cargo/registry
+            nomad/*/target
+          key: image-${{ env.TOOLS }}-${{ hashFiles('nomad/patches-7.4/**', 'nomad/nomad.config', 'nomad/*/Cargo.lock') }}
+          restore-keys: image-${{ env.TOOLS }}-
+      - name: Fetch the kernel
+        run: git clone -q --depth 1 --branch v7.4 https://github.com/torvalds/linux.git linux-7.4
+      - name: Build
+        run: |
+          ccache -z
+          NO_FIRMWARE=1 sh nomad/build.sh
+          ccache -s
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: image-without-firmware
+          path: out-7.4/nomad-recovery.img
+          compression-level: 0 # packed already
+          if-no-files-found: error

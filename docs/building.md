@@ -69,6 +69,17 @@ bytes as the stock recovery image had, so the image has to stay below that. Mine
 
 The folders it makes (`build-7.4/`, `out-7.4/`, `dl/`, the crates' `target/`) are in `.gitignore`.
 
+## Built by GitHub
+
+`.github/workflows/image.yml` builds the image at every push that changes it. What a public repository builds anybody can
+download, so that image has no Wi-Fi and Bluetooth firmware (`NO_FIRMWARE=1`). Download it, then put in the firmware
+from `fw/brcm/`. This needs `mkbootimg`, `unpack_bootimg`, `cpio` and `lz4`:
+
+```sh
+gh run download -n image-without-firmware
+sh nomad/add-firmware.sh nomad-recovery.img nomad-recovery-complete.img
+```
+
 ## Two things that do not fit into the image
 
 Both go to the tablet's cache partition over USB, with Linux running (`dev/testnet.sh` first). Without them the

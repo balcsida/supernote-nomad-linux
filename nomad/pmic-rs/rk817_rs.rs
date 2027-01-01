@@ -21,7 +21,7 @@
 //! alarm (drivers/rtc/rtc-rk808.c) and, of drivers/mfd/rk8xx-core.c, the handling of the one line
 //! that the key, the alarm and the charger's plug share; see `system.rs` for the registers. The
 //! key and the alarm wake a sleeping tablet when the node says `wakeup-source` (the I2C core
-//! arms the line then). Every write to the chip names the line of the C driver it is from.
+//! arms the line then), and so does pulling the charger in the light sleep. Every write to the chip names the line of the C driver it is from.
 //!
 //! Left out of rk8xx-core.c, each for a reason of its own:
 //! - the rails (regulators) and the 32 kHz output: they stay as the boot loader set them, and a
@@ -94,6 +94,8 @@ use transfer::transfer;
 /// `PM_SUSPEND_MEM` of linux/suspend.h: the sleep in which the firmware switches the processor
 /// off ("deep"), as opposed to the one where Linux only idles ("s2idle").
 const PM_SUSPEND_MEM: bindings::suspend_state_t = 3;
+/// `PM_SUSPEND_TO_IDLE` of the same file: the light sleep.
+const PM_SUSPEND_TO_IDLE: bindings::suspend_state_t = 1;
 
 /// How often the chip is read, as in the C driver.
 const EVERY_MS: u32 = 8000;
@@ -487,6 +489,13 @@ unsafe extern "C" fn interrupt(_irq: c_int, data: *mut c_void) -> bindings::irqr
     }
     if events.plug {
         chip.wake.notify_all(); // the reader looks at once
+        // SAFETY: A plain number, written by the sleep code; the device is that of `probe`.
+        unsafe {
+            // Pulled on the way to the light sleep: that is called off, as by the key.
+            if bindings::pm_suspend_target_state == PM_SUSPEND_TO_IDLE {
+                bindings::pm_wakeup_dev_event(supplies.dev, 0, false);
+            }
+        }
     }
     // An event the chip could not be made to forget keeps the line pulled: that must count as
     // unhandled, or this thread would run for ever.
@@ -772,8 +781,8 @@ impl Supplies {
         let mut cfg = [0];
         chip.read(sys::SYS_CFG3, &mut cfg)?;
         // SAFETY: A plain number, written by the sleep code before it calls the drivers.
-        let deep = unsafe { bindings::pm_suspend_target_state } == PM_SUSPEND_MEM;
-        if deep && cfg[0] & sys::SLPPIN_MASK != 0 {
+        let kind = unsafe { bindings::pm_suspend_target_state };
+        if kind == PM_SUSPEND_MEM && cfg[0] & sys::SLPPIN_MASK != 0 {
             pr_err!("rk817_rs: the chip's sleep pin has a function ({:#x}): no deep sleep\n", cfg[0]);
             return Err(EBUSY);
         }
@@ -790,10 +799,12 @@ impl Supplies {
             }
             drop(state);
             // A charger plugged in or pulled must not wake the tablet: it would then stay awake.
+            // Pulled in the light sleep it must: `sleepd` then sends the tablet to the deep one.
             // (The C drivers leave these two lines open; the value is regmap-irq's for a line
             // that is switched off.)
             if self.irq != 0 {
-                chip.write(sys::INT_MSK1, &[system::MASK_ASLEEP[1]])?;
+                let masks = if kind == PM_SUSPEND_TO_IDLE { system::MASK_ASLEEP_LIGHT } else { system::MASK_ASLEEP };
+                chip.write(sys::INT_MSK1, &[masks[1]])?;
             }
             Ok(())
         })();

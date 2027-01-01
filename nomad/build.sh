@@ -14,8 +14,36 @@ for t in git make clang rustc cargo bindgen curl cpio lz4 depmod mkbootimg; do c
 # the next line throws away every change and every untracked file in it.
 [ -d $L/.git ] || die "no kernel source in $L: git clone --depth 1 --branch v7.4 https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git $L"
 # The Wi-Fi chip's firmware is Broadcom's and comes from your own tablet (fw/README.md says how); it is not in this repository.
-for f in bin clm_blob txt; do [ -s fw/brcm/brcmfmac43456-sdio.$f ] || die "fw/brcm/brcmfmac43456-sdio.$f is missing: copy it from your own tablet, see fw/README.md"; done
-[ -s fw/brcm/BCM4345C5.hcd ] || die "fw/brcm/BCM4345C5.hcd (Bluetooth) is missing: copy it from your own tablet, see fw/README.md"
+# NO_FIRMWARE=1 builds without it, for an image that others can download: nomad/add-firmware.sh puts it in later.
+if [ -z "$NO_FIRMWARE" ]; then
+  for f in bin clm_blob txt; do [ -s fw/brcm/brcmfmac43456-sdio.$f ] || die "fw/brcm/brcmfmac43456-sdio.$f is missing: copy it from your own tablet, see fw/README.md"; done
+  [ -s fw/brcm/BCM4345C5.hcd ] || die "fw/brcm/BCM4345C5.hcd (Bluetooth) is missing: copy it from your own tablet, see fw/README.md"
+fi
+# Everything from the network comes first: a file that is no longer there stops the build here, not after the kernel.
+mkdir -p dl
+[ -s dl/alpine-minirootfs.tar.gz ] || curl -fsS -o dl/alpine-minirootfs.tar.gz https://dl-cdn.alpinelinux.org/alpine/v3.25/releases/aarch64/alpine-minirootfs-3.25.1-aarch64.tar.gz ||
+  die "could not fetch Alpine's minirootfs for aarch64: put it at dl/alpine-minirootfs.tar.gz by hand"
+# Wi-Fi has to work before the tablet can fetch packages by itself, so what it needs comes with the image, and OpenRC,
+# which runs the system: as Alpine's package files, which install-system installs at the first start (apk checks their
+# signatures then).
+# shortcut: a fixed list with the dependencies written out and the versions pinned (Alpine removes old versions: on a
+# 404, take the current ones from its APKINDEX). The installed system updates them like any other package.
+mkdir -p dl/apk
+APKS=
+for p in main/openrc-0.64.3-r1 main/openrc-user-0.64.3-r1 main/busybox-ifupdown-1.38.0-r13 main/libcap2-2.78-r1 community/iwd-3.12-r0 community/iwd-openrc-3.12-r0 \
+    main/dbus-1.16.6-r0 main/dbus-openrc-1.16.6-r0 main/dbus-libs-1.16.6-r0 main/libexpat-2.11.0-r0 main/readline-8.3.3-r1 \
+    main/libncursesw-6.6_p20261114-r0 main/ncurses-terminfo-base-6.6_p20261114-r0 main/wireless-regdb-2025.10.07-r0; do
+  f=dl/apk/${p#*/}.apk
+  [ -s $f ] || curl -fsS -o $f https://dl-cdn.alpinelinux.org/alpine/v3.25/${p%%/*}/aarch64/${p#*/}.apk
+  APKS="$APKS $f"
+done
+# musl's headers, for the C parts of our programs (see below). Pinned, and checked.
+MUSL=dl/apk/musl-dev-1.2.6-r9.apk
+[ -s $MUSL ] || curl -fsS -o $MUSL https://dl-cdn.alpinelinux.org/alpine/v3.25/main/aarch64/musl-dev-1.2.6-r9.apk
+echo "27fa499db0309fe7e44be2e60491fcd70b4011b52c4ec3dc92714c7e043c511c  $MUSL" | sha256sum -c --quiet
+APK=dl/apk.static   # Alpine's package program, which makes the packages of our own programs
+[ -s $APK ] || curl -fsS -o $APK https://gitlab.alpinelinux.org/api/v4/projects/5/packages/generic/v3.0.15/x86_64/apk.static
+echo "77d2ce97f739b54eb82162b34c66275df37add1c02c2c6a51c0a130d8f198c41  $APK" | sha256sum -c --quiet && chmod 755 $APK
 DTS=$L/arch/arm64/boot/dts/rockchip
 git -C $L reset -q && git -C $L checkout -q -- . && git -C $L clean -fdq && git -C $L apply "$PWD"/$P/*.patch   # tree = upstream + our patches, every build
 cp nomad/rk3566-supernote-nomad.dts $DTS/
@@ -28,29 +56,15 @@ if ! cmp -s nomad/nomad.config $B/.nomad.config; then
 fi
 $K -j"$(nproc)" Image modules rockchip/rk3566-supernote-nomad.dtb
 mkdir -p $O && rm -rf $O/rootfs && mkdir $O/rootfs
-mkdir -p dl
-[ -s dl/alpine-minirootfs.tar.gz ] || curl -fsS -o dl/alpine-minirootfs.tar.gz https://dl-cdn.alpinelinux.org/alpine/v3.25/releases/aarch64/alpine-minirootfs-3.25.1-aarch64.tar.gz ||
-  die "could not fetch Alpine's minirootfs for aarch64: put it at dl/alpine-minirootfs.tar.gz by hand"
 tar xzf dl/alpine-minirootfs.tar.gz -C $O/rootfs 2>/dev/null   # device nodes can't be made without root; devtmpfs provides them
 cp nomad/initramfs/init nomad/initramfs/install-system $O/rootfs/
 cp -r nomad/system $O/rootfs/   # what of the installed system's settings is ours
 mkdir -p $O/rootfs/usr/local/bin && cp nomad/initramfs/desktop nomad/initramfs/screen-driver nomad/initramfs/wifi nomad/initramfs/bluetooth nomad/initramfs/restart nomad/initramfs/upgrade nomad/initramfs/ask-next-start nomad/initramfs/charging-light nomad/initramfs/sleep-test nomad/initramfs/resolvconf $O/rootfs/usr/local/bin/
-# Wi-Fi has to work before the tablet can fetch packages by itself, so what it needs comes with the image, and OpenRC,
-# which runs the system: as Alpine's package files, which install-system installs at the first start (apk checks their
-# signatures then).
-# shortcut: a fixed list with the dependencies written out and the versions pinned (Alpine removes old versions: on a
-# 404, take the current ones from its APKINDEX). The installed system updates them like any other package.
-mkdir -p dl/apk $O/rootfs/apks
-for p in main/openrc-0.64.3-r1 main/openrc-user-0.64.3-r1 main/busybox-ifupdown-1.38.0-r13 main/libcap2-2.78-r1 community/iwd-3.12-r0 community/iwd-openrc-3.12-r0 \
-    main/dbus-1.16.6-r0 main/dbus-openrc-1.16.6-r0 main/dbus-libs-1.16.6-r0 main/libexpat-2.11.0-r0 main/readline-8.3.3-r1 \
-    main/libncursesw-6.6_p20261114-r0 main/ncurses-terminfo-base-6.6_p20261114-r0 main/wireless-regdb-2025.10.07-r0; do
-  f=dl/apk/${p#*/}.apk
-  [ -s $f ] || curl -fsS -o $f https://dl-cdn.alpinelinux.org/alpine/v3.25/${p%%/*}/aarch64/${p#*/}.apk
-  cp $f $O/rootfs/apks/
-done
+mkdir -p $O/rootfs/apks && cp $APKS $O/rootfs/apks/
 # The Wi-Fi chip's own firmware: Broadcom's files from the tablet's vendor partition, see fw/README.md; and that
 # of its Bluetooth half.
-mkdir -p $O/rootfs/lib/firmware/brcm && cp fw/brcm/brcmfmac43456-sdio.* fw/brcm/BCM4345C5.hcd $O/rootfs/lib/firmware/brcm/
+mkdir -p $O/rootfs/lib/firmware/brcm
+[ -n "$NO_FIRMWARE" ] || cp fw/brcm/brcmfmac43456-sdio.* fw/brcm/BCM4345C5.hcd $O/rootfs/lib/firmware/brcm/
 for t in nomad/strip-swipe/strip_swipe nomad/autorotate/autorotate nomad/sleepd/sleepd tools/ebc-refresh tools/i2cxfer tools/evinject; do   # our small tools, no dependencies
   rustc --edition 2021 -O --target aarch64-unknown-linux-musl -C linker=rust-lld -C strip=symbols -o $O/rootfs/usr/local/bin/$(basename $t | tr _ -) $t.rs
 done
@@ -58,29 +72,24 @@ done
 rustc --edition 2021 -O --target aarch64-unknown-linux-musl -C linker=rust-lld -C strip=symbols -o $O/reboot-recovery tools/reboot-recovery.rs
 # Two things our programs use are C: mimalloc (every program's allocator, in nomad/ui) and libdeflate (under
 # oxipng, in notes). There is no gcc for the tablet here, but clang builds for any target once it has the C
-# library's headers: Alpine's musl-dev, as the programs are linked against musl. Pinned, and checked.
-f=dl/apk/musl-dev-1.2.6-r7.apk
-[ -s $f ] || curl -fsS -o $f https://dl-cdn.alpinelinux.org/alpine/v3.25/main/aarch64/musl-dev-1.2.6-r7.apk
-echo "65ae46cabebe8c72e99a81ffcdff53529b4850877dc362e4571f4879e9693cd7  $f" | sha256sum -c --quiet
-mkdir -p dl/musl-dev && tar xzf $f -C dl/musl-dev usr/include 2>/dev/null
+# library's headers: Alpine's musl-dev, as the programs are linked against musl.
+mkdir -p dl/musl-dev && tar xzf $MUSL -C dl/musl-dev usr/include 2>/dev/null
 export CC_aarch64_unknown_linux_musl=clang AR_aarch64_unknown_linux_musl=llvm-ar
 export CFLAGS_aarch64_unknown_linux_musl="--target=aarch64-linux-musl -nostdlibinc -isystem $PWD/dl/musl-dev/usr/include"
-(cd nomad/bootmenu && cargo build -q --release --target aarch64-unknown-linux-musl)   # Linux or Android, asked at power-on
+# Side by side: the last step of each program takes one core alone for a long time.
+printf '%s\n' bootmenu home notes reader planner settings sncloud | xargs -P 0 -I @ sh -c 'cd nomad/@ && exec cargo build -q --release --target aarch64-unknown-linux-musl'
+# Linux or Android, asked at power-on
 cp nomad/bootmenu/target/aarch64-unknown-linux-musl/release/bootmenu $O/rootfs/usr/local/bin/
 # The programs with a screen are packages, so that a tablet can have newer ones without a new image (dev/release.sh,
 # docs/updating.md). The image has those of its own build with it, and local.d/nomad.start installs them where there
 # are none or older ones. Their version is the time of the build: a later build is always the newer one.
 # shortcut: a package does not say which image it needs. Give it a dependency once a program needs a driver's newer
 # request and cannot do without.
-APK=dl/apk.static   # Alpine's package program, which makes them
-[ -s $APK ] || curl -fsS -o $APK https://gitlab.alpinelinux.org/api/v4/projects/5/packages/generic/v3.0.15/x86_64/apk.static
-echo "77d2ce97f739b54eb82162b34c66275df37add1c02c2c6a51c0a130d8f198c41  $APK" | sha256sum -c --quiet && chmod 755 $APK
 APPS=$O/rootfs/usr/local/share/apps V=$(date -u +%Y.%m.%d.%H%M)
 mkdir -p $APPS
-pack() {   # pack DESCRIPTION PROGRAM...: builds them and makes the package nomad-(the first one's name)
+pack() {   # pack DESCRIPTION PROGRAM...: makes the package nomad-(the first one's name)
   rm -rf $O/pack && mkdir -p $O/pack/usr/bin; about=$1 name=$2; shift
   for app; do
-    (cd nomad/$app && cargo build -q --release --target aarch64-unknown-linux-musl)
     cp nomad/$app/target/aarch64-unknown-linux-musl/release/$app $O/pack/usr/bin/
   done
   # unshare: as root in name only, whose the files then are. deflate: Alpine's own apk reads no zstd here

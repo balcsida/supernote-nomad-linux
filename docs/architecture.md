@@ -90,6 +90,7 @@ All of them are Rust, full-screen Wayland clients, built for `aarch64-unknown-li
 | `strip-swipe`, `autorotate` | `nomad/strip-swipe`, `nomad/autorotate` | Single-file tools: swipes on the side strips become key presses (F13 to F16) for the program in front; the screen turns with the tablet |
 
 `sleepd` (`nomad/sleepd`) puts the tablet to sleep: the power key, the cover, or some minutes without use.
+On the charger it uses the light sleep, otherwise the deep one.
 KOReader (`nomad/koreader`) runs next to these as an unchanged package with our device files.
 
 They find each other through a few fixed things:
