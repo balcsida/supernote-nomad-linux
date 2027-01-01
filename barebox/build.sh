@@ -48,6 +48,7 @@ global.bootm.initrd=/dev/mmc0.recovery.initrd
 END
 # Nobody can see barebox's console on this tablet, so it leaves word in the partition too: one line of 64 bytes.
 mkdir -p $B/env/data
+head -c 2048 /dev/zero                                                  > $B/env/data/no-order   # for misc, see env/init/nomad-mark
 printf '%-63s\n' "barebox $V: started"                                  > $B/env/data/mark-started
 printf '%-63s\n' "barebox $V: starting the kernel"                      > $B/env/data/mark-kernel
 printf '%-63s\n' "barebox $V: could not start the kernel, restarting"   > $B/env/data/mark-gave-up
