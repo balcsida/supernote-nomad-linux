@@ -1,13 +1,14 @@
 #!/bin/sh
-# Restarts the tablet:   restart [android|linux]
+# Restarts the tablet, or switches it off:   restart [android|linux|off]
 #
 # With a system named, that one is what the boot menu starts by itself this time. When the menu comes at all:
 # see ask-next-start.
 L=/cache/mainline
-case "$1" in android|linux) echo "$1" > $L/boot-choice ;; esac
+HOW=reboot
+case "$1" in android|linux) echo "$1" > $L/boot-choice ;; off) HOW=poweroff ;; esac
 sync
 ask-next-start
-[ -e /run/openrc/softlevel ] && exec reboot   # OpenRC ends everything and leaves the partitions clean
+[ -e /run/openrc/softlevel ] && exec $HOW   # OpenRC ends everything and leaves the partitions clean
 # before that, in the image's own init: nothing but the log is being written
 sync; umount /android 2>/dev/null; mount -o remount,ro /cache 2>/dev/null
-reboot -f
+$HOW -f
