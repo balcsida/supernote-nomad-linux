@@ -11,7 +11,7 @@ O=${O:-out-7.4} KEY=${KEY:-$HOME/.config/supernote-nomad-linux/packages.key} APK
 die() { echo "release.sh: $*" >&2; exit 1; }
 [ -s "$KEY" ] || die "no private key at $KEY"
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
-cp $O/rootfs/usr/local/share/apps/nomad-*.apk "$T/" || die "no packages: build the image first (sh nomad/build.sh)"
+cp $O/rootfs/usr/local/share/apps/nomad-*.apk $O/extra/nomad-*.apk "$T/" || die "no packages: build the image first (sh nomad/build.sh)"
 V=$(basename "$T"/nomad-home-*.apk .apk); V=${V#nomad-home-}
 $APK adbsign --allow-untrusted --sign-key "$KEY" "$T"/*.apk
 $APK mkndx --keys-dir "$PWD/nomad/system/etc/apk/keys" --sign-key "$KEY" -o "$T/packages.adb" "$T"/*.apk

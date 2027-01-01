@@ -77,7 +77,7 @@ mkdir -p dl/musl-dev && tar xzf $MUSL -C dl/musl-dev usr/include 2>/dev/null
 export CC_aarch64_unknown_linux_musl=clang AR_aarch64_unknown_linux_musl=llvm-ar
 export CFLAGS_aarch64_unknown_linux_musl="--target=aarch64-linux-musl -nostdlibinc -isystem $PWD/dl/musl-dev/usr/include"
 # Side by side: the last step of each program takes one core alone for a long time.
-printf '%s\n' bootmenu home notes reader planner settings sncloud | xargs -P 0 -I @ sh -c 'cd nomad/@ && exec cargo build -q --release --target aarch64-unknown-linux-musl'
+printf '%s\n' bootmenu home notes reader planner settings sncloud keyboard | xargs -P 0 -I @ sh -c 'cd nomad/@ && exec cargo build -q --release --target aarch64-unknown-linux-musl'
 # Linux or Android, asked at power-on
 cp nomad/bootmenu/target/aarch64-unknown-linux-musl/release/bootmenu $O/rootfs/usr/local/bin/
 # The programs with a screen are packages, so that a tablet can have newer ones without a new image (dev/release.sh,
@@ -92,9 +92,13 @@ pack() {   # pack DESCRIPTION PROGRAM...: makes the package nomad-(the first one
   for app; do
     cp nomad/$app/target/aarch64-unknown-linux-musl/release/$app $O/pack/usr/bin/
   done
+  package $APPS
+}
+package() {   # package FOLDER [MORE]: makes nomad-$name of what lies in $O/pack, MORE being for mkpkg
+  to=$1; shift
   # unshare: as root in name only, whose the files then are. deflate: Alpine's own apk reads no zstd here
   unshare -r $APK mkpkg --compression deflate:9 -F $O/pack -I name:nomad-$name -I version:$V -I "description:$about" -I arch:aarch64 \
-    -I license:Apache-2.0 -I origin:nomad -I url:https://github.com/balcsida/supernote-nomad-linux -o $APPS/nomad-$name-$V.apk
+    -I license:Apache-2.0 -I origin:nomad -I url:https://github.com/balcsida/supernote-nomad-linux "$@" -o $to/nomad-$name-$V.apk
 }
 pack "The Nomad's first screen, with the files" home
 pack "Notebooks for the Nomad" notes
@@ -103,6 +107,15 @@ pack "To-dos, calendar and digests for the Nomad" planner
 # With Supernote Cloud sync, whose TLS library has C and assembly in it, which clang builds (sncloud/.cargo/config.toml).
 pack "The Nomad's settings, and its sync with Supernote Cloud" settings sncloud
 $APK mkndx -q --allow-untrusted -o $APPS/packages.adb $APPS/nomad-*.apk
+# The browser is not in the image: it needs Firefox from Alpine's servers, and a tablet that starts without a network
+# could then install none of ours. dev/release.sh publishes it with the others; Settings, System installs it.
+rm -rf $O/extra $O/pack; mkdir -p $O/extra $O/pack/usr/bin $O/pack/usr/share/nomad-browser $O/pack/usr/lib/firefox-esr/browser/defaults/preferences
+install -m 755 nomad/browser/browser nomad/keyboard/target/aarch64-unknown-linux-musl/release/keyboard $O/pack/usr/bin/
+for f in nomad/browser/firefox/*; do
+  case $f in */prefs.js) to=lib/firefox-esr/browser/defaults/preferences/nomad.js ;; */nomad.cfg) to=lib/firefox-esr/nomad.cfg ;; *) to=share/nomad-browser/${f##*/} ;; esac
+  install -m 644 $f $O/pack/usr/$to
+done
+about="Firefox for the Nomad's screen" name=browser; package $O/extra -I depends:firefox-esr
 # KOReader itself is too large for this image: nomad/koreader/pack.sh puts it on the cache partition. Its start
 # script and what makes it fit the tablet are ours and come with the image.
 cp nomad/koreader/koreader $O/rootfs/usr/local/bin/
