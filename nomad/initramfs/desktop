@@ -62,7 +62,7 @@ fi
 # which the CPU is slow at (measured 2026-12-26, strip to panel for a whole new page: 89 ms against 105, and 40
 # against 70 ms of CPU time). At its full speed whenever it works: the voltage is the same for all of them, and
 # it sleeps 50 ms later. GPU=0, or no GPU there: the CPU.
-[ "$GPU" = 0 ] || modprobe panfrost
+[ "$GPU" = 0 ] || modprobe panfrost || true
 if [ "$GPU" != 0 ] && [ -e /dev/dri/renderD128 ]; then
   for f in /sys/class/devfreq/*gpu*; do cat $f/max_freq > $f/min_freq; done
 else
