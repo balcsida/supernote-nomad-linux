@@ -68,7 +68,7 @@ State: **done**, **partly**, **not done** with the reason.
 | Restart | restart with a question first | **done**: "Restart" (`restart`) and "Restart into Android" (`restart android`), each after a question |
 | What a start opens | not looked up | **done**, ours: "Continue where I left off" under "At start", on unless switched off (`open_last=`); the home screen reads it when the tablet starts and opens the notebook or document that `notes` or `reader` opened last, in place of the files |
 
-## Storage, about, system
+## Storage, system
 
 | Setting | What the Supernote does | State here |
 |---|---|---|

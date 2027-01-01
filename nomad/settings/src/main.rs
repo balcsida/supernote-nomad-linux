@@ -128,7 +128,7 @@ enum Page {
     Storage,
     Battery,
     Power,
-    About,
+    System,
     Updates,
     Licences,
 }
@@ -158,7 +158,7 @@ impl Page {
             Page::Storage => "Storage".into(),
             Page::Battery => "Battery".into(),
             Page::Power => "Power".into(),
-            Page::About => "About".into(),
+            Page::System => "System".into(),
             Page::Updates => "Updates".into(),
             Page::Licences => "Licences".into(),
         }
@@ -173,7 +173,7 @@ impl Page {
             Page::Login | Page::Folders | Page::Changes | Page::Reading => Page::Cloud,
             Page::Code => Page::Login,
             Page::ReadingLogin | Page::ReadingServer => Page::Reading,
-            Page::Updates | Page::Licences => Page::About,
+            Page::Updates | Page::Licences => Page::System,
             Page::Strip(..) => Page::Strips,
             _ => return None,
         })
@@ -1140,7 +1140,7 @@ impl Settings {
         // The battery has a page only where the power chip has a driver.
         let battery = self.sys.exists(BATTERY).then(|| (battery_icon(level, state == "Charging"), Page::Battery));
         let first = [(if radio { "wifi-high" } else { "wifi-slash" }, Page::Wifi), (if self.sys.exists(RADIO) { "bluetooth" } else { "bluetooth-slash" }, Page::Bluetooth), ("device-tablet", Page::Display), ("arrows-down-up", Page::Strips), ("clock", Page::Time), ("cloud", Page::Cloud), ("hard-drive", Page::Storage)];
-        first.into_iter().chain(battery).chain([("power", Page::Power), ("info", Page::About)]).take(shown).collect()
+        first.into_iter().chain(battery).chain([("power", Page::Power), ("info", Page::System)]).take(shown).collect()
     }
 
     /// Makes the page's items from the kept settings and from what the system said last.
@@ -1392,7 +1392,7 @@ impl Settings {
                     tap("", "Continue where I left off", "", Tail::Switch(last), Act::OpenLast(!last)),
                 ]
             }
-            Page::About => {
+            Page::System => {
                 let read = |file: &str, before: &str| self.sys.read(file).map_or(String::new(), |text| format!("{before}{}", text.trim_end_matches('\0')));
                 vec![
                     info("Tablet", read("/proc/device-tree/model", "")),

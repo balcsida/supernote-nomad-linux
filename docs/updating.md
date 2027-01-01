@@ -2,7 +2,7 @@
 
 Two things are updated in different ways:
 
-- The system and the programs are packages. Under Linux, Settings, About, Updates finds newer ones and installs
+- The system and the programs are packages. Under Linux, Settings, System, Updates finds newer ones and installs
   them.
 - The kernel, its modules, the chips' firmware and the scripts around them are the image in `recovery`. A newer one
   is built on a PC and flashed.

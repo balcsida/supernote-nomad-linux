@@ -240,7 +240,7 @@ fn pages() -> Vec<Page> {
     let home = || "Home".to_string();
     vec![
         Page::Wifi, Page::Network(home()), Page::Password(home()), Page::Hidden, Page::Bluetooth, Page::Paired("dev_01".into(), LONG.into()), Page::Pairing(LONG.into(), "012345".into()), Page::Display, Page::Strips, Page::Strip("notes", Strip::LeftDown), Page::Strip("reader", Strip::RightDown), Page::Time, Page::Zones, Page::ByHand,
-        Page::Cloud, Page::Folders, Page::Changes, Page::Login, Page::Code, Page::Reading, Page::ReadingLogin, Page::ReadingServer, Page::Storage, Page::Battery, Page::Power, Page::About, Page::Updates, Page::Licences,
+        Page::Cloud, Page::Folders, Page::Changes, Page::Login, Page::Code, Page::Reading, Page::ReadingLogin, Page::ReadingServer, Page::Storage, Page::Battery, Page::Power, Page::System, Page::Updates, Page::Licences,
     ]
 }
 
@@ -1135,7 +1135,7 @@ fn what_the_tablet_starts_with_is_kept_for_the_home_screen() {
 }
 
 #[test]
-fn storage_and_about_show_no_identifiers() {
+fn storage_and_system_show_no_identifiers() {
     let mut tablet = Tablet::new();
     fs::write(tablet.root.join("cache/mainline/files/Note/Work/Big.note"), vec![0; 2 << 20]).unwrap();
     fs::write(tablet.root.join("android/nomad-linux/usr/lib/libgallium.so"), vec![0; 5 << 20]).unwrap();
@@ -1150,16 +1150,16 @@ fn storage_and_about_show_no_identifiers() {
     tablet.tap("Storage");
     assert_eq!(tablet.value("Wear"), "20 to 30 % of its life used");
     assert_eq!((wear("0x01 0x01"), wear("0x0b 0x02"), wear("0x00 0x00"), wear("")), (Some("Under 10 % of its life used".into()), Some("Past its rated life".into()), None, None));
-    tablet.back();
-    tablet.tap("About");
-    tablet.shot("about");
+    // Storage has a row of that name.
+    tablet.open(Page::System);
+    tablet.shot("system");
     assert_eq!(tablet.labels(), ["Tablet", "System", "Kernel", "Updates", "Licences"]);
     assert_eq!((tablet.value("Tablet"), tablet.value("System"), tablet.value("Kernel")), ("Supernote Nomad", "Alpine Linux 3.25.0", "Linux 7.4.0"));
     tablet.tap("Licences");
     tablet.shot("licences");
     assert_eq!((tablet.value("Atkinson Hyperlegible Next"), tablet.value("Phosphor Icons"), tablet.value("The tablet’s programs")), ("SIL Open Font License 1.1", "MIT", "Apache-2.0"));
     tablet.back();
-    assert_eq!(tablet.app.page, Page::About);
+    assert_eq!(tablet.app.page, Page::System);
 
     // The device's serial number and network address are on no page and in no file of ours.
     for page in pages() {
@@ -1176,7 +1176,7 @@ fn updates_are_looked_for_and_installed() {
     fs::write(tablet.root.join("iwd/connected"), "Home\n").unwrap();
     fs::write(tablet.root.join("updates"), "").unwrap();
     // Nobody has looked yet: the page says so, and asks no server by itself.
-    tablet.tap("About");
+    tablet.tap("System");
     tablet.tap("Updates");
     assert!(tablet.value("Last checked") == "Never" && tablet.app.words().contains("No updates"));
     assert_eq!((tablet.labels(), tablet.file("apk-log").as_str()), (vec!["Last checked", "Check for updates"], "apk --no-network list --upgradable\n"));
@@ -1322,7 +1322,7 @@ fn battery_level_health_and_the_charge_limit() {
     fs::remove_dir_all(tablet.root.join("sys/class/power_supply")).unwrap();
     tablet.open(Page::Display);
     tablet.tick();
-    assert_eq!(tablet.app.side().iter().map(|(_, page)| page.title()).collect::<Vec<_>>(), ["Wi-Fi", "Bluetooth", "Display", "Side strips", "Date and time", "Cloud", "Storage", "Power", "About"]);
+    assert_eq!(tablet.app.side().iter().map(|(_, page)| page.title()).collect::<Vec<_>>(), ["Wi-Fi", "Bluetooth", "Display", "Side strips", "Date and time", "Cloud", "Storage", "Power", "System"]);
     tablet.shot("no-battery");
     tablet.open(Page::Battery);
     assert!(tablet.app.items.is_empty());
@@ -1766,7 +1766,7 @@ fn shown_side(tablet: &Tablet, size: (i32, i32)) -> Vec<Rect> {
 fn every_screen_fits_both_ways_in_four_greys() {
     let mut tablet = Tablet::new();
     let side = tablet.app.side();
-    assert_eq!(side.iter().map(|(_, page)| page.title()).collect::<Vec<_>>(), ["Wi-Fi", "Bluetooth", "Display", "Side strips", "Date and time", "Cloud", "Storage", "Battery", "Power", "About"]);
+    assert_eq!(side.iter().map(|(_, page)| page.title()).collect::<Vec<_>>(), ["Wi-Fi", "Bluetooth", "Display", "Side strips", "Date and time", "Cloud", "Storage", "Battery", "Power", "System"]);
     assert!(side.iter().all(|(icon, page)| !icon.is_empty() && page.back().is_none()));
     tablet.log_in();
     fs::create_dir_all(tablet.root.join("cache/mainline/settings/sncloud")).unwrap();
@@ -1852,7 +1852,7 @@ fn pages_are_drawn_before_the_system_answers() {
     let first = started.elapsed();
     assert!(first < Duration::from_millis(100), "the first page took {first:?}");
     let side = |tablet: &Tablet| tablet.app.side().into_iter().map(|(icon, page)| (icon, page.title())).collect::<Vec<_>>();
-    assert_eq!(side(&tablet).iter().map(|row| row.1.as_str()).collect::<Vec<_>>(), ["Wi-Fi", "Bluetooth", "Display", "Side strips", "Date and time", "Cloud", "Storage", "Battery", "Power", "About"]);
+    assert_eq!(side(&tablet).iter().map(|row| row.1.as_str()).collect::<Vec<_>>(), ["Wi-Fi", "Bluetooth", "Display", "Side strips", "Date and time", "Cloud", "Storage", "Battery", "Power", "System"]);
     // Nothing of the battery either: its files are read with the other answers, not before the picture.
     assert!(tablet.app.page == Page::Wifi && side(&tablet)[7].0 == "battery-empty" && !tablet.labels().contains(&"Cafe Corner 2"));
     assert!(!tablet.app.words().contains("Loading"));
@@ -1867,7 +1867,7 @@ fn pages_are_drawn_before_the_system_answers() {
     assert_eq!((tablet.app.waiting, draws(&mut tablet).0), (1, 0));
 
     // The pages behind it: drawn first, filled in after, once.
-    for (page, label, value) in [(Page::Cloud, "Last sync", "Never"), (Page::Storage, "Free", "1.4 GB of 1.9 GB"), (Page::Battery, "Health", "92 %"), (Page::About, "Kernel", "Linux 7.4.0"), (Page::Updates, "Reader", "2027.01.02.0930"), (Page::Time, "Time zone", "UTC"), (Page::Wifi, "Cafe Corner 2", "")] {
+    for (page, label, value) in [(Page::Cloud, "Last sync", "Never"), (Page::Storage, "Free", "1.4 GB of 1.9 GB"), (Page::Battery, "Health", "92 %"), (Page::System, "Kernel", "Linux 7.4.0"), (Page::Updates, "Reader", "2027.01.02.0930"), (Page::Time, "Time zone", "UTC"), (Page::Wifi, "Cafe Corner 2", "")] {
         let started = Instant::now();
         tablet.app.open(page.clone());
         let mut canvas = tablet.screen.canvas();
