@@ -913,9 +913,9 @@ fn bluetooth_power(sys: &System, store: &mut Store, on: bool) -> bool {
 /// How a paired device stands, in a word or two.
 fn standing(device: &bluetooth::Device) -> &'static str {
     match (device.stays(), device.connected) {
-        (false, _) => "Paired",
-        (true, true) => "Connected",
+        (_, true) => "Connected",
         (true, false) => "Not connected",
+        (false, false) => "Paired",
     }
 }
 
@@ -1265,12 +1265,16 @@ impl Settings {
             Page::Send => self.send_items(),
             Page::Paired(id, name) => {
                 let device = self.devices().iter().find(|device| device.id == id);
-                let mut buttons = vec![("Forget", Act::Unpair(id.clone(), name.clone()), false)];
-                if device.is_none_or(bluetooth::Device::stays) {
-                    let connected = device.is_some_and(|device| device.connected);
-                    buttons.insert(0, if connected { ("Disconnect", Act::Release(id), false) } else { ("Connect", Act::Reach(id, name), true) });
+                let forget = ("Forget", Act::Unpair(id.clone(), name.clone()), false);
+                let connected = device.is_some_and(|device| device.connected);
+                let mut items = vec![
+                    info("State", device.map_or("Not connected", standing)),
+                    Item::Buttons(vec![if connected { ("Disconnect", Act::Release(id), false) } else { ("Connect", Act::Reach(id, name), true) }, forget]),
+                ];
+                if device.is_some_and(|device| !device.stays() && !connected) {
+                    items.insert(1, Item::Note("To turn pages with it, open an app there that acts as a Bluetooth keyboard, then connect."));
                 }
-                vec![info("State", device.map_or("Not connected", standing)), Item::Buttons(buttons)]
+                items
             }
             Page::Pairing(_, code, true) => vec![Item::Note("Check that the other device shows the same code."), Item::Code(code), Item::Buttons(vec![("Cancel", Act::StopPairing, false), ("Pair", Act::Same, true)])],
             Page::Pairing(_, code, false) => vec![Item::Note("Type this code on the keyboard, then press Enter there."), Item::Code(code), Item::Buttons(vec![("Cancel", Act::StopPairing, false)])],

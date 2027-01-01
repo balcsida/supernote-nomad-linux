@@ -67,7 +67,8 @@ pub struct Device {
 }
 
 impl Device {
-    /// Whether it is there to stay connected. A phone or a computer is not: the tablet has no lasting use for it.
+    /// Whether it is there to stay connected. A phone or a computer is not, except while an app on it acts as a
+    /// keyboard.
     pub fn stays(&self) -> bool {
         !["device-mobile", "laptop"].contains(&self.icon)
     }
@@ -510,6 +511,10 @@ impl Bluez {
         Ok(())
     }
 
+    fn stays(&self, device: &str) -> zbus::Result<bool> {
+        Ok(among(&self.objects()?).iter().find(|known| device.ends_with(&known.id)).is_none_or(Device::stays))
+    }
+
     fn pair(&self, device: &str) -> zbus::Result<()> {
         let agent = Agent { device: ObjectPath::try_from(device)?.into(), shown: Mutex::default() };
         self.0.object_server().at(AGENT, agent)?;
@@ -528,8 +533,7 @@ impl Bluez {
         // From here on it may come back by itself, but it does not wake the tablet: a bag presses keys, too.
         self.set(device, "Trusted", true)?;
         let _ = self.set(device, "WakeAllowed", false);   // not every one has it
-        let stays = among(&self.objects()?).iter().find(|known| device.ends_with(&known.id)).is_none_or(Device::stays);
-        if !stays {
+        if !self.stays(device)? {
             return Ok(());
         }
         // Many connect by themselves now, and then this is refused. Paired it is in any case.
@@ -556,13 +560,19 @@ fn run(args: &[&str], files: &Path) -> zbus::Result<()> {
         // (or the tablet starts anew).
         ["connect", id] => {
             let _ = bluez.set(&device(id)?, "Trusted", true);
+            // A phone offers keys only while an app there does so, mostly not yet when it was paired, and BlueZ refuses
+            // keys it does not know of. Asked for them by name it looks again, and remembers them from then on.
+            if !bluez.stays(&device(id)?)? {
+                return bluez.call(&device(id)?, "org.bluez.Device1", "ConnectProfile", &(HID[0],)).map(drop);
+            }
             match bluez.device(&device(id)?, "Connect") {
                 Err(_) if bluez.connected(&device(id)?) => {}
                 other => other?,
             }
         }
         ["disconnect", id] => {
-            bluez.set(&device(id)?, "Trusted", false)?;
+            // A phone comes back only when its person wants it to, and one that is not trusted could send no files.
+            bluez.set(&device(id)?, "Trusted", !bluez.stays(&device(id)?)?)?;
             bluez.device(&device(id)?, "Disconnect")?;
         }
         ["forget", id] => _ = bluez.call(radio.as_str(), "org.bluez.Adapter1", "RemoveDevice", &(ObjectPath::try_from(device(id)?)?,))?,

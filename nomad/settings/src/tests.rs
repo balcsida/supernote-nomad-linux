@@ -869,9 +869,20 @@ fn a_phone_is_paired_once_its_code_is_compared() {
     assert_eq!((&tablet.app.page, tablet.app.message().as_str()), (&Page::Bluetooth, "Pairing with Phone…"));
     tablet.wait();
     assert_eq!((tablet.app.said.as_str(), tablet.row("Phone")), ("Paired with Phone.", ("device-mobile", "Paired", Tail::Go, false)));
-    // Nothing to connect to: it can only be forgotten.
+    // It is connected only to turn pages, once an app on it is ready for that.
     tablet.tap("Phone");
-    assert_eq!((tablet.value("State"), tablet.labels()), ("Paired", vec!["State", "Forget"]));
+    assert_eq!((tablet.value("State"), tablet.labels()), ("Paired", vec!["State", "Connect", "Forget"]));
+    tablet.shot("bluetooth-phone");
+    fs::write(tablet.root.join("bt/away"), "").unwrap();
+    tablet.tap("Connect");
+    tablet.wait();
+    assert_eq!((tablet.app.said.as_str(), tablet.value("State")), ("Could not connect to Phone. Check that it is on and nearby, then try again.", "Paired"));
+    fs::remove_file(tablet.root.join("bt/away")).unwrap();
+    tablet.tap("Connect");
+    tablet.wait();
+    assert_eq!((tablet.value("State"), tablet.labels()), ("Connected", vec!["State", "Disconnect", "Forget"]));
+    tablet.tap("Disconnect");
+    assert_eq!(tablet.value("Phone"), "Paired");
 }
 
 #[test]
