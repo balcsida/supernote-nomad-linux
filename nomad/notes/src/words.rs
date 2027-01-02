@@ -45,9 +45,12 @@ pub struct Words {
     pub told: Vec<Line>,
 }
 
-/// Where the model is: `model.onnx`, `letters.txt` and `words.tsv`.
+/// Where the model is: `model.onnx`, `letters.txt` and `words.tsv`. On the data partition,
+/// where there is room for it; on the cache partition where an older, smaller one was put.
 fn model() -> PathBuf {
-    env::var_os("NOMAD_READER").map_or("/cache/mainline/recognise".into(), PathBuf::from)
+    let folders = ["/var/lib/nomad/recognise", "/cache/mainline/recognise"];
+    let found = folders.into_iter().find(|folder| Path::new(folder).join("model.onnx").is_file());
+    env::var_os("NOMAD_READER").map_or(found.unwrap_or(folders[0]).into(), PathBuf::from)
 }
 
 /// Whether handwriting can be read here.
