@@ -93,3 +93,7 @@ pref("extensions.unifiedExtensions.button.always_visible", false);
 pref("browser.warnOnQuit", false);
 // What asks for a window of its own gets a tab: two windows would lie side by side.
 pref("browser.link.open_newwindow.restriction", 0);
+
+// Nothing reads pages aloud: Alpine's Firefox comes without the voices, and says so in a bar over every reader view.
+pref("narrate.enabled", false);
+pref("media.webspeech.synth.enabled", false);
