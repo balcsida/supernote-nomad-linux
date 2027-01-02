@@ -216,8 +216,8 @@ pub struct Planner {
     dues: Option<Rect>,
     /// Where the to-dos of the list begin on the screen.
     rows: i32,
-    /// The pen drew on a to-do: what that does, if anything, and when it last did.
-    mark: Option<(Option<Act>, Instant)>,
+    /// The pen drew on to-dos: what that does to each, and when it last did.
+    mark: Option<(Vec<Act>, Instant)>,
     /// When the person last did something, and how long after it what they wrote is kept.
     stirred: Instant,
     pub pause: Duration,
@@ -1791,8 +1791,12 @@ impl App for Planner {
                 match self.row(from).filter(|_| across.max(down) > 16) {
                     Some((boxed, act)) => {
                         let struck = across >= 250 && down < 90 && matches!(act, Act::Tick(_, true));
-                        let before = self.mark.take().and_then(|(act, _)| act);
-                        self.mark = Some((before.or((boxed || struck).then_some(act)), Instant::now()));
+                        // Several can be marked in one go: they all go once the pen rests.
+                        let mut marks = self.mark.take().map_or(Vec::new(), |(marks, _)| marks);
+                        if (boxed || struck) && !marks.contains(&act) {
+                            marks.push(act);
+                        }
+                        self.mark = Some((marks, Instant::now()));
                     }
                     None => self.release(canvas, from, to, Duration::ZERO),
                 }
@@ -1832,7 +1836,7 @@ impl App for Planner {
             self.save();
         }
         let marked = self.pen.is_none() && self.mark.as_ref().is_some_and(|(_, at)| at.elapsed() >= MARK);
-        if let Some((Some(act), _)) = self.mark.take_if(|_| marked) {
+        for act in self.mark.take_if(|_| marked).map_or(Vec::new(), |(marks, _)| marks) {
             self.act(act);
         }
         if rests | marked | self.hear() | self.heard() | self.look() {

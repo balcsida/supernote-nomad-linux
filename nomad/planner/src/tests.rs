@@ -1002,6 +1002,25 @@ fn handwriting_from_a_notebook_is_read() {
     panic!("{:?}", tablet.app.store.todos.first().map(|todo| &todo.text));
 }
 
+/// Ticks in several boxes, one after the other: all of them count when the pen rests.
+#[test]
+fn the_pen_ticks_several_at_once() {
+    let mut tablet = Tablet::new(UPRIGHT, Page::Todos);
+    for text in ["Post the parcel", "Mend the fence", "Call the dentist"] {
+        tablet.app.store.add_todo(GENERAL, text, None, None).unwrap();
+    }
+    tablet.app.store.forget();
+    tablet.app.tick(&mut tablet.screen.canvas());
+    let boxes: Vec<Rect> = tablet.app.hits.iter().filter(|(_, act)| format!("{act:?}").starts_with("Tick(")).map(|(place, _)| *place).collect();
+    for tick in &boxes[..2] {
+        tablet.pen(&[(tick.x + 30, tick.y + 60), (tick.x + 50, tick.y + 90), (tick.x + 110, tick.y + 20)], false);
+    }
+    std::thread::sleep(Duration::from_millis(750));
+    tablet.app.tick(&mut tablet.screen.canvas());
+    let open: Vec<&str> = tablet.app.store.todos.iter().filter(|todo| todo.done.is_none()).map(|todo| todo.text.as_str()).collect();
+    assert_eq!(open.len(), 1);
+}
+
 #[test]
 fn the_pen_ticks_crosses_and_strikes_out() {
     let mut tablet = Tablet::new(UPRIGHT, Page::Todos);
