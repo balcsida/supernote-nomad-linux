@@ -360,7 +360,7 @@ impl Reader {
             }
             _ => (self.sheets.get(self.at).map_or(0, |sheet| sheet.chapter), down as usize),
         };
-        Excerpt { digest: true, what, file: self.file.clone(), place: format!("{} {}", place.0, place.1), source: format!("{}, page {}", self.title, self.at + 1) }
+        Excerpt { digest: true, what, file: self.file.clone(), place: format!("{} {}", place.0, place.1), source: format!("{}, page {}", self.title, self.at + 1), ink: String::new() }
     }
 
     /// To page `at`: its beginning is where reading is from now on.

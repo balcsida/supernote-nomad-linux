@@ -84,7 +84,7 @@ photos of the panel.
 | `barebox/build.sh`, `barebox/barebox.config`, `barebox/try`, `barebox/back` | The barebox experiment: its build, config fragment and the scripts for the tablet | Apache-2.0 |
 
 A file's own `SPDX-License-Identifier` line wins over this table. One file, `nomad/ebc-rs/ink.rs`, is
-"GPL-2.0 OR Apache-2.0" because the screen driver and the notes app both build it in. The license texts are in
+"GPL-2.0 OR Apache-2.0" because the screen driver, the notes app and `ui` all build it in. The license texts are in
 [LICENSE](LICENSE) (Apache-2.0), [LICENSES/](LICENSES) and the `COPYING` and `LICENSE` files of the folders.
 Fonts and other people's work are listed in [NOTICE](NOTICE), the Rust crates the programs link in
 [docs/dependencies.md](docs/dependencies.md).

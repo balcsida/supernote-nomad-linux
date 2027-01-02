@@ -23,6 +23,7 @@
 mod app;
 mod cal;
 mod feed;
+mod pad;
 mod picture;
 mod store;
 #[cfg(test)]
@@ -30,11 +31,21 @@ mod tests;
 
 use app::{Page, Planner};
 use std::{
-    io::{self, Read},
+    io::{self, Read, Write},
     path::{Path, PathBuf},
     process::{Command, Stdio},
 };
 use store::{Store, What};
+
+/// What `notes read` reads in handwriting (`Pad::ink`): that program has the reader and its
+/// model. Nothing where it is not there or has no model.
+fn read(ink: &str) -> Option<String> {
+    let mut notes = Command::new("notes").arg("read").stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().ok()?;
+    notes.stdin.take()?.write_all(ink.replace(':', ",").replace('/', "\n").as_bytes()).ok()?;
+    let said = notes.wait_with_output().ok().filter(|said| said.status.success())?;
+    // One line to show and to type into, as everywhere.
+    Some(String::from_utf8_lossy(&said.stdout).split_whitespace().collect::<Vec<_>>().join(" ")).filter(|text| !text.is_empty())
+}
 
 /// Starts another program on the screen: through the compositor, as the home screen does, so
 /// that it is no child of this one.
@@ -67,7 +78,11 @@ fn command(store: &mut Store, arguments: &[&str]) -> Result<String, String> {
             let marked = input().map_err(|problem| problem.to_string())?;
             let what = match *form {
                 "text" => What::Text(String::from_utf8_lossy(&marked).trim().to_string()),
-                _ => What::Picture(picture::packed(&marked)?),
+                _ => {
+                    // After the picture: how the pen went in it, if the program knows (`ui::plan`).
+                    let (png, ink) = picture::split(&marked)?;
+                    What::Picture(png, std::str::from_utf8(ink).ok().filter(|ink| !ink.is_empty() && ink.bytes().all(|byte| byte.is_ascii_digit() || b" :/-".contains(&byte))).map(String::from))
+                }
             };
             if matches!(&what, What::Text(text) if text.is_empty()) {
                 return Err("nothing was marked".into());

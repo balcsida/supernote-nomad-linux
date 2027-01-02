@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Cleans the shadow that what went away leaves on the panel: the screen driver is asked to
-//! flash that spot once, when nothing has been drawn for a while. The kit's window does it for
-//! every program; `notes`, whose window is its own, uses [`lighter`] and asks by itself.
+//! What the kit's window asks of the screen driver, for every program. To clean the shadow that
+//! what went away leaves on the panel: it flashes that spot once, when nothing has been drawn
+//! for a while. And to draw the pen's ink by itself ([`crate::App::ink`]). `notes`, whose window
+//! is its own, uses [`lighter`] and asks by itself.
 
 use crate::Rect;
 use std::{
@@ -48,11 +49,13 @@ pub(crate) struct Cleaner {
     seen: Vec<u32>,
     width: i32,
     card: Option<File>,
+    /// What was last asked about ink: where on the panel (left, top, right, bottom), how thick, a zero.
+    ink: [u16; 6],
 }
 
 impl Cleaner {
     pub fn new() -> Self {
-        Self { seen: Vec::new(), width: 0, card: OpenOptions::new().read(true).write(true).open("/dev/dri/card0").ok() }
+        Self { seen: Vec::new(), width: 0, ink: [0; 6], card: OpenOptions::new().read(true).write(true).open("/dev/dri/card0").ok() }
     }
 
     /// `picture` is on the panel now, and is another than before only inside `drawn`: which part
@@ -71,8 +74,40 @@ impl Cleaner {
         part.filter(|part| (part.w * part.h) as usize * 2 <= picture.len())
     }
 
+    /// Has the driver draw what the pen writes in this part of a window of `size` by itself, so
+    /// thick; nowhere if `None`.
+    pub fn ink(&mut self, ink: Option<(Rect, i32)>, size: (i32, i32), turns: u8) {
+        let request = ink.map_or([0; 6], |(part, thick)| {
+            let [left, top, right, bottom] = on_panel(part, size, turns);
+            [left, top, right, bottom, thick as u16, 0]
+        });
+        if request != self.ink {
+            self.ink = request;
+            self.ask_ink();
+        }
+    }
+
+    /// Each request also has the driver take back what it drew and the picture does not have.
+    fn ask_ink(&mut self) {
+        let Some(card) = &self.card else { return };
+        // SAFETY: The request reads the six numbers. _IOW('d', 0x47, [u16; 6]), see ebc_rs.
+        if unsafe { ioctl(card.as_raw_fd(), 0x400c_6447, self.ink.as_ptr()) } != 0 {
+            self.card = None; // another screen driver
+        }
+    }
+
+    /// The driver draws the pen's ink by itself now.
+    pub fn inks(&self) -> bool {
+        self.card.is_some() && self.ink[4] > 0
+    }
+
     pub fn shown(&mut self, picture: &[u32], width: i32, drawn: Rect, turns: u8) {
         let part = self.part(picture, width, drawn);
+        // Where ink went, the driver may have drawn a pixel beside it that the picture never had:
+        // the compositor rounds the pen's places a little.
+        if part.is_some() && self.inks() {
+            self.ask_ink();
+        }
         let (Some(part), Some(card)) = (part, &self.card) else { return };
         let request = on_panel(part, (width, picture.len() as i32 / width), turns);
         // SAFETY: The request reads the four numbers. _IOW('d', 0x48, [u16; 4]), see ebc_rs.
@@ -86,7 +121,7 @@ impl Cleaner {
 fn only_what_went_from_an_open_page_is_cleaned() {
     let (w, h) = (100, 200);
     let all = Rect::new(0, 0, w, h);
-    let mut cleaner = Cleaner { seen: Vec::new(), width: 0, card: None };
+    let mut cleaner = Cleaner { seen: Vec::new(), width: 0, ink: [0; 6], card: None };
     let mut picture = crate::Image::new(w, h);
     let mut show = |rect: Rect, colour: u32, drawn: Rect| {
         picture.canvas().fill(rect, colour);
@@ -102,6 +137,15 @@ fn only_what_went_from_an_open_page_is_cleaned() {
     assert_eq!(show(panel, crate::WHITE, panel), Some(Rect::new(0, 0, w, 98)));
     show(all, crate::BLACK, all);
     assert_eq!(show(all, crate::WHITE, all), None);
+}
+
+#[test]
+fn ink_is_asked_for_where_the_page_is_on_the_panel() {
+    let mut cleaner = Cleaner { seen: Vec::new(), width: 0, ink: [0; 6], card: None };
+    cleaner.ink(Some((Rect::new(0, 306, 1404, 1566), 5)), (1404, 1872), 1);
+    assert_eq!((cleaner.ink, cleaner.inks()), ([306, 0, 1872, 1404, 5, 0], false)); // no driver here
+    cleaner.ink(None, (1404, 1872), 1);
+    assert_eq!(cleaner.ink, [0; 6]);
 }
 
 #[test]

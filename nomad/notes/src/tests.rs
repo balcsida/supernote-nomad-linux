@@ -933,10 +933,13 @@ fn what_the_lasso_holds_goes_to_the_planner() {
     assert!((440..470).contains(w) && (140..170).contains(h) && greys.len() == w * h, "{w} x {h}");
     let dark = |x: usize, y: usize| greys[y * w + x] == 0;
     assert!(dark(w / 2, 26) && dark(w / 2, h - 27) && !dark(w / 2, h / 2) && !dark(5, 5));
+    // The ways of the pen go along, in the picture's pixels: the planner reads them.
+    let ways: Vec<Vec<(usize, usize)>> = todo.ink.split('/').map(|way| way.split(' ').map(|at| at.split_once(':').map(|(x, y)| (x.parse().unwrap(), y.parse().unwrap())).unwrap()).collect()).collect();
+    assert!(ways.len() == 2 && ways.iter().flatten().all(|&(x, y)| dark(x, y)), "{}", todo.ink);
     let page = app.book.page;
     assert_eq!((todo.digest, &todo.file, todo.source.as_str()), (false, &app.file, &*format!("{}, page {}", app.file.file_stem().unwrap().to_str().unwrap(), page + 1)));
     press(&mut app, "Digest");
-    assert!(app.plan.take().unwrap().digest);
+    assert!(matches!(app.plan.take(), Some(digest) if digest.digest && digest.ink.is_empty()));
     // On its side the picture is as the page is held then.
     app.turned(0);
     app.resize(PAGE.1, PAGE.0);

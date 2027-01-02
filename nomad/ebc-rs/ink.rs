@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0 OR Apache-2.0
 //! The shape of a pen stroke on the panel: the pixels a round pen tip covers on its way from one
 //! sample to the next. The screen driver uses it to draw ink the moment the pen reports it, and
-//! the notes app to draw the same stroke into its page, so that the two agree to the pixel.
+//! the notes app and `ui` to draw the same stroke into their page, so that the two agree to the pixel.
 //!
 //! Only `core` is used: `rustc --test ink.rs` runs the tests on a PC.
 

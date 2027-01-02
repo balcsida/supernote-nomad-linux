@@ -5,18 +5,25 @@
 //!
 //!     todos/LIST/displayname         the list's name; the list `general` is there from the start
 //!     todos/LIST/UID.ics             a to-do (VTODO): SUMMARY, DUE (a day), STATUS, COMPLETED
+//!     typed                          there if the last new to-do was begun on the keyboard, not with the pen
 //!     calendar/UID.ics               an event of our own (VEVENT), with its changed days
 //!     digests/UID.ics                an excerpt (VJOURNAL): DESCRIPTION, and COMMENT for the note on it
 //!     subscriptions/ID/address       where a calendar is fetched from. A secret: mode 600, and
 //!                                    nothing prints it or shows more of it than the computer's name
 //!     subscriptions/ID/displayname, calendar.ics       what it is called, and what was fetched last
 //!
-//! A to-do or an excerpt that came from a page says so in properties of our own, and may have a
-//! picture of the writing in it (ATTACH, a PNG in four greys):
+//! A to-do that was written by hand, here or on a page, has a picture of the writing in it
+//! (ATTACH, a PNG in four greys), and so may an excerpt. What came from a page says so in
+//! properties of our own:
 //!
 //!     X-NOMAD-FILE     the notebook or document, from the files' folder down if it is in there
 //!     X-NOMAD-PLACE    where in it, in the words of the program that opens it (`notes`, `reader`)
 //!     X-NOMAD-SOURCE   the same for a person: "Garden plan, page 3"
+//!
+//! And of a to-do that was written here:
+//!
+//!     X-NOMAD-INK      the pen's ways in the picture (`Pad::ink`), for the reader of handwriting
+//!     X-NOMAD-READ     there while SUMMARY is what the reader read and the person has not put right
 //!
 //! Every file is written whole under another name and then given its own, so that a tablet
 //! that goes off in the middle keeps the old one; and is read again just before it is changed,
@@ -68,6 +75,10 @@ pub struct Todo {
     pub done: Option<NaiveDateTime>,
     pub made: Option<NaiveDateTime>,
     pub picture: Option<Vec<u8>>,
+    /// The pen's ways in the picture, if it was written here (`Pad::ink`).
+    pub ink: Option<String>,
+    /// The text is what the tablet read in the handwriting, and nobody has looked at it yet.
+    pub read: bool,
     pub source: Option<Source>,
 }
 
@@ -202,6 +213,17 @@ fn picture(part: &ICalendarComponent) -> Option<Vec<u8>> {
     part.property(&Prop::Attach)?.values.iter().find_map(|value| value.as_binary()).map(<[u8]>::to_vec)
 }
 
+/// Puts what was written by hand into a to-do: the picture, and the pen's ways if they are known.
+fn hand(part: &mut ICalendarComponent, written: Option<(Vec<u8>, Option<String>)>) {
+    let (png, ink) = written.unzip();
+    cal::set(part, Prop::Attach, png.map(attached));
+    cal::set_text(part, own("INK"), &ink.flatten().unwrap_or_default());
+}
+
+fn attached(png: Vec<u8>) -> ICalendarEntry {
+    ICalendarEntry::new(Prop::Attach).with_param(ICalendarParameter::fmttype("image/png".to_string())).with_value(Value::Binary(png))
+}
+
 /// What is said when something could not be written.
 pub fn full(problem: io::Error) -> String {
     eprintln!("planner: {problem}");
@@ -225,6 +247,17 @@ impl Store {
         };
         store.settings();
         store
+    }
+
+    /// How many days the calendar shows beside each other, as the person last chose: 0 is a
+    /// month, and a day where nothing was chosen.
+    pub fn span(&self) -> i64 {
+        fs::read_to_string(self.root.join("view.txt")).ok().and_then(|kept| kept.trim().parse().ok()).filter(|span| [0, 1, 3, 7].contains(span)).unwrap_or(1)
+    }
+
+    pub fn keep_span(&self, span: i64) -> io::Result<()> {
+        fs::create_dir_all(&self.root)?;
+        fs::write(self.root.join("view.txt"), span.to_string())
     }
 
     /// Reads what Settings keeps: `timezone=NAME`, and `week_start=monday|sunday|saturday`.
@@ -306,6 +339,8 @@ impl Store {
             done,
             made: time(Prop::Created),
             picture: picture(part),
+            ink: cal::text(part, &own("INK")),
+            read: cal::text(part, &own("READ")).is_some(),
             source: self.source(part),
             file,
         })
@@ -392,16 +427,36 @@ impl Store {
         Ok(file)
     }
 
-    pub fn add_todo(&self, list: &str, text: &str, due: Option<NaiveDate>) -> io::Result<PathBuf> {
+    /// A new to-do: its text, what was written by hand (its picture and the pen's ways), or both.
+    pub fn add_todo(&self, list: &str, text: &str, written: Option<(Vec<u8>, Option<String>)>, due: Option<NaiveDate>) -> io::Result<PathBuf> {
         self.make(&format!("todos/{list}"), Kind::VTodo, |part| {
             cal::set_text(part, Prop::Summary, text);
+            hand(part, written);
             cal::set(part, Prop::Status, Some(ICalendarEntry::new(Prop::Status).with_value(Status::NeedsAction)));
             cal::set(part, Prop::Due, due.map(|day| cal::at(Prop::Due, self.zone, true, [day.and_time(NaiveTime::MIN)])));
         })
     }
 
+    /// The text as the person wants it.
     pub fn todo_text(&self, file: &Path, text: &str) -> io::Result<()> {
-        self.change(file, Kind::VTodo, |part| cal::set_text(part, Prop::Summary, text))
+        self.change(file, Kind::VTodo, |part| {
+            cal::set_text(part, Prop::Summary, text);
+            cal::set(part, own("READ"), None);
+        })
+    }
+
+    /// The text that was read in the handwriting. The person's own text stays.
+    pub fn todo_read(&self, file: &Path, text: &str) -> io::Result<()> {
+        self.change(file, Kind::VTodo, |part| {
+            if cal::text(part, &Prop::Summary).is_none() || cal::text(part, &own("READ")).is_some() {
+                cal::set_text(part, Prop::Summary, text);
+                cal::set_text(part, own("READ"), if text.trim().is_empty() { "" } else { "1" });
+            }
+        })
+    }
+
+    pub fn todo_written(&self, file: &Path, written: Option<(Vec<u8>, Option<String>)>) -> io::Result<()> {
+        self.change(file, Kind::VTodo, |part| hand(part, written))
     }
 
     pub fn todo_due(&self, file: &Path, due: Option<NaiveDate>) -> io::Result<()> {
@@ -537,7 +592,7 @@ impl Store {
             }
             match what {
                 What::Text(text) => cal::set_text(part, if digest { Prop::Description } else { Prop::Summary }, text),
-                What::Picture(png) => cal::set(part, Prop::Attach, Some(ICalendarEntry::new(Prop::Attach).with_param(ICalendarParameter::fmttype("image/png".to_string())).with_value(Value::Binary(png.clone())))),
+                What::Picture(png, ink) => hand(part, Some((png.clone(), ink.clone()))),
             }
             for (name, value) in [("FILE", kept.as_str()), ("PLACE", place), ("SOURCE", words)] {
                 cal::set_text(part, own(name), value);
@@ -605,7 +660,8 @@ fn copy(from: &ICalendar, n: u32, to: &mut ICalendar) -> u32 {
 /// What was marked on a page: its words, or a picture of it.
 pub enum What {
     Text(String),
-    Picture(Vec<u8>),
+    /// A PNG, and the pen's ways in it if it is handwriting that is to be read.
+    Picture(Vec<u8>, Option<String>),
 }
 
 /// What a file's date says on the clock here.

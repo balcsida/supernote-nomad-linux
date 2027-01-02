@@ -759,6 +759,11 @@ impl<A: App + ?Sized> Stage<A> {
         self.with(canvas, |app, canvas| app.pen(canvas, event));
     }
 
+    /// Where the program has the pen write; nowhere while the pen is the shutter's.
+    pub fn ink(&self) -> Option<(Rect, i32)> {
+        self.app.ink().filter(|_| !self.shutter.takes_pen())
+    }
+
     /// Time has passed for the shutter (the program's own `tick` is the window's to call).
     pub fn tick(&mut self, canvas: &mut Canvas) {
         if self.shutter.tick() {

@@ -1323,6 +1323,8 @@ impl App {
             file: self.file.clone(),
             place: self.place(),
             source: format!("{}, page {}", stem(&self.file), self.book.page + 1),
+            // A to-do is read by the planner, from how the pen went.
+            ink: if digest { String::new() } else { selection.which.iter().map(|&i| strokes[i].points.iter().map(|&at| View { at: (-left, -top), ..view }.map(at)).map(|(x, y)| format!("{x}:{y}")).collect::<Vec<_>>().join(" ")).collect::<Vec<_>>().join("/") },
         });
     }
 

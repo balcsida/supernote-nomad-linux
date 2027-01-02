@@ -18,7 +18,7 @@ use std::{
     sync::atomic::{AtomicU32, Ordering},
     time::Duration,
 };
-use ui::{App, Image, Key, Keyboard, Rect};
+use ui::{App, Image, Key, Keyboard, Pen, Rect, BLACK, WHITE};
 use store::{Store, What, GENERAL};
 
 fn day(text: &str) -> NaiveDate {
@@ -62,6 +62,9 @@ impl Folder {
         fs::create_dir_all(folder.join("state")).unwrap();
         fs::create_dir_all(folder.join("files/Note")).unwrap();
         fs::write(folder.join("state/settings.txt"), "timezone=Europe/Budapest\n").unwrap();
+        // The calendar by the month, as most of the tests look at it.
+        fs::create_dir_all(folder.join("state/planner")).unwrap();
+        fs::write(folder.join("state/planner/view.txt"), "0").unwrap();
         Self(folder)
     }
 
@@ -311,9 +314,9 @@ fn to_dos_and_their_lists() {
     store.read_todos();
     assert_eq!((store.lists.len(), store.lists[0].name.as_str(), store.todos.len()), (1, "General", 0));
     let garden = store.name_list(None, " Garden ").unwrap();
-    let late = store.add_todo(GENERAL, "Post the parcel", Some(day("2026-12-24"))).unwrap();
-    store.add_todo(GENERAL, "Sometime", None).unwrap();
-    let beans = store.add_todo(&garden, "Tie up beans", Some(day("2026-12-20"))).unwrap();
+    let late = store.add_todo(GENERAL, "Post the parcel", None, Some(day("2026-12-24"))).unwrap();
+    store.add_todo(GENERAL, "Sometime", None, None).unwrap();
+    let beans = store.add_todo(&garden, "Tie up beans", None, Some(day("2026-12-20"))).unwrap();
     let texts = |store: &mut Store| {
         store.forget();
         store.read_todos();
@@ -347,7 +350,7 @@ fn what_comes_from_a_page_keeps_the_way_back() {
     let note = folder.0.join("files/Note/Garden plan.notes");
     fs::write(&note, "").unwrap();
     let png = picture::packed(&drawing(300, 60)).unwrap();
-    store.keep(false, &What::Picture(png.clone()), &note, "17 2", "Garden plan, page 3").unwrap();
+    store.keep(false, &What::Picture(png.clone(), None), &note, "17 2", "Garden plan, page 3").unwrap();
     store.keep(true, &What::Text("“Water, then wait;\nthen water again.”".into()), Path::new("/elsewhere/Book.epub"), "4 120", "Book, page 80").unwrap();
     store.read_todos();
     store.read_digests();
@@ -378,7 +381,7 @@ fn excerpts_are_written_out_but_not_locked_ones() {
     }
     let at = |name: &str| folder.0.join("files/Note").join(name);
     store.keep(true, &What::Text("Two lines\nof it".into()), &at("Plan.notes"), "1 0", "Plan, page 1").unwrap();
-    store.keep(true, &What::Picture(picture::packed(&drawing(80, 40)).unwrap()), &at("Plan.notes"), "2 1", "Plan, page 2").unwrap();
+    store.keep(true, &What::Picture(picture::packed(&drawing(80, 40)).unwrap(), None), &at("Plan.notes"), "2 1", "Plan, page 2").unwrap();
     store.keep(true, &What::Text("Not for others".into()), &at("Diary.notes"), "1 0", "Diary, page 1").unwrap();
     store.read_digests();
     let first = store.digests.iter().find(|digest| digest.text.starts_with("Two")).unwrap().file.clone();
@@ -439,7 +442,7 @@ fn damaged_files_are_left_alone_and_never_crash() {
     // In the planner's folder: what cannot be read is not shown and stays as it is.
     let folder = Folder::new();
     let mut store = folder.store();
-    let good = store.add_todo(GENERAL, "Good", None).unwrap();
+    let good = store.add_todo(GENERAL, "Good", None, None).unwrap();
     let bad = good.with_file_name("bad.ics");
     fs::write(&bad, "BEGIN:VCALENDAR\r\nBEGIN:VTODO\r\nSUMM").unwrap();
     fs::write(good.with_file_name("empty.ics"), "").unwrap();
@@ -554,6 +557,9 @@ impl Tablet {
 
     fn of(folder: Folder, size: (i32, i32), page: Page) -> Self {
         let mut app = Planner::new(folder.store(), page);
+        app.reads = |_| None;
+        // Nothing is kept by itself unless a test waits for that.
+        app.pause = Duration::MAX;
         let started = Rc::new(RefCell::new(Vec::new()));
         let to = started.clone();
         app.start = Box::new(move |program, arguments| {
@@ -593,6 +599,31 @@ impl Tablet {
             self.tap(at.unwrap_or_else(|| panic!("no key for {letter}")));
         }
         self.tap((keys.x + keys.w - 40, keys.y + keys.h - 40));
+    }
+
+    /// The pen goes through these places with its tip down, or with its other end.
+    fn pen(&mut self, way: &[(i32, i32)], eraser: bool) {
+        let mut canvas = self.screen.canvas();
+        let place = |at: (i32, i32)| (at.0 as f64 + 0.4, at.1 as f64 + 0.4);
+        let (x, y) = place(way[0]);
+        self.app.pen(&mut canvas, Pen::Move { x, y });
+        self.app.pen(&mut canvas, Pen::Down { x, y, eraser });
+        for (x, y) in way[1..].iter().copied().map(place) {
+            self.app.pen(&mut canvas, Pen::Move { x, y });
+        }
+        self.app.pen(&mut canvas, Pen::Up);
+    }
+
+    /// Taps with the pen what `press` taps with a finger.
+    fn pen_press(&mut self, act: &str) {
+        let place = self.app.hits.iter().find(|(_, one)| format!("{one:?}").starts_with(act)).unwrap_or_else(|| panic!("no {act}")).0;
+        self.pen(&[(place.x + place.w / 2, place.y + place.h / 2)], false);
+    }
+
+    /// How many black pixels there are in this part of the screen.
+    fn black(&self, part: Rect) -> usize {
+        let (pixels, wide) = (self.screen.pixels(), self.screen.size().0);
+        (part.y..part.y + part.h).flat_map(|y| (part.x..part.x + part.w).map(move |x| (y * wide + x) as usize)).filter(|&at| pixels[at] == BLACK).count()
     }
 
     fn swipe(&mut self, by: i32) {
@@ -696,6 +727,441 @@ fn a_to_do_from_writing_it_to_deleting_it() {
 }
 
 #[test]
+fn a_to_do_is_written_by_hand_and_written_on_again() {
+    for size in [UPRIGHT, LYING] {
+        let mut tablet = Tablet::new(size, Page::Todos);
+        let today = tablet.app.store.now().date();
+        let size_of = |tablet: &Tablet| tablet.app.store.todos[0].picture.as_deref().map(|png| picture::size(png).unwrap());
+        // The empty list is ruled paper. What the pen writes there is a to-do, and the page
+        // stays the list: the driver draws on the paper alone, the program draws the same line.
+        let (paper, thick) = (tablet.app.paper.unwrap(), tablet.app.ink().unwrap().1);
+        assert!(tablet.app.hits.iter().all(|(place, _)| place.y + place.h <= paper.y) && (paper.x, paper.w, paper.y + paper.h) == (0, size.0, size.1));
+        assert!(tablet.black(Rect::new(300, paper.y + 130, 24, 2)) > 0);
+        let y = paper.y + 220;
+        let line = Rect::new(200, y, 201, 1);
+        let top = tablet.screen.pixels()[..(paper.y * size.0) as usize].to_vec();
+        tablet.pen(&[(200, y), (300, y), (400, y)], false);
+        assert_eq!((tablet.black(line), tablet.black(Rect::new(300, y - 10, 1, 20))), (201, thick as usize));
+        assert!(tablet.screen.pixels()[..(paper.y * size.0) as usize] == top[..] && tablet.has("Tab(") && tablet.has("Open(Write(Todo"));
+        // The choice of the day stands under the line that is written on, at the right.
+        let due = |tablet: &Tablet| tablet.app.hits.iter().find(|(_, act)| *act == app::Act::Due(1)).unwrap().0;
+        assert!((due(&tablet).y - paper.y) / 130 == 2 && due(&tablet).x > 500 && due(&tablet).h >= 110, "{:?}", due(&tablet));
+        let one = tablet.screen.pixels().to_vec();
+        // What is shown line by line is what a page drawn anew shows.
+        tablet.app.draw(&mut tablet.screen.canvas());
+        assert!(tablet.screen.pixels() == one);
+        // A hovering pen leaves nothing, and the hand that holds it does nothing, on a button either.
+        tablet.app.pen(&mut tablet.screen.canvas(), Pen::Move { x: 800.0, y: 800.0 });
+        tablet.press("Back");
+        tablet.press("Due(2)");
+        assert!(tablet.screen.pixels() == one);
+        // The pen's other end takes the middle out of the line.
+        tablet.pen(&[(300, y)], true);
+        assert!(tablet.black(line) < 170 && tablet.black(line) > 150);
+        // Writing that goes on beside it, on the next line, sends it a line further down.
+        tablet.pen(&[(420, y), (size.0 - 300, y)], false);
+        assert_eq!((due(&tablet).y - paper.y) / 130, 2);
+        tablet.pen(&[(200, y + 130), (400, y + 130)], false);
+        assert_eq!((due(&tablet).y - paper.y) / 130, 3);
+        tablet.pen_press("Due(1)");
+        assert_eq!(tablet.app.page(), &Page::Ink(app::Text::Todo(1)));
+        // Whatever is touched next, the to-do is kept first.
+        tablet.pen_press("Open(Lists");
+        let todo = tablet.app.store.todos[0].clone();
+        assert_eq!((tablet.app.page(), todo.text.as_str(), todo.due), (&Page::Lists, "", Some(today)));
+        tablet.pen_press("Back");
+        let (w, h) = size_of(&tablet).unwrap();
+        let grey = picture::unpacked(todo.picture.as_ref().unwrap()).unwrap();
+        assert!(grey.data.iter().filter(|&&grey| grey == 0).count() > 1000 && grey.data.iter().all(|grey| [0, 255].contains(grey)));
+        // Written on again it is there as it was; more is added, and the text beside it is another thing.
+        tablet.press("Open(Todo(");
+        tablet.press("Open(Ink(TodoText");
+        tablet.pen_press("Save");
+        assert_eq!(size_of(&tablet), Some((w, h)));
+        tablet.pen_press("Open(Ink(TodoText");
+        tablet.pen(&[(600, 600), (600, 800)], false);
+        tablet.pen_press("Save");
+        assert!(size_of(&tablet).unwrap().1 > 200);
+        tablet.pen_press("Open(Write(TodoText");
+        tablet.enter("fence");
+        assert!(tablet.app.store.todos[0].text == "fence" && size_of(&tablet).unwrap().1 > 200);
+        // The text can go again where there is writing.
+        tablet.pen_press("Open(Write(TodoText");
+        [[Key::Backspace; 5].as_slice(), &[Key::Enter]].concat().into_iter().for_each(|key| tablet.app.typed(&mut tablet.screen.canvas(), key));
+        assert!(tablet.app.store.todos[0].text.is_empty() && size_of(&tablet).unwrap().1 > 200);
+        tablet.pen_press("Open(Write(TodoText");
+        tablet.enter("fence");
+        // All of it rubbed out: the text is left. And what is closed without the tick is as it was.
+        for (way_out, left) in [("Back", true), ("Save", false)] {
+            tablet.pen_press("Open(Ink(TodoText");
+            tablet.pen_press("Eraser");
+            tablet.pen(&(0..80).map(|n| (if n % 2 == 0 { 20 } else { size.0 - 20 }, 140 + 20 * (n / 2) + 20 * (n % 2))).collect::<Vec<_>>(), false);
+            tablet.pen_press(way_out);
+            assert_eq!((tablet.app.store.todos[0].text.as_str(), size_of(&tablet).is_some()), ("fence", left));
+        }
+    }
+}
+
+#[test]
+fn handwriting_is_read_until_the_person_puts_the_text_right() {
+    let mut tablet = Tablet::new(UPRIGHT, Page::Todos);
+    tablet.app.reads = |ink| Some(format!("{} ways", ink.split('/').count()));
+    // The reading comes later, from a thread.
+    fn wait(tablet: &mut Tablet, text: &str) {
+        for _ in 0..300 {
+            tablet.app.tick(&mut tablet.screen.canvas());
+            if tablet.app.store.todos[0].text == text {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        panic!("{text}: {:?}", tablet.app.store.todos[0].text);
+    }
+    tablet.pen(&[(300, 700), (400, 700), (500, 700)], false);
+    tablet.pen(&[(300, 800), (500, 800)], false);
+    // The eraser takes the middle out of the first way, which makes two of it.
+    tablet.pen(&[(400, 700)], true);
+    tablet.app.act(app::Act::Save);
+    tablet.app.draw(&mut tablet.screen.canvas());
+    assert_eq!(tablet.app.store.todos[0].text, "");
+    wait(&mut tablet, "3 ways");
+    let todo = tablet.app.store.todos[0].clone();
+    // The ways are kept in the picture's own pixels, and the text is marked as a reading.
+    assert_eq!((todo.ink.as_deref(), todo.read), (Some("10:10/210:10/10:110 210:110"), true));
+    // More written: the ways from before are still known, and it is read anew.
+    tablet.pen_press("Open(Todo(");
+    tablet.pen_press("Open(Ink(TodoText");
+    tablet.pen(&[(300, 900), (500, 900)], false);
+    tablet.pen_press("Save");
+    wait(&mut tablet, "4 ways");
+    assert_eq!(tablet.app.store.todos[0].ink.as_deref(), Some("10:10/210:10/10:110 210:110/236:728 436:728"));
+    // Once the person has put the text right it is theirs: nothing reads over it.
+    tablet.pen_press("Open(Write(TodoText");
+    tablet.enter("x");
+    assert_eq!((tablet.app.store.todos[0].text.as_str(), tablet.app.store.todos[0].read), ("4 waysx", false));
+    tablet.pen_press("Open(Ink(TodoText");
+    tablet.pen(&[(300, 1000), (500, 1000)], false);
+    tablet.pen_press("Save");
+    std::thread::sleep(std::time::Duration::from_millis(200));
+    tablet.app.tick(&mut tablet.screen.canvas());
+    assert_eq!((tablet.app.store.todos[0].text.as_str(), tablet.app.store.todos[0].ink.as_ref().unwrap().split('/').count()), ("4 waysx", 5));
+    // A picture from a page has no ways: written on, it is not read, since half of it would be missing.
+    let from = tablet.app.store.todos[0].picture.clone().unwrap();
+    let mut tablet = Tablet::new(UPRIGHT, Page::Todos);
+    tablet.app.reads = |_| Some("half".into());
+    let file = tablet.app.store.add_todo(GENERAL, "", Some((from, None)), None).unwrap();
+    tablet.app.store.forget();
+    tablet.app.tick(&mut tablet.screen.canvas());
+    tablet.press("Open(Todo(");
+    tablet.press("Open(Ink(TodoText");
+    tablet.pen(&[(300, 1200), (500, 1200)], false);
+    tablet.pen_press("Save");
+    std::thread::sleep(std::time::Duration::from_millis(200));
+    tablet.app.tick(&mut tablet.screen.canvas());
+    let todo = tablet.app.store.todo(file).unwrap();
+    assert_eq!((todo.text.as_str(), todo.ink), ("", None));
+}
+
+#[test]
+fn writing_under_the_list_begins_a_to_do() {
+    for size in [UPRIGHT, LYING] {
+        // An empty list is all paper; with to-dos the paper is what is under them.
+        for full in [false, true] {
+            let mut tablet = Tablet::new(size, Page::Todos);
+            if full {
+                tablet.app.store.add_todo(GENERAL, "Post the parcel", None, None).unwrap();
+                tablet.app.store.forget();
+                tablet.app.tick(&mut tablet.screen.canvas());
+            }
+            let paper = tablet.app.paper.unwrap();
+            assert!(tablet.app.hits.iter().all(|(place, _)| place.y + place.h <= paper.y) && paper.y + paper.h == size.1, "{paper:?}");
+            // The ruled lines stay where they are under the pen.
+            let rules = |tablet: &Tablet| (paper.y + 60..size.1).filter(|&y| tablet.black(Rect::new(100, y, 24, 1)) > 0).collect::<Vec<_>>();
+            let before = rules(&tablet);
+            assert!(before.len() >= 2);
+            let y = paper.y + 200;
+            tablet.pen(&[(300, y), (500, y)], false);
+            assert_eq!((tablet.app.page(), tablet.black(Rect::new(300, y, 201, 1))), (&Page::Ink(app::Text::Todo(0)), 201));
+            assert_eq!(rules(&tablet), before);
+            tablet.shot(if full { "todos-writing" } else { "todos-first" });
+            tablet.app.act(app::Act::Save);
+            tablet.app.draw(&mut tablet.screen.canvas());
+            assert_eq!((tablet.app.page(), tablet.app.store.todos.iter().filter(|todo| todo.picture.is_some()).count()), (&Page::Todos, 1));
+            // On a to-do the pen is a finger, as it was.
+            tablet.pen_press("Open(Todo(");
+            assert!(matches!(tablet.app.page(), Page::Todo(_)));
+        }
+    }
+}
+
+#[test]
+fn an_hour_is_booked_by_drawing_a_box_and_writing_in_it() {
+    let day = NaiveDate::from_ymd_opt(2027, 3, 9).unwrap();
+    for size in [UPRIGHT, LYING] {
+        // From the month, as a person gets there: the calendar is read by who looks at it.
+        let mut tablet = Tablet::new(size, Page::Calendar);
+        tablet.app.reads = |ink| Some(format!("{} ways", ink.split('/').count()));
+        tablet.app.act(app::Act::Open(Page::Day(day)));
+        tablet.app.draw(&mut tablet.screen.canvas());
+        let (grid, _) = tablet.app.ink().unwrap();
+        // The hours on the screen, from their lines: the day opens with eight o'clock on it.
+        let lines: Vec<i32> = (grid.y..grid.y + grid.h).filter(|&y| tablet.black(Rect::new(grid.x, y, 24, 1)) > 0 && tablet.black(Rect::new(grid.x, y - 1, 24, 1)) == 0).collect();
+        let hour = lines[1] - lines[0];
+        let first = 8 - 8 % lines.len() as i32;
+        let at = |clock: f32| grid.y + ((clock - first as f32) * hour as f32) as i32;
+        // A box from a little after nine to a little before half past ten, in one way.
+        let (top, bottom) = (at(9.0) + 6, at(10.5) - 5);
+        tablet.pen(&[(400, top), (900, top), (900, bottom), (400, bottom), (400, top + 3)], false);
+        assert_eq!(tablet.app.page(), &Page::Ink(app::Text::Slot(day)));
+        // Its lines are where they were, and the ink is on the screen.
+        assert_eq!(tablet.black(Rect::new(400, top, 501, 1)), 501);
+        assert!(tablet.black(Rect::new(grid.x, lines[1], 24, 1)) > 0);
+        tablet.pen(&[(500, top + 40), (600, top + 40)], false);
+        tablet.pen(&[(650, top + 40), (700, top + 40)], false);
+        // Once the pen rests, the event is there; its title comes when the writing is read.
+        tablet.app.pause = Duration::ZERO;
+        let title = |tablet: &mut Tablet, many: usize| {
+            for _ in 0..300 {
+                tablet.app.tick(&mut tablet.screen.canvas());
+                let events = tablet.app.store.events(day, day + TimeDelta::days(1));
+                if events.len() == many && events.iter().all(|event| !event.shown.title.is_empty()) {
+                    return events.into_iter().map(|event| (event.shown.title, event.shown.start.time().to_string(), event.shown.end.time().to_string())).collect::<Vec<_>>();
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            panic!("no title: {:?} {:?}", tablet.app.page(), tablet.app.store.events(day, day + TimeDelta::days(1)).iter().map(|e| (e.shown.title.clone(), e.shown.start)).collect::<Vec<_>>());
+        };
+        assert_eq!(title(&mut tablet, 1), [("2 ways".to_string(), "09:00:00".to_string(), "10:30:00".to_string())]);
+        assert_eq!(tablet.app.page(), &Page::Day(day));
+        // It stands in its hours, and a touch opens it.
+        assert!(tablet.black(Rect::new(grid.x, at(9.0), grid.w - 8, 3)) > grid.w as usize * 2);
+        tablet.pen_press("Event(");
+        assert!(matches!(tablet.app.page(), Page::Form(_)));
+        tablet.pen_press("Back");
+        // Writing with no box is an hour from the half hour it is written in, beside what is there.
+        tablet.app.tick(&mut tablet.screen.canvas());
+        let last = lines.len() as i32 - 1;
+        let y = at((first + last) as f32 + 0.75);
+        tablet.pen(&[(grid.x + grid.w - 300, y), (grid.x + grid.w - 200, y + 20)], false);
+        let hours = |clock: i32| format!("{:02}:30:00", first + clock);
+        assert!(title(&mut tablet, 2).contains(&("1 ways".to_string(), hours(last), hours(last + 1))));
+        // The other hours of the day are a touch away.
+        tablet.press("Sheet(");
+    }
+}
+
+/// The calendar a day, three days, a week or a month at a time, as the person last chose.
+#[test]
+fn the_calendar_is_looked_at_as_it_was_chosen() {
+    let folder = Folder::new();
+    fs::remove_file(folder.0.join("state/planner/view.txt")).unwrap();
+    let mut tablet = Tablet::of(folder, UPRIGHT, Page::Calendar);
+    let today = tablet.app.store.now().date();
+    // A day where nothing was chosen; the month is under it.
+    assert_eq!(tablet.app.page(), &Page::Day(today));
+    tablet.app.draw(&mut tablet.screen.canvas());
+    tablet.press("Span(7)");
+    let monday = today - TimeDelta::days(today.weekday().num_days_from_monday() as i64);
+    assert_eq!(tablet.app.page(), &Page::Day(monday));
+    // A box in the third day's column is an event of that day.
+    let (grid, _) = tablet.app.ink().unwrap();
+    let (left, top) = (grid.x + grid.w * 2 / 7 + 20, grid.y + 30);
+    tablet.pen(&[(left, top), (left + 140, top), (left + 140, top + 200), (left, top + 200), (left, top + 3)], false);
+    tablet.app.pause = Duration::ZERO;
+    tablet.app.tick(&mut tablet.screen.canvas());
+    let wednesday = monday + TimeDelta::days(2);
+    assert_eq!(tablet.app.store.events(monday, monday + TimeDelta::days(7)).iter().map(|event| event.shown.start.date()).collect::<Vec<_>>(), [wednesday]);
+    // The next page is the next week, and the choice is kept.
+    tablet.app.strip(&mut tablet.screen.canvas(), ui::strips::Does::Next);
+    assert_eq!(tablet.app.page(), &Page::Day(monday + TimeDelta::days(7)));
+    assert_eq!(tablet.app.store.span(), 7);
+    tablet.press("Span(0)");
+    assert_eq!((tablet.app.page(), tablet.app.store.span()), (&Page::Calendar, 0));
+}
+
+#[test]
+fn a_box_is_told_from_writing() {
+    let way = |points: &[(i32, i32)]| points.iter().map(|&(x, y)| (x as f32, y as f32)).collect::<Vec<_>>();
+    // Four lines that do not quite meet, then a word: 200 pixels an hour from noon.
+    let sides = [way(&[(100, 105), (500, 100)]), way(&[(505, 100), (500, 395)]), way(&[(495, 400), (105, 405)]), way(&[(100, 400), (102, 110)])];
+    let word = way(&[(150, 200), (180, 240), (210, 200), (240, 240)]);
+    let all: Vec<_> = sides.iter().cloned().chain([word.clone()]).collect();
+    assert_eq!(app::slot(&all, 200, 12), Some((12 * 60 + 30, 14 * 60, Some("0:0 30:40 60:0 90:40".into()))));
+    // A box alone has no title; a word alone is no box, nor is a long line under it.
+    assert_eq!(app::slot(&sides, 200, 12), Some((12 * 60 + 30, 14 * 60, None)));
+    let lined = [word.clone(), way(&[(150, 260), (400, 262)])];
+    assert_eq!(app::slot(&lined, 200, 12).map(|(start, end, title)| (start, end, title.unwrap().matches('/').count())), Some((13 * 60, 14 * 60, 1)));
+    assert_eq!(app::slot(&[], 200, 12), None);
+}
+
+#[test]
+fn a_to_do_is_kept_when_the_pen_rests() {
+    let mut tablet = Tablet::new(UPRIGHT, Page::Todos);
+    let (paper, _) = tablet.app.ink().unwrap();
+    tablet.pen(&[(300, paper.y + 300), (500, paper.y + 300)], false);
+    // Not while the person is still at it.
+    tablet.app.pause = Duration::from_secs(60);
+    tablet.app.tick(&mut tablet.screen.canvas());
+    assert!(matches!(tablet.app.page(), Page::Ink(_)) && tablet.app.store.todos.is_empty());
+    tablet.app.pause = Duration::ZERO;
+    tablet.app.tick(&mut tablet.screen.canvas());
+    assert_eq!((tablet.app.page(), tablet.app.store.todos.iter().filter(|todo| todo.picture.is_some()).count()), (&Page::Todos, 1));
+    // What is written again on a to-do waits for the person.
+    tablet.pen_press("Open(Todo(");
+    tablet.pen_press("Open(Ink(TodoText");
+    tablet.pen(&[(300, 900), (500, 900)], false);
+    tablet.app.tick(&mut tablet.screen.canvas());
+    assert!(matches!(tablet.app.page(), Page::Ink(_)));
+}
+
+#[test]
+fn handwriting_from_a_notebook_is_read() {
+    let mut tablet = Tablet::new(UPRIGHT, Page::Todos);
+    tablet.app.reads = |ink| Some(format!("{} ways", ink.split('/').count()));
+    // As `planner add todo picture` keeps what `notes` hands over: the picture, then the ways.
+    let given = [drawing(80, 40), b"10:10 70:10/10:30 70:30".to_vec()].concat();
+    let (png, ink) = picture::split(&given).unwrap();
+    assert!(picture::packed(&given).is_err());
+    tablet.app.store.keep(false, &What::Picture(png, Some(String::from_utf8(ink.to_vec()).unwrap())), &tablet.app.store.files.join("Plan.notes"), "2 1", "Plan, page 2").unwrap();
+    for _ in 0..300 {
+        tablet.app.store.forget();
+        tablet.app.tick(&mut tablet.screen.canvas());
+        if tablet.app.store.todos.first().is_some_and(|todo| todo.text == "2 ways") {
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    panic!("{:?}", tablet.app.store.todos.first().map(|todo| &todo.text));
+}
+
+/// Ticks in several boxes, one after the other: all of them count when the pen rests.
+#[test]
+fn the_pen_ticks_several_at_once() {
+    let mut tablet = Tablet::new(UPRIGHT, Page::Todos);
+    for text in ["Post the parcel", "Mend the fence", "Call the dentist"] {
+        tablet.app.store.add_todo(GENERAL, text, None, None).unwrap();
+    }
+    tablet.app.store.forget();
+    tablet.app.tick(&mut tablet.screen.canvas());
+    let boxes: Vec<Rect> = tablet.app.hits.iter().filter(|(_, act)| format!("{act:?}").starts_with("Tick(")).map(|(place, _)| *place).collect();
+    for tick in &boxes[..2] {
+        tablet.pen(&[(tick.x + 30, tick.y + 60), (tick.x + 50, tick.y + 90), (tick.x + 110, tick.y + 20)], false);
+    }
+    std::thread::sleep(Duration::from_millis(750));
+    tablet.app.tick(&mut tablet.screen.canvas());
+    let open: Vec<&str> = tablet.app.store.todos.iter().filter(|todo| todo.done.is_none()).map(|todo| todo.text.as_str()).collect();
+    assert_eq!(open.len(), 1);
+}
+
+#[test]
+fn the_pen_ticks_crosses_and_strikes_out() {
+    let mut tablet = Tablet::new(UPRIGHT, Page::Todos);
+    for text in ["Post the parcel", "Mend the fence", "Call the dentist", "Water the seedlings"] {
+        tablet.app.store.add_todo(GENERAL, text, None, None).unwrap();
+    }
+    tablet.app.store.forget();
+    tablet.app.tick(&mut tablet.screen.canvas());
+    let open = |tablet: &Tablet| tablet.app.store.todos.iter().filter(|todo| todo.done.is_none()).count();
+    let place = |tablet: &Tablet, act: &str| tablet.app.hits.iter().find(|(_, one)| format!("{one:?}").starts_with(act)).unwrap().0;
+    let rest = |tablet: &mut Tablet| {
+        std::thread::sleep(Duration::from_millis(750));
+        tablet.app.tick(&mut tablet.screen.canvas());
+    };
+    // A tick drawn in the box, which is ink like all that the pen draws on the list.
+    let tick = place(&tablet, "Tick(");
+    assert!(tablet.app.ink().unwrap().0.contains((tick.x, tick.y)));
+    tablet.pen(&[(tick.x + 30, tick.y + 60), (tick.x + 50, tick.y + 90), (tick.x + 110, tick.y + 20)], false);
+    assert!(tablet.app.ink().is_some());
+    // It counts when the pen rests: a cross has two strokes, and is one to-do.
+    tablet.app.tick(&mut tablet.screen.canvas());
+    assert_eq!(open(&tablet), 4);
+    rest(&mut tablet);
+    assert_eq!(open(&tablet), 3);
+    let cross = place(&tablet, "Tick(");
+    tablet.pen(&[(cross.x + 30, cross.y + 30), (cross.x + 90, cross.y + 90)], false);
+    tablet.pen(&[(cross.x + 90, cross.y + 30), (cross.x + 30, cross.y + 90)], false);
+    rest(&mut tablet);
+    assert_eq!(open(&tablet), 2);
+    // A line through the words; a short stroke on them is nothing, and no touch either.
+    let row = place(&tablet, "Open(Todo(");
+    tablet.pen(&[(row.x + 300, row.y + 60), (row.x + 340, row.y + 70)], false);
+    assert!(tablet.black(Rect::new(row.x + 300, row.y + 50, 41, 30)) > 40);
+    let clean = |tablet: &mut Tablet| {
+        let now = tablet.screen.pixels().to_vec();
+        tablet.app.draw(&mut tablet.screen.canvas());
+        tablet.screen.pixels() == now
+    };
+    rest(&mut tablet);
+    assert!(open(&tablet) == 2 && tablet.app.page() == &Page::Todos && clean(&mut tablet));
+    tablet.pen(&[(row.x + 200, row.y + 60), (row.x + 700, row.y + 75)], false);
+    // The line is in the picture while it waits, and goes with the to-do.
+    let line = Rect::new(row.x + 440, row.y + 55, 20, 30);
+    assert!(tablet.black(line) >= 20);
+    rest(&mut tablet);
+    assert!(open(&tablet) == 1 && tablet.app.page() == &Page::Todos && clean(&mut tablet));
+    // The pen's tap is still a finger's.
+    tablet.pen_press("Open(Todo(");
+    assert!(matches!(tablet.app.page(), Page::Todo(_)));
+}
+
+/// With the real reader: PLANNER_NOTES names the folder of a `notes` built for this computer and
+/// NOMAD_READER the model's; without them nothing is tested here.
+#[test]
+fn notes_reads_the_ways_of_the_pen() {
+    let Ok(notes) = std::env::var("PLANNER_NOTES") else { return eprintln!("PLANNER_NOTES is not set: not tested") };
+    std::env::set_var("PATH", format!("{notes}:{}", std::env::var("PATH").unwrap()));
+    let ink = include_str!("../../recognise/tests/line.txt").lines().map(|way| way.replace(',', ":")).collect::<Vec<_>>().join("/");
+    assert_eq!(crate::read(&ink).unwrap().trim_end_matches('.'), include_str!("../../recognise/tests/line.expected").trim().trim_end_matches('.'));
+}
+
+#[test]
+fn writing_that_cannot_be_kept_stays_on_the_screen() {
+    let mut tablet = Tablet::new(UPRIGHT, Page::Todos);
+    let lists = tablet.app.store.root.join("todos");
+    fs::create_dir_all(lists.parent().unwrap()).unwrap();
+    fs::write(&lists, "in the way").unwrap();
+    let line = Rect::new(200, 700, 201, 1);
+    tablet.pen(&[(200, 700), (400, 700)], false);
+    // Nor is it left for another page while it cannot be kept.
+    tablet.app.act(app::Act::Open(Page::Lists));
+    tablet.app.draw(&mut tablet.screen.canvas());
+    assert!(tablet.app.said.contains("could not be saved") && tablet.has("Due(") && tablet.black(line) == 201);
+    // The pen on a button is a finger, also when it slides onto the paper: nobody draws ink for it.
+    let place = tablet.app.hits.iter().find(|(_, act)| *act == app::Act::Due(1)).unwrap().0;
+    tablet.app.pen(&mut tablet.screen.canvas(), Pen::Down { x: place.x as f64 + 9.0, y: place.y as f64 + 9.0, eraser: false });
+    tablet.app.pen(&mut tablet.screen.canvas(), Pen::Move { x: 300.0, y: 1100.0 });
+    assert_eq!((tablet.app.ink(), tablet.black(Rect::new(290, 1090, 20, 20))), (None, 0));
+    tablet.app.pen(&mut tablet.screen.canvas(), Pen::Up);
+    assert!(tablet.app.ink().is_some());
+    fs::remove_file(&lists).unwrap();
+    tablet.app.act(app::Act::Save);
+    tablet.app.tick(&mut tablet.screen.canvas());
+    assert!(tablet.app.page() == &Page::Todos && tablet.app.store.todos[0].picture.is_some());
+}
+
+#[test]
+fn a_screen_that_is_turned_takes_no_writing_away() {
+    let mut tablet = Tablet::new(UPRIGHT, Page::Todos);
+    tablet.pen(&[(200, 1800), (400, 1800)], false);
+    tablet.screen = Image::new(LYING.0, LYING.1);
+    tablet.app.draw(&mut tablet.screen.canvas());
+    // It is under the screen's foot now.
+    assert_eq!(tablet.black(Rect::new(200, 1300, 201, 1)), 0);
+    tablet.pen(&[(1700, 600), (1800, 600)], false);
+    tablet.app.act(app::Act::Save);
+    tablet.app.draw(&mut tablet.screen.canvas());
+    let (w, h) = picture::size(tablet.app.store.todos[0].picture.as_ref().unwrap()).unwrap();
+    assert!(w > 1600 && h > 1200, "{w} x {h}");
+    // Upright again it is made smaller to be seen whole.
+    tablet.screen = Image::new(UPRIGHT.0, UPRIGHT.1);
+    tablet.app.draw(&mut tablet.screen.canvas());
+    tablet.press("Open(Todo(");
+    tablet.press("Open(Ink(TodoText");
+    let (paper, _) = tablet.app.ink().unwrap();
+    assert!(tablet.screen.pixels().chunks(UPRIGHT.0 as usize).skip(paper.y as usize).all(|row| row[row.len() - 60..].iter().all(|&pixel| pixel == WHITE)));
+}
+
+#[test]
 fn an_event_from_writing_it_to_deleting_a_day_of_it() {
     for size in [UPRIGHT, LYING] {
         let mut tablet = Tablet::new(size, Page::Calendar);
@@ -755,7 +1221,7 @@ fn a_source_is_opened_where_it_was() {
     fs::write(&note, "").unwrap();
     fs::write(&book, "").unwrap();
     let store = folder.store();
-    store.keep(false, &What::Picture(picture::packed(&drawing(300, 60)).unwrap()), &note, "17 2", "It's a plan, page 3").unwrap();
+    store.keep(false, &What::Picture(picture::packed(&drawing(300, 60)).unwrap(), None), &note, "17 2", "It's a plan, page 3").unwrap();
     store.keep(true, &What::Text("Words".into()), &book, "4 120", "Book, page 80").unwrap();
     let mut tablet = Tablet::of(folder, UPRIGHT, Page::Todos);
     tablet.press("Open(Todo(");
@@ -815,11 +1281,11 @@ fn screens() {
             (GENERAL, "Frame the map", None),
             (GENERAL, "Learn to whistle", None),
         ] {
-            store.add_todo(list, text, due.map(|due| today + TimeDelta::days(due))).unwrap();
+            store.add_todo(list, text, None, due.map(|due| today + TimeDelta::days(due))).unwrap();
         }
-        let done = store.add_todo(GENERAL, "Fix the bicycle", None).unwrap();
+        let done = store.add_todo(GENERAL, "Fix the bicycle", None, None).unwrap();
         store.todo_done(&done, true).unwrap();
-        let written = |w, h| What::Picture(picture::packed(&writing(w, h)).unwrap());
+        let written = |w, h| What::Picture(picture::packed(&writing(w, h)).unwrap(), None);
         let picture = store.keep(false, &written(900, 150), &files.join("Note/Garden plan.notes"), "17 2", "Garden plan, page 3").unwrap();
         store.todo_due(&picture, Some(today)).unwrap();
         let words = "Whoever sows too early sows twice. The soil says when: take a handful, press it, and open your hand. If it falls apart, begin; if it stays a ball, go home and sharpen the hoe. There is always something to sharpen, and nothing that was sown into mud was ever thankful for the hurry.";
@@ -857,8 +1323,14 @@ fn screens() {
         look(Act::Open(Page::Put(picture.clone())), "put");
         look(Act::Tab(Page::Date(Date::Due(picture.clone()), today)), "due");
         look(Act::Tab(Page::Write(Text::Todo(1))), "write");
+        look(Act::Open(Page::Ink(Text::TodoText(picture.clone()))), "ink-again");
+        look(Act::Open(Page::Ink(Text::Todo(1))), "ink");
         look(Act::Open(Page::Write(Text::Address)), "address");
         look(Act::Tab(Page::Calendar), "month");
+        look(Act::Span(3), "three-days");
+        look(Act::Span(7), "week");
+        look(Act::Span(1), "day-view");
+        look(Act::Span(0), "month-view");
         look(Act::Month(first + Months::new(1)), "month-next");
         look(Act::Tab(Page::Day(today)), "day");
         look(Act::Tab(Page::Day(first + TimeDelta::days(11))), "day-other");

@@ -28,6 +28,9 @@ pub struct Excerpt {
     pub place: String,
     /// The same for a person: "Garden plan, page 3".
     pub source: String,
+    /// The pen's ways in a picture of handwriting, for the planner to read: `x:y x:y/x:y` in the
+    /// picture's pixels. Empty if there are none.
+    pub ink: String,
 }
 
 impl Excerpt {
@@ -47,7 +50,7 @@ impl Excerpt {
     fn give(&self, planner: &OsStr) -> io::Result<()> {
         let (form, body) = match &self.what {
             What::Text(text) => ("text", text.clone().into_bytes()),
-            What::Picture(w, h, greys) => ("picture", [format!("P5\n{w} {h}\n255\n").as_bytes(), greys].concat()),
+            What::Picture(w, h, greys) => ("picture", [format!("P5\n{w} {h}\n255\n").as_bytes(), greys, self.ink.as_bytes()].concat()),
         };
         let mut child = Command::new(planner).args(["add", if self.digest { "digest" } else { "todo" }, form]).arg(&self.file).args([&self.place, &self.source]).stdin(Stdio::piped()).spawn()?;
         // Its end of the pipe is closed after this, which is the end of what is given. One that
@@ -66,7 +69,7 @@ fn an_excerpt_is_given_whole() {
     let planner = folder.join("planner");
     fs::write(&planner, format!("#!/bin/sh\nprintf '%s|' \"$@\" > '{0}/asked'\ncat > '{0}/given'\n[ \"$2\" = todo ]\n", folder.display())).unwrap();
     fs::set_permissions(&planner, fs::Permissions::from_mode(0o755)).unwrap();
-    let mut excerpt = Excerpt { digest: false, what: What::Picture(600, 500, vec![7; 300_000]), file: "/a/It's here.notes".into(), place: "17 2".into(), source: "It's here, page 3".into() };
+    let mut excerpt = Excerpt { digest: false, what: What::Picture(600, 500, vec![7; 300_000]), file: "/a/It's here.notes".into(), place: "17 2".into(), source: "It's here, page 3".into(), ink: String::new() };
     excerpt.give(planner.as_os_str()).unwrap();
     assert_eq!(fs::read_to_string(folder.join("asked")).unwrap(), "add|todo|picture|/a/It's here.notes|17 2|It's here, page 3|");
     let given = fs::read(folder.join("given")).unwrap();
