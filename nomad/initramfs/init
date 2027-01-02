@@ -100,15 +100,16 @@ load() {
   modprobe "$@" > /tmp/modprobe.out 2>&1 || echo "nomad: modprobe $1 failed: $(cat /tmp/modprobe.out)" > /dev/kmsg
 }
 load gpio-rockchip   # a module in this config; the fixed regulators below wait for it
-# CPU speed: the screen driver computes every frame on the CPU and gets only a third of the frames out at the
+# CPU speed: the C screen driver computes every frame on the CPU and gets only a third of the frames out at the
 # bootloader's 816 MHz (measured: 33 frames/s and wrong greys; about 65 at 1.8 GHz and a clean grey ramp).
 # Stepping 1.1 -> 1.4 -> 1.6 -> 1.8 GHz was tried by hand on 2026-12-24 and held; the regulator starts at 1.00 V.
+# Full speed all the time took 231 mA from the battery with a still screen, schedutil 201 mA (2027-01-02): our
+# screen driver asks for full speed itself while it draws, the C one gets it by its governor as before.
 load fan53555; await 'grep -qx vdd_cpu /sys/class/regulator/regulator.*/name'
 for r in /sys/class/regulator/regulator.*; do [ "$(cat $r/name 2>/dev/null)" = vdd_cpu ] && V=$(cat $r/microvolts); done
 if [ -n "$V" ]; then
   load cpufreq-dt; await '[ -e /sys/devices/system/cpu/cpufreq/policy0/scaling_governor ]'
-  # shortcut: always full speed, fine for a 3-minute test; use schedutil with a boost during refreshes for real use
-  echo performance > /sys/devices/system/cpu/cpufreq/policy0/scaling_governor
+  echo performance > /sys/devices/system/cpu/cpufreq/policy0/scaling_governor   # for the start; see below
 else
   echo "nomad: no vdd_cpu regulator, CPU stays at the bootloader's speed" > /dev/kmsg
 fi
@@ -126,6 +127,8 @@ load panel-simple
 # The screen driver: our Rust one if the image has it, else the PineNote community's C driver ("screen-driver c" switches).
 if [ -n "$(find /lib/modules -name 'ebc_rs.ko*')" ]; then SCREEN=ebc_rs TEMP=temperature; else SCREEN=rockchip_ebc TEMP=temp_override; fi
 case "$T" in [1-9]|[1-4][0-9]) load $SCREEN $TEMP=$T;; *) T="unknown ($T), driver assumes 25"; load $SCREEN;; esac
+# Our driver asks for full speed while it draws, so the cores may slow down in between; the C one needs it always.
+[ $SCREEN = ebc_rs ] && [ -n "$V" ] && echo schedutil > /sys/devices/system/cpu/cpufreq/policy0/scaling_governor
 # Touchscreen, side strips and pen: our Rust drivers; without them the kernel's C driver, which knows the strips only.
 if [ -n "$(find /lib/modules -name truetouch_rs.ko)" ]; then
   # Touch, strips and pen share a supply of the power chip (LDO 8, 3.0 V, "vcc_tp" in the stock device tree). Android

@@ -138,7 +138,7 @@ mkbootimg --header_version 2 --pagesize 2048 --os_version 11.0.0 --os_patch_leve
   --base 0x10000000 --kernel_offset 0x8000 --ramdisk_offset 0x1000000 --second_offset 0xf00000 \
   --tags_offset 0x100 --dtb_offset 0x1f00000 \
   --kernel $B/arch/arm64/boot/Image --ramdisk $O/initramfs.cpio.lz4 --second $DTB --dtb $DTB \
-  --cmdline "console=ttyS2,1500000n8 earlycon=uart8250,mmio32,0xfe660000 clk_ignore_unused pd_ignore_unused panic=10 fbcon=font:TER16x32 $PAPER rdinit=/init" \
+  --cmdline "console=ttyS2,1500000n8 earlycon=uart8250,mmio32,0xfe660000 panic=10 fbcon=font:TER16x32 $PAPER rdinit=/init" \
   -o $O/nomad-recovery.img
 ls -la $O/nomad-recovery.img
 # the bootloader may load only as many bytes as the stock recovery image had: stay below that

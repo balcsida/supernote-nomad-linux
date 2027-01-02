@@ -91,8 +91,10 @@ If it differs from 1700, change both numbers in the device tree before you build
 
 ## Screen driver notes
 
-- The CPU has to run fast. At the boot loader's 816 MHz the C driver got a third of its frames out and the greys
-  came out wrong. The start-up script sets the `performance` governor.
+- The CPU has to run fast while the screen is drawn. At the boot loader's 816 MHz the C driver got a third of its
+  frames out and the greys came out wrong, so the start-up script sets the `performance` governor for it. With our
+  driver it sets `schedutil`, and the driver asks for full speed for as long as it draws: a still screen took
+  231 mA at full speed all the time and 201 mA this way. A page turn in the reader then starts about 35 ms later.
 - The panel's temperature picks the waveform. The SY7636A measures it only while the panel is powered.
 - The panel is not mirrored like the PineNote's. The C driver in our patch has its horizontal flip removed.
 - The waveform reader knows mode versions 0x19 and 0x43 (mine is 0x19). Other versions number their modes

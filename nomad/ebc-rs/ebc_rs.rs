@@ -1208,6 +1208,24 @@ unsafe extern "C" fn work(work: *mut bindings::work_struct) {
     // Where it waits with nothing to drive, `kick` wakes it: a hundredth of a second is only
     // how often it looks at the clock.
     let tick = msecs_to_jiffies(10);
+    // The processor's full speed for as long as there is something to drive: in between, the
+    // governor that init sets (`schedutil`) slows the cores down. A still screen took 231 mA
+    // from the battery at full speed all the time and 201 mA with it (measured 2027-01-02).
+    // SAFETY: All zeroes is a request that is in no list.
+    let mut speed: bindings::freq_qos_request = unsafe { zeroed() };
+    // SAFETY: Callable anywhere; null if nothing sets the processor's speed.
+    let policy = unsafe { bindings::cpufreq_cpu_get(0) };
+    // SAFETY: `policy` is ours until `cpufreq_cpu_put` below. `speed` stays where it is, and is
+    // taken out of the policy's list before this function returns.
+    let fast = !policy.is_null()
+        && unsafe {
+            bindings::freq_qos_add_request(
+                &raw mut (*policy).constraints,
+                &raw mut speed,
+                bindings::freq_qos_req_type_FREQ_QOS_MIN,
+                (*policy).cpuinfo.max_freq as i32,
+            )
+        } >= 0;
     loop {
         let mut panel = shared.panel.lock();
         shared.pen_to(&mut panel);
@@ -1307,6 +1325,14 @@ unsafe extern "C" fn work(work: *mut bindings::work_struct) {
             dev_err!(panel.dev, "refresh failed: {:?}\n", e);
             break;
         }
+    }
+    if fast {
+        // SAFETY: Added above, and still where it was.
+        unsafe { bindings::freq_qos_remove_request(&raw mut speed) };
+    }
+    if !policy.is_null() {
+        // SAFETY: Taken above.
+        unsafe { bindings::cpufreq_cpu_put(policy) };
     }
 }
 
