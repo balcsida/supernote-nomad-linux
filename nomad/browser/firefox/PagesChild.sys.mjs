@@ -6,6 +6,8 @@
 const SWIPE = 30;
 /// What stays in sight of the screen before, in the page's pixels: about two lines of text.
 const KEPT = 40;
+/// How long a page that was turned needs to the screen, in ms: a refresh before that would flash the page before.
+const SHOWN = 200;
 
 export class NomadPagesChild extends JSWindowActorChild {
   #from = null;
@@ -19,6 +21,9 @@ export class NomadPagesChild extends JSWindowActorChild {
         break;
       case "StyleSheetApplicableStateChanged":
         if (event.applicable) this.#icons(event.stylesheet.cssRules);
+        break;
+      case "pageshow":
+        if (this.contentWindow == this.contentWindow.top && !this.document.hidden) this.#turned();
         break;
       case "touchstart":
         // A second finger zooms, and two move a page that is zoomed in: Firefox's own ways. The page may have its own,
@@ -78,19 +83,25 @@ export class NomadPagesChild extends JSWindowActorChild {
     const [size, seen, at, overflow] = across ? ["scrollWidth", "clientWidth", "scrollLeft", "overflowX"] : ["scrollHeight", "clientHeight", "scrollTop", "overflowY"];
     const more = node => forward ? node[at] + node[seen] < node[size] - 1 : node[at] > 0;
     const move = (node, way) => node.scrollBy({ [across ? "left" : "top"]: forward ? way : -way, behavior: "instant" });
+    const turn = (node, way) => { move(node, way); this.#turned(); };
     for (; node; node = node.flattenedTreeParentNode) {
       if (node.nodeType == 1 && node != root && more(node) && ["auto", "scroll"].includes(win.getComputedStyle(node)[overflow])) {
-        return move(node, Math.max(node[seen] - KEPT, node[seen] / 2));
+        return turn(node, Math.max(node[seen] - KEPT, node[seen] / 2));
       }
     }
     if (root && more(root)) {
       const seen = across ? win.innerWidth : win.innerHeight - this.#covered(!forward) - KEPT;
-      move(win, seen);
+      turn(win, seen);
       // What the page keeps standing at the other edge may stand there only now. Both are one change on the screen.
       if (!across) move(win, -this.#covered(forward));
     } else if (win != win.top) {
       this.sendAsyncMessage("turn", { forward, across });
     }
+  }
+
+  /// Another page is on the screen: every few of them it is refreshed (Panel).
+  #turned() {
+    this.contentWindow.setTimeout(() => this.sendAsyncMessage("turned"), SHOWN);
   }
 
   /// How much of the screen's top, or foot, is under something that does not move with the page.

@@ -52,6 +52,9 @@ pref("ui.-moz-menuhovertext", "#ffffff");
 // for new add-ons after the start, and has them one start later.
 pref("extensions.startupScanScopes", 4);
 
+// After so many pages, turned or opened, the screen is refreshed once, which flashes; 0: never.
+pref("nomad.refresh.turns", 6);
+
 // Nothing moves by itself, and a page comes in one change.
 pref("ui.prefersReducedMotion", 1);
 pref("image.animation_mode", "none");

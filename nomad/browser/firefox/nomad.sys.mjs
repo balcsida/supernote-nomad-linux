@@ -3,6 +3,7 @@
 // that are turned and not scrolled (PagesChild.sys.mjs). Loaded by nomad.cfg in Firefox's main process.
 
 const { CustomizableUI } = ChromeUtils.importESModule("moz-src:///browser/components/customizableui/CustomizableUI.sys.mjs");
+const { Panel } = ChromeUtils.importESModule("chrome://nomad/content/PagesParent.sys.mjs");
 
 // What a swipe along a strip does: the choice for documents in Settings, "Side strips", or what it is there until
 // something is chosen (nomad/ui/src/strips.rs). The keys come from strip-swipe.
@@ -18,8 +19,7 @@ const DOES = {
   next: win => turn(win, true),
   previous: win => turn(win, false),
   menu: win => win.PanelUI.toggle(),
-  // The launcher waits at this pipe; the browser's user may not talk to the screen driver.
-  refresh: () => IOUtils.writeUTF8(Services.env.get("XDG_RUNTIME_DIR") + "/refresh", "\n", { mode: "append" }),
+  refresh: () => Panel.refresh(),
 };
 
 function turn(win, forward) {
@@ -37,6 +37,7 @@ ChromeUtils.registerWindowActor("NomadPages", {
       touchend: { mozSystemGroup: true },
       touchcancel: { mozSystemGroup: true },
       DOMWindowCreated: {},
+      pageshow: { mozSystemGroup: true },
       StyleSheetApplicableStateChanged: {},
     },
   },

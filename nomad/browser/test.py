@@ -107,6 +107,10 @@ is_("pages get black on white", firefox.page("const s = getComputedStyle(documen
 
 is_("icons that are cut out with a mask are black, a fade is not", firefox.page("const c = (s, p) => getComputedStyle(document.querySelector(s), p).backgroundColor; return [c('.icon'), c('.sign', '::before'), c('.fade')]"), ["rgb(0, 0, 0)", "rgb(0, 0, 0)", "rgb(255, 255, 255)"])
 
+# The panel's refresh, whose program always fails here (test.sh): the browser goes on, and ends, all the same.
+TURNS = "return ChromeUtils.importESModule('chrome://nomad/content/PagesParent.sys.mjs').Panel.turns"
+time.sleep(0.5); is_("a page that was opened counts once", firefox.window(TURNS), 1)
+
 # What keeps Firefox from scrolling with a real finger, which there is none of here. Its own menus do scroll.
 is_("a finger scrolls no page by itself", (firefox.page("return getComputedStyle(document.querySelector('p')).touchAction"), firefox.window("return getComputedStyle(document.documentElement).touchAction")), ("pinch-zoom", "auto"))
 
@@ -119,7 +123,12 @@ firefox.swipe(300, 700); is_("and back", firefox.page("return scrollY") < 1)
 firefox.strip("F14"); is_("the left strip turns a page", firefox.page("return scrollY") > tall - 120)
 firefox.strip("F13"); is_("and back", firefox.page("return scrollY") < 1)
 firefox.strip("F15"); is_("the right strip refreshes the screen", until(lambda: os.path.exists("/tmp/refreshed")))
-picture("page")
+flashes = lambda: len(open("/tmp/refreshed").read().split())
+before = flashes()
+for n in range(5): firefox.strip("F14")
+time.sleep(1.5); early = flashes() - before; firefox.strip("F14")
+is_("every sixth page refreshes it too", (early, until(lambda: flashes() - before)), (0, 1))
+firefox.page("scrollTo(0, 0)"); picture("page")
 
 # Typing: the keyboard comes with a field, takes its room from the page, and goes again.
 mouse.click(*firefox.place("#text"))
