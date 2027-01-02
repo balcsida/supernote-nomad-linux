@@ -82,11 +82,11 @@ sh nomad/add-firmware.sh nomad-recovery.img nomad-recovery-complete.img
 
 ## Two things that do not fit into the image
 
-Both go to the tablet's cache partition over USB, with Linux running (`dev/testnet.sh` first). Without them the
+Both go to the tablet over USB, the first to its data partition and the second to its cache partition, with Linux running (`dev/testnet.sh` first). Without them the
 rest works the same.
 
 ```sh
-sh dev/to-tablet.sh nomad/recognise/model recognise   # handwriting recognition, 14 MB
+sh dev/to-tablet.sh nomad/recognise/model /var/lib/nomad/recognise   # handwriting recognition, 64 MB, on the data partition
 sh nomad/koreader/pack.sh                             # makes out-7.4/koreader.sqfs, 58 MB (needs mksquashfs)
 ```
 
