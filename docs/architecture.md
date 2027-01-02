@@ -94,6 +94,25 @@ second and a half, the power key brings up the power menu (`settings power`), on
 On the charger it uses the light sleep, otherwise the deep one.
 KOReader (`nomad/koreader`) runs next to these as an unchanged package with our device files.
 
+### The browser
+
+`nomad/browser` makes Alpine's unchanged `firefox-esr` fit the tablet. It is a package of its own, `nomad-browser`,
+which is not in the image: Settings, System, "Install browser" gets it, and then `home` has a button for it.
+
+- `browser` starts it. The desktop runs as root, and a program that shows strangers' pages must not, so Firefox has a
+  user of its own. It reaches the screen and the network; the notebooks, Android's storage and the settings are not
+  even there for it. What it downloads is moved to `$NOMAD_FILES/Download` when it closes.
+- `firefox/prefs.js` are the defaults: black on white with greys only in pictures, nothing that moves by itself.
+  `firefox/nomad.cfg` loads the rest at Firefox's start: a swipe or a side strip turns a page in one change in place
+  of scrolling (`Pages*.sys.mjs`), and one bar with large buttons (`browser.css`). It also locks the port of the root
+  shell on the USB cable (2323), which a web page could otherwise send commands to.
+- Advertisements are blocked by uBlock Origin, Alpine's package `ublock-origin`: what blinks and reloads leaves
+  shadows on e-ink. It is in Firefox's menu under "Extensions".
+- `keyboard` (`nomad/keyboard`) is the on-screen keyboard of `ui` for programs that have none. It comes when a text
+  field is touched, and runs only as long as the browser does.
+
+These parts use Firefox's insides, which may change with every yearly ESR. `nomad/browser/test.sh` tells.
+
 They find each other through a few fixed things:
 
 - `$NOMAD_FILES`: the person's files, with `Note/` and `Document/`. `/android/media/0` when Android's storage is

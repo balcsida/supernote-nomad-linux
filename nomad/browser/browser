@@ -1,0 +1,58 @@
+#!/bin/sh
+# Firefox on the tablet's desktop, fit for e-ink:   browser [OPTIONS OF FIREFOX]
+#
+# Firefox is Alpine's own package, unchanged. What makes it fit this tablet is in firefox/ next to this script in the
+# repository; the package (nomad/build.sh) puts it where Firefox looks. The keyboard is nomad/keyboard.
+#
+# The desktop runs as root, and a program that shows strangers' pages must not. So Firefox has a user of its own, who
+# reaches the screen and the network: the notebooks, Android's storage and the settings are not even there for it.
+# What lies in that user's folders may be a trap, such as a link to /etc: as root, nothing is written or looked for there,
+# but for the downloads at the end.
+# shortcut: the compositor lets every program read the screen and type, so a Firefox that was taken over could too. Once
+# that matters, give it a socket with wp_security_context_v1, which sway keeps those away from.
+set -e
+NAME=browser HOME_DIR=/home/browser RUN=/run/browser STATE=${NOMAD_STATE:-/cache/mainline/settings} FILES=${NOMAD_FILES:-/cache/mainline/files}
+# Already open, or about to be: to the front with it.
+exec 9> /run/browser.lock
+flock -n 9 || { swaymsg -q '[app_id="^firefox-esr$"] focus'; exit 0; }
+id $NAME > /dev/null 2>&1 || adduser -D -h $HOME_DIR -s /sbin/nologin $NAME
+install -d -m 700 -o $NAME -g $NAME $HOME_DIR $RUN
+pkill -9 -u $NAME || : # left over from a start that was cut short
+
+# Its way to the screen: the compositor's socket once more, in a folder that is its own.
+rm -f $RUN/wayland; ln "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY" $RUN/wayland; chown $NAME $RUN/wayland
+# The same look for GTK's part of it (the letters, the buttons) as for the desktop, without a window's own buttons.
+mkdir -p $RUN-config/gtk-3.0
+{ cat /root/.config/gtk-3.0/settings.ini; echo 'gtk-decoration-layout=:'; } > $RUN-config/gtk-3.0/settings.ini
+
+# The side strip's refresh: only root may ask the screen driver, so Firefox writes a line here instead.
+rm -f $RUN/refresh; mkfifo -m 600 $RUN/refresh; chown $NAME $RUN/refresh
+# Open for both ways, so that there always is a reader: without one Firefox waits for it, and does not end.
+while read -r _; do ebc-refresh || :; sleep 1; done <> $RUN/refresh 9>&- & refresh=$!
+keyboard 9>&- & keys=$!
+
+# What was downloaded goes to the person's files, where the reader and the first screen find it. Plain files only,
+# none over another, and none that is still on its way.
+downloads() {
+  [ ! -L $HOME_DIR/Downloads ] || return 0
+  for f in $HOME_DIR/Downloads/*; do
+    [ -f "$f" ] && [ ! -L "$f" ] && [ "${f%.part}" = "$f" ] && [ ! -e "$f.part" ] || continue
+    name=$(basename "$f"); to=$FILES/Download/$name n=1
+    while [ -e "$to" ]; do n=$((n + 1)); case "$name" in ?*.*) to=$FILES/Download/${name%.*}-$n.${name##*.} ;; *) to=$FILES/Download/$name-$n ;; esac; done
+    mkdir -p "$FILES/Download" && mv "$f" "$to" && chown "$(stat -c %u:%g "$FILES/Download")" "$to"
+  done
+}
+downloads
+# Mostly there is nobody left to end, which is no reason to stop here (set -e).
+trap '{ kill $refresh $keys; pkill -9 -u $NAME; } 2> /dev/null || :; downloads' EXIT
+
+# A workspace of its own, not the whole screen: the keyboard takes its room from it. The first screen stays in sight
+# until Firefox has something to show.
+swaymsg -q 'for_window [app_id="^firefox-esr$"] move container to workspace browser, workspace browser'
+code=0
+unshare -m sh -c 'for d in /android /cache /root; do [ ! -d $d ] || mount -t tmpfs -o mode=755 none $d; done; exec "$@"' sh \
+  env -i PATH=/usr/bin:/bin HOME=$HOME_DIR USER=$NAME LANG=en_US.UTF-8 ${TZ:+TZ="$TZ"} XDG_RUNTIME_DIR=$RUN XDG_CONFIG_DIRS=$RUN-config WAYLAND_DISPLAY=wayland \
+    MOZ_ENABLE_WAYLAND=1 MOZ_CRASHREPORTER_DISABLE=1 NOMAD_STRIPS="$(sed -n 's/^ *strip_reader_//p' "$STATE/settings.txt" 2> /dev/null)" \
+    su -s /bin/sh -c 'cd && umask 077 && exec firefox-esr "$@"' -- $NAME browser "$@" || code=$?
+swaymsg -q '[app_id="^home$"] focus' || swaymsg -q 'workspace back_and_forth'
+exit $code

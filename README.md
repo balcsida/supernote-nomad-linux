@@ -20,7 +20,8 @@ every partition first.
 - Programs written in Rust for the e-ink screen: a home screen, a notes app that reads and writes Supernote
   `.note` files, a PDF and EPUB reader, a planner, settings, Supernote Cloud sync, and the boot menu.
   Handwriting search and conversion run offline on the tablet.
-- What is needed to run KOReader on it.
+- What is needed to run KOReader on it, and Firefox as a browser, in black and white and with
+  page turns in place of scrolling.
 - A build script that packs it into one image for the tablet's `recovery` partition. The stock `boot`
   partition and Android stay as they are.
 
@@ -75,7 +76,7 @@ photos of the panel.
 | `nomad/patches-7.4`, `nomad/patches` | Patch on Linux 7.4 (and the older one on the 6.19 PineNote tree) | GPL-2.0 |
 | `nomad/rk3566-supernote-nomad.dts` | Device tree | GPL-2.0+ or MIT |
 | `nomad/strip-swipe`, `nomad/autorotate` | Two small userspace tools | GPL-2.0 |
-| `nomad/ui`, `home`, `notes`, `reader`, `planner`, `recognise`, `settings`, `sncloud`, `snformat`, `bootmenu` | The programs and their shared crates | Apache-2.0 |
+| `nomad/ui`, `home`, `notes`, `reader`, `planner`, `recognise`, `settings`, `sncloud`, `snformat`, `bootmenu`, `keyboard`, `browser` | The programs and their shared crates | Apache-2.0 |
 | `nomad/koreader`, `dev/koreader-from-android.lua` | What makes KOReader fit the tablet | AGPL-3.0 |
 | `nomad/sleepd` | Puts the tablet to sleep | Apache-2.0 |
 | `nomad/initramfs`, `nomad/build.sh`, `nomad/nomad.config` | Start-up scripts, the build, the kernel config fragment | Apache-2.0 |

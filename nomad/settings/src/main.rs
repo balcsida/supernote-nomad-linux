@@ -93,6 +93,8 @@ const CHARGER: &str = "/sys/class/power_supply/rk817-charger";
 const AWAKE: &str = "/sys/power/wake_lock";
 /// What the packages of our own programs begin with.
 const OURS: &str = "nomad-";
+/// The web browser, a package that not every tablet has (nomad/browser).
+const BROWSER: &str = "/usr/bin/browser";
 /// Left by `upgrade` when it has installed something; gone with the next start.
 const UPGRADED: &str = "/run/upgraded";
 /// What `upgrade` has done so far, a line for every package.
@@ -260,6 +262,7 @@ enum Act {
     /// Asks the servers what is new, and installs all of it.
     CheckUpdates,
     Upgrade,
+    InstallBrowser,
 }
 
 /// One thing on a page, from the top down.
@@ -419,6 +422,7 @@ enum Doing {
     Cloud(bool),
     CheckUpdates,
     Upgrade,
+    InstallBrowser,
 }
 
 /// What only the system can say, as last heard. `None` is what nobody has answered yet: a
@@ -1442,16 +1446,20 @@ impl Settings {
             }
             Page::System => {
                 let read = |file: &str, before: &str| self.sys.read(file).map_or(String::new(), |text| format!("{before}{}", text.trim_end_matches('\0')));
-                vec![
+                let mut items = vec![
                     info("Tablet", read("/proc/device-tree/model", "")),
                     info("System", read("/etc/alpine-release", "Alpine Linux ")),
                     info("Kernel", read("/proc/sys/kernel/osrelease", "Linux ")),
                     go("", "Updates", "", Page::Updates),
                     go("", "Licences", "", Page::Licences),
-                ]
+                ];
+                if !self.sys.exists(BROWSER) {
+                    items.push(Item::Buttons(vec![("Install browser", Act::InstallBrowser, false)]));
+                }
+                items
             }
-            Page::Updates if self.facts.upgrading == Some(true) || matches!(self.job, Some((Doing::Upgrade, _))) => vec![
-                Item::Empty("download-simple", "Installing updates"),
+            Page::Updates if self.facts.upgrading == Some(true) || matches!(self.job, Some((Doing::Upgrade | Doing::InstallBrowser, _))) => vec![
+                Item::Empty("download-simple", "Installing"),
                 self.facts.progress.map_or(Item::Progress(0, 1), |(done, of)| Item::Progress(done, of)),
                 Item::Note("Leave the tablet on and Wi-Fi connected. You can keep using the tablet."),
             ],
@@ -1575,6 +1583,7 @@ impl Settings {
             Act::Reading(false) => ("Log out?", "Your place in books stays on this tablet. Other devices no longer learn of it.".into(), "Log out"),
             Act::Restart(true) => ("Restart into Android?", "The tablet leaves this system and starts the Supernote software.".into(), "Restart"),
             Act::UsualStrips => ("Set all swipes to default?", "What you chose for them is lost.".into(), "Set to default"),
+            Act::InstallBrowser => ("Install the browser?", "Firefox is a download of about 100 MB and takes 250 MB of storage.".into(), "Install"),
             _ => return None,
         };
         Some((title.into(), text, yes))
@@ -1601,7 +1610,7 @@ impl Settings {
             Some((Doing::Cloud(false), _)) => "Syncing…".into(),
             Some((Doing::CheckUpdates, _)) => "Checking for updates…".into(),
             // The page says it.
-            Some((Doing::Upgrade, _)) => String::new(),
+            Some((Doing::Upgrade | Doing::InstallBrowser, _)) => String::new(),
             None => String::new(),
         }
     }
@@ -1665,7 +1674,7 @@ impl Settings {
         if matches!(act, Act::BluetoothPower | Act::Pair(..) | Act::Reach(..)) && matches!(self.job, Some((Doing::Search, _))) {
             self.leave();
         }
-        let starts = matches!(act, Act::BluetoothPower | Act::Search | Act::Pair(..) | Act::Reach(..) | Act::WifiPower | Act::Connect(_) | Act::JoinTyped | Act::JoinHidden | Act::NetworkTime | Act::Login | Act::Logout | Act::Reading(_) | Act::Cloud(_) | Act::CheckUpdates | Act::Upgrade);
+        let starts = matches!(act, Act::BluetoothPower | Act::Search | Act::Pair(..) | Act::Reach(..) | Act::WifiPower | Act::Connect(_) | Act::JoinTyped | Act::JoinHidden | Act::NetworkTime | Act::Login | Act::Logout | Act::Reading(_) | Act::Cloud(_) | Act::CheckUpdates | Act::Upgrade | Act::InstallBrowser);
         if starts && self.job.is_some() {
             self.said = "Still busy. Try again in a moment.".into();
             return;
@@ -1855,6 +1864,16 @@ impl Settings {
                 self.facts.progress = None;
                 self.took(Doing::Upgrade, started);
             }
+            Act::InstallBrowser if upgrading(&self.sys) => self.said = "Updates are being installed. Try again in a moment.".into(),
+            Act::InstallBrowser => {
+                // The same script, and the same page with the progress.
+                let started = self.sys.start("upgrade", &["nomad-browser"], &[], &[], Duration::from_secs(1800));
+                self.facts.progress = None;
+                self.took(Doing::InstallBrowser, started);
+                if self.job.is_some() {
+                    return self.open(Page::Updates);
+                }
+            }
             Act::Restart(android) => self.said = power::go_down(&self.sys, if android { &["android"] } else { &[] }).into(),
             Act::Login => {
                 let account = self.fields[0].text().trim().to_string();
@@ -2034,9 +2053,12 @@ impl Settings {
             }
             // What it installed is used after a restart, as the page says.
             (Doing::Upgrade, true) => String::new(),
-            (Doing::CheckUpdates | Doing::Upgrade, false) if !online(&self.sys) => NO_CONNECTION.into(),
+            // The `upgrade` of an older system image does not know of names: it ends well, without the browser.
+            (Doing::InstallBrowser, _) if self.sys.exists(BROWSER) => "The browser is installed. Its button is on the home screen.".into(),
+            (Doing::CheckUpdates | Doing::Upgrade | Doing::InstallBrowser, false) if !online(&self.sys) => NO_CONNECTION.into(),
             (Doing::CheckUpdates, false) => "Could not check for updates. Try again later.".into(),
             (Doing::Upgrade, false) => "The updates could not be installed. Try again later.".into(),
+            (Doing::InstallBrowser, _) => "The browser could not be installed. Try again later.".into(),
             (Doing::Cloud(true), true) => {
                 // "download Note/Work/Plan.note": what it would do, and the file's name. Folders
                 // made or removed along the way are not listed.
@@ -2452,7 +2474,7 @@ impl App for Settings {
                                 new = true;
                             }
                         }
-                        Doing::Upgrade => {
+                        Doing::Upgrade | Doing::InstallBrowser => {
                             let now = Some(installed(&self.sys));
                             if now != self.facts.progress {
                                 self.facts.progress = now;

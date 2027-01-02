@@ -75,7 +75,7 @@ pub mod wide;
 pub mod window;
 
 pub use field::Field;
-pub use keyboard::{Key, Keyboard, LAYOUTS};
+pub use keyboard::{letters, Key, Keyboard, LAYOUTS};
 pub use text::{Align, Face, Type, BODY, HEAD, SMALL, STRONG, TITLE};
 use std::time::Duration;
 

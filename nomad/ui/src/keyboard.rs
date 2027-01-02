@@ -7,6 +7,7 @@
 //! chosen in Settings has them ([`LAYOUTS`]). For a field of numbers there are only digits.
 
 use crate::{kit, strips, Align, Canvas, Field, Rect, BLACK, BODY, SMALL, WHITE};
+use std::collections::BTreeSet;
 
 /// What a touch on the keyboard means, or a key of a real one ([`crate::typed`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -76,6 +77,14 @@ pub struct Keyboard {
 fn chosen(settings: &str) -> usize {
     let said = strips::kept(settings, "keyboard_layout");
     LAYOUTS.iter().position(|(_, layout, _)| Some(*layout) == said).unwrap_or(0)
+}
+
+/// Every letter and sign that can be typed, in whatever layout.
+pub fn letters() -> BTreeSet<char> {
+    let sets = [Set::Letters, Set::Signs, Set::Accents].map(|set| [false, true].map(|shift| (set, shift)));
+    let keyboards = (0..LAYOUTS.len()).flat_map(|layout| sets.concat().into_iter().map(move |(set, shift)| Keyboard { layout, set, shift, numbers: None }));
+    let caps = keyboards.flat_map(|keyboard| keyboard.rows().concat());
+    caps.filter_map(|(cap, _)| if let Cap::Char(letter) = cap { Some(letter) } else { None }).collect()
 }
 
 impl Keyboard {

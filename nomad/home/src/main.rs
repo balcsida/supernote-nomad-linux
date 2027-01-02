@@ -20,6 +20,7 @@
 //!                                                  if SWAYSOCK is set, directly otherwise
 //!     notes|reader thumb FILE OUT WIDTH HEIGHT     the picture of a first page
 //!     planner                  to-dos, the calendar and digests; started like `settings`
+//!     browser                  the web, where its package is installed (nomad/browser); started like `settings`
 //!     settings sync            one sync; its last line is shown
 //!     sncloud status           when the last sync was (`last_ok=`): another program's sync changes the marks
 //!     sncloud marks FILES      how each file stands with the cloud (see `files::marks`), always asked
@@ -68,6 +69,9 @@ const GAP: i32 = 64;
 /// or a screen that lies has no room for its second row of tiles.
 const CHOICE: i32 = 100;
 const KEYS: i32 = 620;
+/// What is said while the browser starts, and for how long: by then it is in front, or has failed.
+const OPENING: &str = "Opening the browser…";
+const OPENED: Duration = Duration::from_secs(15);
 /// How long what the tablet's start opened has to stay open before that start has gone well.
 const SETTLED: Duration = Duration::from_secs(10);
 
@@ -213,6 +217,12 @@ impl Env {
         }
     }
 
+    /// Whether `program` is on the tablet.
+    fn has(&self, program: &str) -> bool {
+        let path = self.path.clone().or_else(|| std::env::var_os("PATH")).unwrap_or_default();
+        std::env::split_paths(&path).any(|folder| folder.join(program).exists())
+    }
+
     /// Starts another program on the screen, with `file` to open if it is given one.
     fn start(&self, program: &str, file: Option<&Path>) -> io::Result<()> {
         if self.sway {
@@ -355,6 +365,7 @@ enum Hit {
     Sync,
     Settings,
     Planner,
+    Browser,
     /// The tile of this entry.
     Open(usize),
     Toggle(usize),
@@ -410,6 +421,8 @@ pub struct Home {
     complaint: String,
     /// The notice over the foot; gone with the next touch.
     said: Option<String>,
+    /// When the browser was last asked for.
+    opened: Instant,
     syncing: bool,
     /// When the last sync went well, as the cloud program last said; nothing until it has.
     synced: Option<String>,
@@ -468,6 +481,7 @@ impl Home {
             keyboard: Keyboard::new(),
             complaint: String::new(),
             said: None,
+            opened: Instant::now(),
             syncing: false,
             synced: None,
             now: 0,
@@ -817,11 +831,17 @@ impl Home {
             (Hit::Go(view), _) => self.enter(view, self.env.files.clone()),
             (Hit::Select, _) => self.mode = Mode::Select(Vec::new()),
             (Hit::Sync, _) => self.sync(),
-            (hit @ (Hit::Settings | Hit::Planner), _) => {
-                let program = if hit == Hit::Planner { "planner" } else { "settings" };
+            (hit @ (Hit::Settings | Hit::Planner | Hit::Browser), _) => {
+                let program = match hit {
+                    Hit::Planner => "planner",
+                    Hit::Browser => "browser",
+                    _ => "settings",
+                };
                 if let Err(e) = self.env.start(program, None) {
                     eprintln!("home: {program}: {e}");
                     self.said = Some(format!("The {program} cannot be opened. Restart the tablet and try again."));
+                } else if hit == Hit::Browser {
+                    (self.said, self.opened) = (Some(OPENING.into()), Instant::now());
                 }
             }
             (Hit::Open(index), _) => {
@@ -1047,7 +1067,8 @@ impl Home {
                 (_, open) => if open { "!sort-ascending" } else { "sort-ascending" },
             };
             let sync = if self.syncing { "!arrows-clockwise" } else { "arrows-clockwise" };
-            let icons: Vec<&str> = first.then_some("calendar-check").into_iter().chain([menu, "check-square", sync, "gear"]).collect();
+            let browser = (first && self.env.has("browser")).then_some("globe");
+            let icons: Vec<&str> = browser.into_iter().chain(first.then_some("calendar-check")).chain([menu, "check-square", sync, "gear"]).collect();
             let bar = kit::bar(canvas, &title, if first { "" } else { "caret-left" }, &icons);
             if first {
                 // Beside the title: under the bar it would take a row of tiles, and the foot is the pages'.
@@ -1060,7 +1081,7 @@ impl Home {
             // From the right, where the same three always stand. What was opened has its own order,
             // and no folders: a notebook is all there is to choose behind the first screen's plus.
             let plus = if first { Hit::NewNotebook } else { Hit::Plus };
-            hits.extend(bar.right.into_iter().rev().zip([Hit::Settings, Hit::Sync, Hit::Select, plus, Hit::Planner]));
+            hits.extend(bar.right.into_iter().rev().zip([Hit::Settings, Hit::Sync, Hit::Select, plus, Hit::Planner, Hit::Browser]));
         }
 
         let (cols, _) = grid(width, height, 0);
@@ -1286,6 +1307,9 @@ impl App for Home {
 
     fn tick(&mut self, canvas: &mut Canvas) {
         let mut changed = self.look();
+        if self.said.as_deref() == Some(OPENING) && self.opened.elapsed() >= OPENED {
+            (self.said, changed) = (None, true);
+        }
         while let Ok(answer) = self.done.1.try_recv() {
             match answer {
                 Msg::Thumb(name, made) => {

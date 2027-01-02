@@ -1,0 +1,9 @@
+{
+  "name": "uBlock0@raymondhill.net",
+  "description": "uBlock Origin needs 15 s on the tablet to prepare its lists. Pages do not wait for that, and it keeps the prepared lists for the next start after 3 s, not 53.",
+  "type": "storage",
+  "data": {
+    "userSettings": [["suspendUntilListsAreLoaded", "false"]],
+    "advancedSettings": [["selfieDelayInSeconds", "3"]]
+  }
+}

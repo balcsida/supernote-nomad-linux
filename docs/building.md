@@ -98,11 +98,18 @@ then on the PC `nc -N 172.16.42.1 5000 < out-7.4/koreader.sqfs`.
 The crates have tests that run without a tablet:
 
 ```sh
-for c in snformat ui bootmenu home notes reader planner recognise settings sncloud; do (cd nomad/$c && cargo test); done
+for c in snformat ui bootmenu home notes reader planner recognise settings sncloud keyboard; do (cd nomad/$c && cargo test); done
 ```
 
 One test in `settings` (`pages_are_drawn_before_the_system_answers`) measures time and can fail on a busy
 PC. It passes when run alone.
+
+The browser has a test of its own, in a container (podman, docker or Apple's `container`), to run for every new
+Firefox ESR as well:
+
+```sh
+sh nomad/browser/test.sh
+```
 
 The pure parts of the kernel modules are plain Rust files with their own tests, for example:
 

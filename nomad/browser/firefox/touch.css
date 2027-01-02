@@ -1,0 +1,6 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+/* One finger scrolls nothing by itself: Firefox does that on a thread of its own, at once and dozens of times a swipe,
+   whatever a listener says. So every swipe is left to PagesChild.sys.mjs. Two fingers still zoom a page and move it. */
+* { touch-action: pinch-zoom; }
+/* Firefox's own menus have nobody else to scroll them. */
+@-moz-document url-prefix("chrome://") { * { touch-action: auto; } }

@@ -238,6 +238,8 @@ The kernel modules use no crates besides the kernel's own.
 | wayland-backend | 0.3.17 | MIT |
 | wayland-client | 0.31.15 | MIT |
 | wayland-protocols | 0.32.13 | MIT |
+| wayland-protocols-misc | 0.3.12 | MIT |
+| wayland-protocols-wlr | 0.3.12 | MIT |
 | wayland-scanner | 0.31.11 | MIT |
 | wayland-sys | 0.31.11 | MIT |
 | webpki-roots | 1.0.12 | CDLA-Permissive-2.0 |

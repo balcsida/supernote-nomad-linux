@@ -71,7 +71,7 @@ choice and an empty page's line are centred.
 ## The parts (`kit`)
 
 - `bar`: every screen has one. Left: back or close. Then the title. Right: at most four icons
-  (five on home's first screen, which leads to the planner too)
+  (five on home's first screen, which leads to the planner too, and six with the browser)
   for what the screen is for. Nothing else in it, except the button to the files beside the title
   of home's first screen.
 - `row`: label left, value right, then `Tail::Go` (leads on), `Tail::Switch`, `Tail::Tick`.

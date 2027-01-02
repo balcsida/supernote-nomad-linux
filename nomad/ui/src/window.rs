@@ -20,11 +20,13 @@ use crate::{
 use std::{
     ffi::{c_char, c_int, c_long, c_uint, c_void},
     fs::File,
+    io,
     os::fd::{AsFd, AsRawFd, FromRawFd, OwnedFd},
     path::Path,
     time::{Duration, Instant},
 };
 use wayland_client::{
+    backend::WaylandError,
     delegate_noop, event_created_child,
     globals::{registry_queue_init, GlobalListContents},
     EventQueue,
@@ -73,15 +75,15 @@ extern "C" {
 }
 
 /// The picture the compositor shows: memory shared with it, 32 bits per pixel.
-struct Picture {
+pub struct Picture {
     pixels: *mut u32,
-    width: i32,
-    height: i32,
-    buffer: WlBuffer,
+    pub width: i32,
+    pub height: i32,
+    pub buffer: WlBuffer,
 }
 
 impl Picture {
-    fn new(shm: &WlShm, qh: &QueueHandle<Window>, width: i32, height: i32) -> Option<Self> {
+    pub fn new<W: Dispatch<WlShmPool, ()> + Dispatch<WlBuffer, ()> + 'static>(shm: &WlShm, qh: &QueueHandle<W>, width: i32, height: i32) -> Option<Self> {
         let bytes = (width * height * 4) as usize;
         // SAFETY: Plain calls into the C library; the results are checked. The mapping stays
         // until `drop`.
@@ -102,6 +104,12 @@ impl Picture {
         let buffer = pool.create_buffer(0, width, height, width * 4, wl_shm::Format::Xrgb8888, qh, ());
         pool.destroy();
         Some(Self { pixels, width, height, buffer })
+    }
+
+    /// To draw on it.
+    pub fn canvas(&mut self) -> Canvas<'_> {
+        // SAFETY: The mapping is that large and nothing else in this program uses it.
+        Canvas::new(unsafe { std::slice::from_raw_parts_mut(self.pixels, (self.width * self.height) as usize) }, self.width, self.height)
     }
 }
 
@@ -152,10 +160,8 @@ struct Window {
 impl Window {
     /// Lets `call` at the picture and at what stands on it, and keeps count of where it drew.
     fn on(&mut self, call: impl FnOnce(&mut Stage<dyn App>, &mut Canvas)) {
-        let Some(picture) = &self.picture else { return };
-        // SAFETY: The mapping is that large and nothing else in this program uses it.
-        let pixels = unsafe { std::slice::from_raw_parts_mut(picture.pixels, (picture.width * picture.height) as usize) };
-        let mut canvas = Canvas::new(pixels, picture.width, picture.height);
+        let Some(picture) = &mut self.picture else { return };
+        let mut canvas = picture.canvas();
         call(&mut self.stage, &mut canvas);
         if let Some(drawn) = canvas.damage() {
             self.damage = Some(self.damage.map_or(drawn, |old| old.union(drawn)));
@@ -506,7 +512,11 @@ pub fn dispatch<S>(queue: &mut EventQueue<S>, state: &mut S, wait: impl FnOnce(&
         // SAFETY: One entry, as said. Waits for the compositor, or until the time is up.
         let ready = unsafe { poll(&mut fd, 1, wait.map_or(-1, |wait| wait.as_millis().min(60_000) as c_int)) };
         if ready > 0 {
-            guard.read()?;
+            match guard.read() {
+                // What came was not for us to hear of, or not yet a whole message.
+                Err(WaylandError::Io(e)) if e.kind() == io::ErrorKind::WouldBlock => {}
+                read => _ = read?,
+            }
         }
     }
     queue.dispatch_pending(state)?;
