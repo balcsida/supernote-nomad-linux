@@ -30,11 +30,20 @@
 //! with it. A list that is there but cannot be read locks everything below its folder, and
 //! one of the Supernote software's that cannot be read locks everything in its storage.
 //!
+//! That software has one password for all its locks, and [`password`] reads it where it lies:
+//! in the data of its settings program, `data/com.ratta.settings` next to `media`, the table
+//! `t_varchar` of `databases/settings.db` has it under the name `file_lock_password`. Since a
+//! firmware of 2026 it is encrypted there: `v1$`, then in base64 a nonce of 12 bytes and what
+//! AES-256-GCM made of the password, with the 32 bytes of `files/secure_field.key` as the key.
+//! Before that it stood there as it is. Notebooks are opened with it (`notes` asks for it);
+//! for a folder or a document nothing asks yet, so those stay shut.
+//!
 //! This keeps a locked file shut in the tablet's own programs, and no more than that: the
 //! file is not encrypted, here or in the Supernote software, so a shell, a cable or another
 //! program reads it all the same.
 
 use crate::sqlite;
+use aes_gcm::{aead::Aead, Aes256Gcm, KeyInit};
 use std::{
     collections::BTreeMap,
     fs, io,
@@ -49,14 +58,15 @@ pub const LIST: &str = ".locked";
 /// counts from the storage, and a line of a `.locked` from the list's folder.
 const THEIRS: [&str; 2] = ["/storage/emulated/0/", "/sdcard/"];
 
-/// Says whether what was typed is the password that the Supernote software locks files with.
-/// Nobody knows yet how that software keeps its password, so there is nothing to ask: and
-/// while this is `None`, what is locked does not open here at all. That is on purpose; never
-/// put something here that says yes without knowing.
-// shortcut: no check. When the place and the form of the stock password are known (from a
-// throwaway password on the tablet, see the report of the lock work), write the function
-// that reads it and name it here; the programs then ask for the password.
-pub const CHECK: Option<fn(&str) -> bool> = None;
+/// The bytes behind base64 `text`.
+fn unbase64(text: &str) -> Option<Vec<u8>> {
+    const LETTERS: &str = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let sixes: Vec<u32> = text.trim_end_matches('=').chars().map(|letter| LETTERS.find(letter).map(|at| at as u32)).collect::<Option<_>>()?;
+    Some(sixes.chunks(4).flat_map(|four| {
+        let bits = four.iter().fold(0, |bits, six| bits << 6 | six) << (6 * (4 - four.len()));
+        bits.to_be_bytes().into_iter().skip(1).take(four.len() - 1)
+    }).collect())
+}
 
 /// `path` with its links and dots resolved, as far up as it is there.
 fn real(path: &Path) -> PathBuf {
@@ -94,15 +104,42 @@ struct Theirs {
 /// Android runs, which is never while this does.
 static READ: Mutex<BTreeMap<PathBuf, Theirs>> = Mutex::new(BTreeMap::new());
 
-/// The paths that one of the Supernote software's lists names, as that software writes them;
-/// none if the list is not there.
-fn named(list: &Path, log: &Path) -> Result<Vec<String>, String> {
+/// What is in `columns` of a table in one of the Supernote software's databases, row by row;
+/// no rows if the database is not there.
+fn rows<const N: usize>(main: &Path, log: &Path, table: &str, columns: [&str; N]) -> Result<Vec<[Option<String>; N]>, String> {
     let read = |file: &Path| match fs::read(file) {
         Err(e) if absent(&e) => Ok(None),
         read => read.map(Some).map_err(|e| e.to_string()),
     };
-    let Some(main) = read(list)? else { return Ok(Vec::new()) };
-    Ok(sqlite::texts(&main, &read(log)?.unwrap_or_default(), "encryption_file", "path")?)
+    let Some(main) = read(main)? else { return Ok(Vec::new()) };
+    Ok(sqlite::texts(&main, &read(log)?.unwrap_or_default(), table, columns)?)
+}
+
+/// The password that the Supernote software locks with, for what lies at `path` in its
+/// storage. `None`: none is set there, or it cannot be read; then what is locked stays shut,
+/// for there is nothing to hold a typed password against.
+pub fn password(path: &Path) -> Option<String> {
+    let path = real(path);
+    let settings = path.ancestors().find(|folder| folder.ends_with("media/0"))?.join("../../data/com.ratta.settings");
+    secret(&settings).unwrap_or_else(|fault| {
+        eprintln!("lock: {}: {fault}", settings.display());
+        None
+    })
+}
+
+/// The password in the data of the Supernote software's `settings`, if one is set.
+fn secret(settings: &Path) -> Result<Option<String>, String> {
+    let main = settings.join("databases/settings.db");
+    let mut all = rows(&main, &main.with_extension("db-wal"), "t_varchar", ["name", "value"])?.into_iter();
+    let value = all.find_map(|[name, value]| value.filter(|_| name.as_deref() == Some("file_lock_password")));
+    let Some(value) = value.filter(|value| !value.is_empty()) else { return Ok(None) };
+    let Some(sealed) = value.strip_prefix("v1$") else { return Ok(Some(value)) };
+    let sealed = unbase64(sealed).ok_or("a password that is not base64")?;
+    let (nonce, sealed) = sealed.split_first_chunk::<12>().ok_or("a password that is cut short")?;
+    let key = fs::read(settings.join("files/secure_field.key")).map_err(|e| format!("its key: {e}"))?;
+    let key = Aes256Gcm::new_from_slice(&key).map_err(|_| "a key of another length")?;
+    let plain = key.decrypt(nonce.into(), sealed).map_err(|_| "a password that its key does not open")?;
+    String::from_utf8(plain).map(Some).map_err(|_| "a password that is not text".into())
 }
 
 impl Theirs {
@@ -133,7 +170,8 @@ impl Theirs {
     fn read(&self, storage: &Path) -> Option<Vec<PathBuf>> {
         let mut lines = Vec::new();
         for [list, log] in &self.lists {
-            for path in named(list, log).map_err(|e| eprintln!("lock: {}: {e}", list.display())).ok()? {
+            let named = rows(list, log, "encryption_file", ["path"]).map_err(|e| eprintln!("lock: {}: {e}", list.display())).ok()?;
+            for path in named.into_iter().flatten().flatten() {
                 match THEIRS.iter().find_map(|theirs| path.strip_prefix(theirs)) {
                     Some(below) => lines.push(small(&storage.join(below.trim_start_matches('/')))),
                     // shortcut: what is in another storage (a memory card) is left out, for no
@@ -420,10 +458,43 @@ mod tests {
     }
 
     #[test]
-    fn nothing_here_says_yes_to_a_password() {
-        // Until somebody knows how the Supernote software keeps its password. Whoever changes
-        // this test has a function that was tried on the tablet with a password made for it.
-        assert!(CHECK.is_none());
+    fn the_password_of_the_supernote_software_is_read_where_it_lies() {
+        let root = android("password", &["Note/Diary.note"]);
+        let (diary, settings) = (root.join("Note/Diary.note"), root.join("../../data/com.ratta.settings"));
+        // No settings of that software, and no storage of Android's at all: no password.
+        assert_eq!((password(&diary), password(Path::new("/nowhere/Diary.note"))), (None, None));
+        let (file, key) = (settings.join("databases/settings.db"), settings.join("files/secure_field.key"));
+        for file in [&file, &key] {
+            fs::create_dir_all(file.parent().unwrap()).unwrap();
+        }
+        let bytes = fs::read(Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures/settings.db")).unwrap();
+        // The database as it is, or with these letters in place of as many others.
+        let put = |from: &str, to: &str| {
+            let at = bytes.windows(from.len()).position(|letters| letters == from.as_bytes()).unwrap();
+            fs::write(&file, [&bytes[..at], to.as_bytes(), &bytes[at + from.len()..]].concat()).unwrap();
+        };
+        put("v1$", "v1$");
+        // Without its key it cannot be told, nor with another one or half of one.
+        assert_eq!(password(&diary), None);
+        let right: Vec<u8> = (0..32).collect();
+        for wrong in [vec![7; 32], right[..16].to_vec(), Vec::new()] {
+            fs::write(&key, wrong).unwrap();
+            assert_eq!(password(&diary), None);
+        }
+        fs::write(&key, right).unwrap();
+        assert_eq!(password(&diary).as_deref(), Some("Made-up!1"));
+        // Also for what is not there yet, and by another way to the same file.
+        assert_eq!(password(&root.join("Note/../Note/New.note")).as_deref(), Some("Made-up!1"));
+        // One letter of it changed, or something that is not base64: not another password, none.
+        for broken in ["v1$ZGVmZ2hpamtsbW5vBXq6B", "v1$ZGVmZ2hpamtsbW5vBXq6*"] {
+            put("v1$ZGVmZ2hpamtsbW5vBXq6A", broken);
+            assert_eq!(password(&diary), None, "{broken}");
+        }
+        // No password that locks files is set; and one of an older firmware, kept as it is.
+        put("file_lock_password", "file_lock_passwort");
+        assert_eq!(password(&diary), None);
+        put("v1$", "old");
+        assert!(password(&diary).unwrap().starts_with("oldZGVm"));
     }
 
     #[test]

@@ -112,7 +112,7 @@ No page for the others: none of them has a meaning in this system yet.
 
 ## Not in this system at all
 
-Bluetooth (the chip's Bluetooth half has no driver setup), screen lock and file passwords,
+Bluetooth (the chip's Bluetooth half has no driver setup), screen lock, setting the password that locks files,
 the app store and plugins, sideloading, the sidebar's contents, handwriting recognition,
 sending files from a phone or browser, screen mirroring, screenshots, search, the usage-report switch.
 

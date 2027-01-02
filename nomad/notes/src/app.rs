@@ -814,9 +814,9 @@ pub struct App {
     /// was searched for, or nothing if these are the keywords.
     pub found: Vec<(String, String, Act)>,
     searched: Option<String>,
-    /// Says whether a typed password is the one that locks files (`ui::lock::CHECK`); without
-    /// it a locked notebook is not opened at all.
-    pub check: Option<fn(&str) -> bool>,
+    /// The password that locks files, for a notebook (`ui::lock::password`); where there is
+    /// none to hold a typed one against, a locked notebook is not opened at all.
+    pub password: fn(&Path) -> Option<String>,
     /// While the password of a locked notebook is asked for: what was being done, to be done
     /// again when it is right. And the notebook it was right for, until that is done: all
     /// that is ever kept of a password, and only here, in memory.
@@ -892,18 +892,18 @@ impl App {
             keyboard: Keyboard::new(),
             found: Vec::new(),
             searched: None,
-            check: lock::CHECK,
+            password: lock::password,
             after: None,
             unlocked: None,
         }
     }
 
     /// The program with no notebook open: the one at `path` is locked, and its password is
-    /// asked for first. `check` says whether it is right.
-    pub fn locked(path: PathBuf, check: fn(&str) -> bool) -> Self {
+    /// asked for first.
+    pub fn locked(path: PathBuf, password: fn(&Path) -> Option<String>) -> Self {
         // (The list of notebooks is where that one is; nothing is read or kept until it opens.)
         let mut app = Self::new(path.with_extension("notes"), Book::new(), None);
-        (app.file, app.check) = (PathBuf::new(), Some(check));
+        (app.file, app.password) = (PathBuf::new(), password);
         app.act(Act::File(path));
         app
     }
@@ -1551,7 +1551,7 @@ impl App {
                 eprintln!("notes: {e}");
                 return format!("“{name}” cannot be opened. It is not a notebook this tablet can read.");
             }
-            if self.check.is_none() {
+            if (self.password)(&path).is_none() {
                 return lock::shut(&name);
             }
             // Dots for letters, and as many letters as the Supernote software allows.
@@ -1800,7 +1800,7 @@ impl App {
     /// Enter on the password of the locked notebook at `path`: if it is right, what was being
     /// done goes on. What was typed is wiped at once, right or wrong, and never kept or told.
     fn unlock(&mut self, path: PathBuf) {
-        let right = self.check.is_some_and(|check| check(self.field.text()));
+        let right = (self.password)(&path).is_some_and(|password| password == self.field.text());
         self.field.clear();
         self.changed();
         if !right {

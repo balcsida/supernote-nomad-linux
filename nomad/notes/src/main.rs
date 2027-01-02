@@ -17,7 +17,7 @@
 //!
 //! A notebook that the Supernote software has locked with a password (`ui::lock`) is not read
 //! by any of these: not opened, not drawn small, not copied. Where a password can be checked
-//! it is asked for first; where not (so it is today), the notebook stays shut.
+//! it is asked for first; where not (none is set), the notebook stays shut.
 //!
 //! How the three pens and the eraser are set, and at which edge of the screen the bar of tools
 //! stands, is kept in `$NOMAD_STATE/notes.txt` (the folder is `/cache/mainline/settings` if
@@ -656,11 +656,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         None => PathBuf::from(env::var_os("HOME").ok_or("HOME is not set")?).join("notebook.notes"),
     };
     let named = std::path::absolute(&named).unwrap_or(named);
-    let mut notes = match (app::load(named.clone()), ui::lock::CHECK) {
-        (Ok((file, book, note)), _) => app::App::new(file, book, note),
+    let mut notes = match app::load(named.clone()) {
+        Ok((file, book, note)) => app::App::new(file, book, note),
         // Locked: its password first, where one can be checked; where not, it stays shut.
-        (Err(e), Some(check)) if e == app::LOCKED => app::App::locked(named, check),
-        (Err(e), _) => return Err(e.into()),
+        Err(e) if e == app::LOCKED && ui::lock::password(&named).is_some() => app::App::locked(named, ui::lock::password),
+        Err(e) => return Err(e.into()),
     };
     // How the pens were set the last time; nothing kept, or nonsense, means as they come.
     notes.state = Some(app::state());

@@ -252,7 +252,7 @@ fn resume(env: &Env, settled: Duration) -> Option<()> {
     // Only what the files show and a touch could open: nothing outside them or behind a link.
     let inside = files::plain(&env.files, &file) && !file.components().any(|part| part == Component::ParentDir);
     // And not what is locked: the first screen is shown, where it has its lock.
-    let program = env.opener(files::entry(&file).filter(|entry| inside && !shut(entry))?.kind)?;
+    let program = env.opener(files::entry(&file).filter(|entry| inside && !entry.locked)?.kind)?;
     fs::write(&trying, "").ok()?;
     // Our own child, not sway's as after a touch: this has to know when it is closed.
     let mut child = env.command(program).arg(&file).spawn().ok()?;
@@ -273,11 +273,11 @@ fn resume(env: &Env, settled: Duration) -> Option<()> {
     closed.then_some(())
 }
 
-/// Whether `entry` is locked and stays shut. A notebook goes to `notes` once that can ask for
-/// the password (`ui::lock::CHECK`); a folder or a document has nobody to ask for it.
-// shortcut: no password for folders and documents; build it with the check.
+/// Whether `entry` is locked and stays shut. A notebook goes to `notes`, which asks for the
+/// password if there is one (`ui::lock::password`).
+// shortcut: a folder or a document has nobody to ask for it; build that when one is missed.
 fn shut(entry: &Entry) -> bool {
-    entry.locked && (ui::lock::CHECK.is_none() || entry.kind != Kind::Notebook)
+    entry.locked && (entry.kind != Kind::Notebook || ui::lock::password(&entry.path).is_none())
 }
 
 /// What the helper threads answer.

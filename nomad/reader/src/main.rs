@@ -207,7 +207,7 @@ impl Reader {
     pub fn new(file: &Path, folder: &Path) -> Self {
         let file = fs::canonicalize(file).unwrap_or(file.to_path_buf());
         // What the Supernote software has locked with a password is not read at all.
-        // shortcut: no way to type the password here; build it when one can be checked (`ui::lock::CHECK`).
+        // shortcut: no way to type the password here; build it (`ui::lock::password`) when locked documents are to open.
         let locked = ui::lock::locked(&file);
         let opened = if locked { Err("locked with a password".to_string()) } else { fs::read(&file).map_err(|e| e.to_string()) }.and_then(|bytes| {
             Ok(if is_pdf(&file, &bytes) { Doc::Pdf(pdf::open(bytes, &stem(&file))?) } else { Doc::Epub(Box::new(epub::Book::read(bytes, &stem(&file))?)) })
