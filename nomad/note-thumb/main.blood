@@ -1,0 +1,595 @@
+// SPDX-License-Identifier: Apache-2.0
+/// `note-thumb FILE OUT WIDTH HEIGHT`: the first page of a Supernote notebook as a small
+/// picture (a binary PPM), as `notes thumb` writes one.
+///
+/// A port to Blood of the reading half of `nomad/snformat` (`Notebook::read`, `Page::read`,
+/// `Notebook::picture`, `rle::runs`, `rle::grey`) and of `App::thumb` of `nomad/notes`, kept
+/// step for step so that the two can be timed against each other: the Rust side is
+/// `nomad/snformat/examples/note-thumb.rs`, and both write the same bytes, but for the two
+/// places marked `shortcut:` below. `dev/note-thumb-bench.sh` builds and times them.
+namespace note_thumb
+
+/// Why there is no picture.
+pub struct Bad { why: str }
+
+/// One `<KEY:VALUE>` pair. A key may stand more than once.
+priv struct Field { key: str, value: str }
+
+priv struct Layer { name: str, fields: Vec<Field>, bitmap: Option<Vec<u8>> }
+
+/// What else hangs off a page, by the name of its field.
+priv struct Block { address: u64, key: str, data: Vec<u8> }
+
+priv struct Page { fields: Vec<Field>, layers: Vec<Layer>, blocks: Vec<Block> }
+
+/// A title, a keyword or a link.
+priv struct Item { key: str, fields: Vec<Field>, data: Option<Vec<u8>> }
+
+priv struct Style { name: str, bitmap: Vec<u8> }
+
+priv struct Notebook {
+    kind: str,
+    version: u64,
+    header: Vec<Field>,
+    footer: Vec<Field>,
+    cover: Option<Vec<u8>>,
+    styles: Vec<Style>,
+    pages: Vec<Page>,
+    items: Vec<Item>,
+}
+
+/// What a page's `LAYERINFO` says of one layer, as far as a picture cares.
+priv struct Info { layer: str, visible: bool }
+
+/// Nothing drawn here: the layers below show through.
+const CLEAR: u8 = 0x62
+const BLACK: u8 = 0x61
+const WHITE: u8 = 0x65
+const DARK: u8 = 0x9d
+const LIGHT: u8 = 0xc9
+const MARKER_BLACK: u8 = 0x66
+const MARKER_DARK: u8 = 0x9e
+const MARKER_LIGHT: u8 = 0xca
+
+/// How dark a colour byte is, 0 black to 255; nothing for "see through". `fine` is for
+/// notebooks of format 20230015 and later, where every byte that is not a named colour is a
+/// grey of its own; before that 0x63, 0x64, 0x67 and 0x68 were the greys.
+priv fn grey(colour: u8, fine: bool) -> Option<u8> {
+    if colour == CLEAR {
+        .None
+    } else if colour == BLACK || colour == MARKER_BLACK {
+        .Some(0)
+    } else if colour == WHITE {
+        .Some(0xfe)
+    } else if colour == DARK || colour == MARKER_DARK {
+        .Some(0x9d)
+    } else if colour == LIGHT || colour == MARKER_LIGHT {
+        .Some(0xc9)
+    } else if !fine {
+        if colour == 0x63 || colour == 0x67 {
+            .Some(0x9d)
+        } else if colour == 0x64 || colour == 0x68 {
+            .Some(0xc9)
+        } else {
+            .None
+        }
+    } else if colour == 0x63 {
+        // What the reference shows the old greys as in a newer notebook.
+        .Some(0x30)
+    } else if colour == 0x64 {
+        .Some(0x50)
+    } else {
+        .Some(colour)
+    }
+}
+
+/// One run for `run`, cut to the pixels that are left.
+priv fn emit(mut cursor: u64, total: u64, colour: u8, length: u64, run: (u8, u64) -> ()) {
+    run(colour, std.num.min(length, total - std.num.min(cursor, total)))
+    cursor += length
+}
+
+/// Hands every run of `data` to `run` as a colour and a length; false if the lengths do not
+/// add up to `total` pixels. `blank` is for the one bitmap in which 0xff stands for 0x400
+/// pixels instead of 0x4000: the white paper of old notebooks.
+priv fn runs(data: [u8], total: u64, blank: bool, run: (u8, u64) -> ()) -> bool {
+    let cursor: u64 = 0
+    // A length with the top bit set is the upper part of a longer one, if the next pair has
+    // the same colour.
+    let holding = false
+    let before: u8 = 0
+    let upper: u64 = 0
+    for pair in 0..data.len() / 2 {
+        let colour = data[2 * pair]
+        let length = data[2 * pair + 1].to_u64()
+        let taken = false
+        if holding {
+            holding = false
+            let more = ((upper & 0x7f) + 1) << 7
+            if colour == before {
+                emit(mut cursor, total, colour, 1 + length + more, run)
+                taken = true
+            } else {
+                emit(mut cursor, total, before, more, run)
+            }
+        }
+        if taken {
+        } else if length == 0xff {
+            emit(mut cursor, total, colour, if blank { 0x400 } else { 0x4000 }, run)
+        } else if length & 0x80 != 0 {
+            holding = true
+            before = colour
+            upper = length
+        } else {
+            emit(mut cursor, total, colour, length + 1, run)
+        }
+    }
+    if holding {
+        // Left over at the end: the longest it can be and still fit.
+        let room = total - std.num.min(cursor, total)
+        let shift: u64 = 8
+        while shift > 0 {
+            shift -= 1
+            let length = ((upper & 0x7f) + 1) << shift
+            if length <= room {
+                emit(mut cursor, total, before, length, run)
+                break
+            }
+        }
+    }
+    cursor == total
+}
+
+/// The four-byte number at `at`.
+priv fn number(bytes: [u8], at: u64) -> Option<u64> {
+    if at > bytes.len() || bytes.len() - at < 4 {
+        .None
+    } else {
+        .Some(std.bytes.load_u32_le(bytes, at).to_u64())
+    }
+}
+
+/// The block at `address`: its length, then that many bytes. Address 0 means there is none.
+priv fn block(bytes: [u8], address: u64) -> Option<[u8]> from { bytes } {
+    if address == 0 {
+        return .None
+    }
+    let length = number(bytes, address)?
+    if length > bytes.len() - address - 4 {
+        return .None
+    }
+    .Some(bytes[address + 4..address + 4 + length])
+}
+
+/// The `<KEY:VALUE>` pairs of `text`: a key has none of `:<>` in it, a value runs up to the
+/// next `>` and may be empty.
+priv fn pairs(text: [u8]) -> Vec<Field> {
+    let found: Vec<Field> = []
+    let n = text.len()
+    let at: u64 = 0
+    while at < n {
+        let open = text.find_byte(at, n, '<')
+        if open == n {
+            break
+        }
+        at = open + 1
+        let end = at
+        while end < n && text[end] != ':' && text[end] != '<' && text[end] != '>' {
+            end += 1
+        }
+        if end == n {
+            break
+        }
+        if end > at && text[end] == ':' {
+            let close = text.find_byte(end + 1, n, '>')
+            if close == n {
+                break
+            }
+            found.push(Field { key: std.text.from_utf8_lossy(text[at..end]), value: std.text.from_utf8_lossy(text[end + 1..close]) })
+            at = close + 1
+        }
+    }
+    found
+}
+
+/// The pairs at `address`.
+priv fn pairs_at(bytes: [u8], address: u64) -> Vec<Field> {
+    if block(bytes, address) is .Some(text) {
+        pairs(text)
+    } else {
+        []
+    }
+}
+
+/// The first value of `key`.
+priv fn get(fields: [Field], key: str) -> Option<str> {
+    for field in fields {
+        if field.key == key {
+            return .Some(field.value.clone())
+        }
+    }
+    .None
+}
+
+/// Gives `key` a value, in its place or as a new last field.
+priv fn set(mut fields: Vec<Field>, key: str, value: str) {
+    for field in mut fields {
+        if field.key == key {
+            field.value = value.clone()
+            return
+        }
+    }
+    fields.push(Field { key: key.clone(), value: value.clone() })
+}
+
+/// The number `text` is, 0 if it is none: where something lies.
+priv fn address_of(text: str) -> u64 {
+    std.num.parse_u64(text) ?? 0
+}
+
+/// The bytes a field of `fields` points at, and the field set to 0 as the notebook then has it.
+priv fn taken(bytes: [u8], mut fields: Vec<Field>, key: str) -> Option<Vec<u8>> {
+    let data: Option<Vec<u8>> = .None
+    if get(fields, key) is .Some(value) {
+        if (try std.num.parse_u64(value)).ok() is .Some(address) {
+            if block(bytes, address) is .Some(content) {
+                data = .Some(content.to_vec())
+            }
+        }
+    }
+    set(mut fields, key, "0")
+    data
+}
+
+priv fn is_layer(key: str) -> bool {
+    key == "MAINLAYER" || key == "LAYER1" || key == "LAYER2" || key == "LAYER3" || key == "BGLAYER"
+}
+
+/// The fields of a page that say where a block lies. `DATA` is the one bitmap of a page from
+/// before there were layers.
+priv fn is_block(key: str) -> bool {
+    key == "TOTALPATH" || key == "RECOGNTEXT" || key == "RECOGNFILE" || key == "EXTERNALLINKINFO" || key == "IDTABLE" || key == "DATA"
+}
+
+priv fn read_page(bytes: [u8], address: u64) -> Page {
+    let page = Page { fields: pairs_at(bytes, address), layers: [], blocks: [] }
+    for field in mut page.fields {
+        let at = address_of(field.value)
+        if is_layer(field.key) {
+            if at != 0 {
+                let fields = pairs_at(bytes, at)
+                let bitmap = taken(bytes, mut fields, "LAYERBITMAP")
+                page.layers.push(Layer { name: field.key.clone(), fields, bitmap })
+            }
+            field.value = "0"
+        } else if is_block(field.key) {
+            if block(bytes, at) is .Some(content) {
+                page.blocks.push(Block { address: at, key: field.key.clone(), data: content.to_vec() })
+            }
+            field.value = "0"
+        }
+    }
+    // In the order they lie in the file.
+    page.blocks.sort_by { a, b => match a.address.cmp(b.address) { .Equal => std.bytes.cmp(a.key, b.key), other => other } }
+    page
+}
+
+/// The field of an item that says where its data lies.
+priv fn data_key(key: str) -> str {
+    if key.starts_with("T") {
+        "TITLEBITMAP"
+    } else if key.starts_with("K") {
+        "KEYWORDSITE"
+    } else {
+        "LINKBITMAP"
+    }
+}
+
+priv fn digits(bytes: [u8]) -> bool {
+    for byte in bytes {
+        if byte < '0' || byte > '9' {
+            return false
+        }
+    }
+    true
+}
+
+priv fn read(bytes: [u8]) -> Notebook fails { Bad } {
+    let signed = bytes.len() > 28 && (std.bytes.starts_with(bytes, "noteSN_FILE_VER_") || std.bytes.starts_with(bytes, "markSN_FILE_VER_")) && digits(bytes[16..24])
+    if !signed {
+        fail Bad { why: "not a Supernote notebook" }
+    }
+    let notebook = Notebook {
+        kind: std.text.from_utf8_lossy(bytes[0..4]),
+        version: address_of(std.text.from_utf8_lossy(bytes[16..24])),
+        header: [],
+        footer: [],
+        cover: .None,
+        styles: [],
+        pages: [],
+        items: [],
+    }
+    let footer = pairs_at(bytes, number(bytes, bytes.len() - 4) ?? 0)
+    notebook.header = pairs_at(bytes, if get(footer, "FILE_FEATURE") is .Some(value) { std.num.parse_u64(value) ?? 24 } else { 24 })
+    let pages: Vec<(u64, u64)> = []
+    for field in move footer {
+        let key = field.key
+        let address = address_of(field.value)
+        if key == "FILE_FEATURE" {
+        } else if key.starts_with("PAGE") && (try std.num.parse_u64(key[4..])).ok() is .Some(page) {
+            pages.push((page, address))
+        } else if key.starts_with("TITLE_") || key.starts_with("KEYWORD_") || key.starts_with("LINK") {
+            let fields = pairs_at(bytes, address)
+            let data = taken(bytes, mut fields, data_key(key))
+            notebook.items.push(Item { key, fields, data })
+        } else if key.starts_with("STYLE_") {
+            let bitmap: Vec<u8> = if block(bytes, address) is .Some(content) { content.to_vec() } else { [] }
+            notebook.styles.push(Style { name: key[6..].clone(), bitmap })
+        } else if key.starts_with("COVER_") {
+            if block(bytes, address) is .Some(content) {
+                notebook.cover = .Some(content.to_vec())
+            }
+            notebook.footer.push(Field { key, value: "0" })
+        } else {
+            let value = if key == "DIRTY" { "0" } else { field.value }
+            notebook.footer.push(Field { key, value })
+        }
+    }
+    pages.sort_by { a, b => match a.0.cmp(b.0) { .Equal => a.1.cmp(b.1), other => other } }
+    for page in pages {
+        notebook.pages.push(read_page(bytes, page.1))
+    }
+    notebook
+}
+
+/// `LAYERINFO` as JSON: the notebooks write `#` where JSON has the colon.
+priv fn colons(text: [u8]) -> Vec<u8> {
+    let out = Vec.with_capacity<u8>(text.len())
+    let quoted = false
+    let escaped = false
+    for byte in text {
+        if !quoted {
+            quoted = byte == '"'
+        } else if escaped {
+            escaped = false
+        } else if byte == '\\' {
+            escaped = true
+        } else if byte == '"' {
+            quoted = false
+        }
+        out.push(if byte == '#' && !quoted { ':' } else { byte })
+    }
+    out
+}
+
+/// The layers `json` lists, each with whether it is shown.
+priv fn listed(json: [u8]) -> Vec<Info> fails { std.json.Bad } {
+    let found: Vec<Info> = []
+    let list = std.json.Cursor.new(json)
+    while list.next_elem()? is .Some(layer) {
+        let id = layer.i64_or("layerId", 0)?
+        let name = if layer.bool_or("isBackgroundLayer", false)? { "BGLAYER" } else if id == 0 { "MAINLAYER" } else { "LAYER$id" }
+        found.push(Info { layer: name, visible: layer.bool_or("isVisible", false)? })
+    }
+    found
+}
+
+/// What the page says of its layers; nothing if it says nothing that can be read.
+// shortcut: Blood's own JSON reader, which is stricter than snformat's (no `+1`, no text
+// after the list), so a LAYERINFO that only snformat reads shows every layer here. Port
+// snformat's reader if a notebook turns up where the two pictures differ.
+priv fn layer_info(page: Page) -> Vec<Info> {
+    let text = get(page.fields, "LAYERINFO") ?? ""
+    try {
+        listed(colons(text))?
+    } catch {
+        std.json.Bad { .. } => try {
+            // Some notebooks have it in base64.
+            listed(colons(std.enc.base64_decode_vec(text, .Standard)?))?
+        } catch {
+            std.json.Bad { .. } => [],
+            std.Malformed { .. } => [],
+        },
+    }
+}
+
+/// Whether the layer `name` is to be seen. Without LAYERINFO every layer shows.
+priv fn shown(info: [Info], name: str) -> bool {
+    for layer in info {
+        if layer.layer == name {
+            return layer.visible
+        }
+    }
+    info.is_empty() || name == "MAINLAYER"
+}
+
+/// Lays `bitmap` on `picture`; false if it is not a bitmap of that many pixels.
+priv fn lay(mut picture: Vec<u8>, bitmap: [u8], blank: bool, fine: bool) -> bool {
+    let cursor: u64 = 0
+    runs(bitmap, picture.len(), blank) { colour, length =>
+        if grey(colour, fine) is .Some(shade) {
+            std.slice.fill(mut picture.slice_mut(cursor, cursor + length), shade)
+        }
+        cursor += length
+    }
+}
+
+/// Width and height of the page `index`, as it is held when it is upright.
+priv fn page_size(notebook: Notebook, index: u64) -> (u64, u64) {
+    // The Manta is the one tablet with another screen.
+    let manta = (get(notebook.header, "APPLY_EQUIPMENT") ?? "") == "N5"
+    let orientation = if index < notebook.pages.len() { get(notebook.pages[index].fields, "ORIENTATION") ?? "" } else { "" }
+    let turned = orientation == "1090" || orientation == "1270"
+    let size: (u64, u64) = if manta { (1920, 2560) } else { (1404, 1872) }
+    if turned { (size.1, size.0) } else { size }
+}
+
+/// The page as the tablet shows it: a grey per pixel, 255 white, row after row.
+priv fn picture(notebook: Notebook, index: u64) -> Vec<u8> fails { Bad } {
+    if index >= notebook.pages.len() {
+        fail Bad { why: "no first page to draw" }
+    }
+    let page = notebook.pages[index]
+    let size = page_size(notebook, index)
+    let fine = notebook.version >= 20230015
+    let picture: Vec<u8> = Vec.filled(size.0 * size.1, 255)
+    let template = get(page.fields, "PAGESTYLE") ?? ""
+    let info = layer_info(page)
+    // LAYERSEQ names the layers from the top one down.
+    let order = (get(page.fields, "LAYERSEQ") ?? "MAINLAYER,LAYER1,LAYER2,LAYER3,BGLAYER").split(",")
+    let at = order.len()
+    while at > 0 {
+        at -= 1
+        let name = order[at]
+        if !shown(info, name) {
+            continue
+        }
+        for layer in page.layers {
+            if layer.name == name {
+                if layer.bitmap is .Some(bitmap) && !bitmap.is_empty() {
+                    if name == "BGLAYER" && template.starts_with("user_") {
+                        // shortcut: the user's own template is a PNG, which snformat reads
+                        // and this does not: such a page comes out on blank paper. Read it
+                        // (Blood's `image` package) before this draws what people see.
+                    } else {
+                        // The white paper of old notebooks counts its runs differently.
+                        let blank = name == "BGLAYER" && template == "style_white" && bitmap.len() == 0x140e
+                        if !lay(mut picture, bitmap, blank, fine) {
+                            fail Bad { why: "a bitmap of another size than its page" }
+                        }
+                    }
+                }
+                break
+            }
+        }
+    }
+    // A page from before there were layers is one bitmap.
+    if page.layers.is_empty() {
+        for block in page.blocks {
+            if block.key == "DATA" && !block.data.is_empty() && !lay(mut picture, block.data, false, fine) {
+                fail Bad { why: "a bitmap of another size than its page" }
+            }
+        }
+    }
+    picture
+}
+
+/// The first page of the notebook in `bytes`, no larger than `width` x `height`, as a PPM.
+priv fn thumb(bytes: [u8], width: u64, height: u64) -> Vec<u8> fails { Bad } {
+    let notebook = read(bytes)?
+    let greys = picture(notebook, 0)?
+    let size = page_size(notebook, 0)
+    let w = size.0
+    let h = size.1
+    let wide = std.num.clamp(std.num.min(width, height * w / h), 1, w)
+    let high = std.num.max(wide * h / w, 1)
+    let file = std.bytes.Bytes.new()
+    file.push_str("P6\n$wide $high\n255\n")
+    for y in 0..high {
+        for x in 0..wide {
+            // The mean of the pixels that become this one, so that thin lines stay as grey.
+            let left = x * w / wide
+            let right = std.num.max((x + 1) * w / wide, left + 1)
+            let top = y * h / high
+            let bottom = std.num.max((y + 1) * h / high, top + 1)
+            let sum: u64 = 0
+            for row in top..bottom {
+                for shade in greys[row * w + left..row * w + right] {
+                    sum += shade.to_u64()
+                }
+            }
+            let mean = (sum / ((right - left) * (bottom - top))).to_u8()
+            file.push_byte(mean)
+            file.push_byte(mean)
+            file.push_byte(mean)
+        }
+    }
+    file.into_vec()
+}
+
+/// A number of pixels, as typed.
+priv fn pixels(text: str) -> u64 fails { Bad } {
+    let size = std.num.parse_u64(text) ?? 0
+    if size < 1 || size > 16384 {
+        fail Bad { why: "WIDTH and HEIGHT are numbers of pixels" }
+    }
+    size
+}
+
+priv fn work(args: Vec<str>) needs { std.sys.Fs } fails { Bad, std.sys.IoError } {
+    if args.len() != 4 {
+        fail Bad { why: "usage: note-thumb FILE OUT WIDTH HEIGHT" }
+    }
+    let width = pixels(args[2])?
+    let height = pixels(args[3])?
+    let picture = thumb(std.sys.Fs.read(args[0])?, width, height)?
+    // By way of a second file: OUT is whole or not there. Not `Fs.write`, which also waits
+    // until the disk has it (fsync): `notes thumb` does not, and it is most of the time.
+    std.sys.Fs.write_atomic(args[1], picture)?
+}
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    try {
+        work(std.os.args())?
+        0
+    } catch {
+        Bad { why } => {
+            std.sys.Stdio.eprintln("note-thumb: $why")
+            1
+        }
+        failed => {
+            std.sys.Stdio.eprintln("note-thumb: $failed")
+            1
+        }
+    }
+}
+
+/// The colour bytes `data` decodes to; nothing if it does not hold `total` of them.
+priv fn decoded(data: [u8], total: u64) -> Option<Vec<u8>> {
+    let pixels: Vec<u8> = []
+    let whole = runs(data, total, false) { colour, length =>
+        for _ in 0..length {
+            pixels.push(colour)
+        }
+    }
+    if whole { .Some(pixels) } else { .None }
+}
+
+test "runs decode as snformat's do" {
+    // Three black, two see-through, one grey.
+    assert decoded([0x61, 2, 0x62, 1, 0x64, 0], 6) == .Some([0x61, 0x61, 0x61, 0x62, 0x62, 0x64])
+    // 0x80 holds 128 for the next pair of the same colour: 1 + 3 + 128; of another colour: 128.
+    assert decoded([0x61, 0x80, 0x61, 3], 132) == .Some(Vec.filled(132, 0x61))
+    let two = decoded([0x61, 0x80, 0x63, 3], 132) ?? []
+    assert two.len() == 132 && two[127] == 0x61 && two[128] == 0x63
+    // 0xff is 0x4000; a held length at the very end is the longest that still fits.
+    assert decoded([0x61, 0xff], 0x4000) == .Some(Vec.filled(0x4000, 0x61))
+    assert decoded([0x61, 0x80], 128) == .Some(Vec.filled(128, 0x61))
+    // Lengths that do not add up.
+    assert decoded([0x61, 2], 4) == .None
+    assert decoded([0x61, 2], 2) == .None
+}
+
+test "greys of colour bytes" {
+    assert grey(CLEAR, true) == .None && grey(BLACK, true) == .Some(0) && grey(WHITE, false) == .Some(0xfe)
+    assert grey(MARKER_DARK, false) == .Some(0x9d) && grey(MARKER_LIGHT, true) == .Some(0xc9)
+    assert grey(0x63, false) == .Some(0x9d) && grey(0x63, true) == .Some(0x30)
+    assert grey(0x68, false) == .Some(0xc9) && grey(0x68, true) == .Some(0x68)
+    assert grey(0x12, true) == .Some(0x12) && grey(0x12, false) == .None
+}
+
+test "pairs are read" {
+    let found = pairs("<A:1><<B:><C>x<D:two words>:<E:cut")
+    assert found.len() == 3
+    assert found[0].key == "A" && found[0].value == "1"
+    assert found[1].key == "B" && found[1].value == ""
+    assert found[2].key == "D" && found[2].value == "two words"
+}
+
+test "layers hidden in LAYERINFO" {
+    let page = Page { fields: [Field { key: "LAYERINFO", value: "[{\"layerId\"#1,\"name\"#\"a # b\",\"isVisible\"#false},{\"layerId\"#0,\"isVisible\"#true},{\"layerId\"#-1,\"isBackgroundLayer\"#true,\"isVisible\"#true}]" }], layers: [], blocks: [] }
+    let info = layer_info(page)
+    assert info.len() == 3
+    assert !shown(info, "LAYER1") && shown(info, "MAINLAYER") && shown(info, "BGLAYER") && !shown(info, "LAYER2")
+    assert shown([], "LAYER2")
+}
