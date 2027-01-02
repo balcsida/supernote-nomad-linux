@@ -12,28 +12,32 @@ written to OUT only if the reader reads those lines better with it than with MOD
     uv run nomad/recognise/tools/teach.py todos nomad/recognise/model out      (README.md says the rest)
 """
 import os, random, re, shutil, struct, subprocess, sys, tempfile
-import numpy as np, onnx, onnx2torch, torch
-from onnx import helper, numpy_helper
 
 LEAST = 40                                   # fewer lines than this made the reader worse as often as better
 here = os.path.dirname(os.path.abspath(__file__))
 
 
+def todo(path):
+    """Text and strokes of a to-do to learn from, or in a few words why it is none."""
+    lines = re.sub(r"\r?\n[ \t]", "", open(path, encoding="utf8", errors="replace").read()).splitlines()
+    if "BEGIN:VTODO" not in lines: return "not a to-do"
+    prop = {l.split(":", 1)[0].split(";")[0]: l.split(":", 1)[1] for l in lines if ":" in l}
+    text = re.sub(r"\\(.)", lambda m: " " if m[1] in "nN" else m[1], prop.get("SUMMARY", ""))
+    text, ink = " ".join(text.split()), prop.get("X-NOMAD-INK", "")
+    if not ink: return "no pen strokes (typed, or from a page)"
+    if "X-NOMAD-READ" in prop: return "the text is still the reader's own: put it right on the tablet"
+    if not text: return "no text"
+    return text, ink.replace("/", ";").replace(":", ",")
+
+
 def todos(folder):
     """Text and strokes of the to-dos that were written by hand and whose text is the person's own."""
-    out = []
-    for path in sorted(os.path.join(d, f) for d, _, fs in os.walk(folder) for f in fs if f.endswith(".ics")):
-        lines = re.sub(r"\r?\n[ \t]", "", open(path, encoding="utf8", errors="replace").read()).splitlines()
-        if "BEGIN:VTODO" not in lines: continue
-        prop = {l.split(":", 1)[0].split(";")[0]: l.split(":", 1)[1] for l in lines if ":" in l}
-        text = re.sub(r"\\(.)", lambda m: " " if m[1] in "nN" else m[1], prop.get("SUMMARY", ""))
-        text, ink = " ".join(text.split()), prop.get("X-NOMAD-INK", "")
-        if text and ink and "X-NOMAD-READ" not in prop:
-            out.append((text, ink.replace("/", ";").replace(":", ",")))
-    return out
+    paths = sorted(os.path.join(d, f) for d, _, fs in os.walk(folder) for f in fs if f.endswith(".ics"))
+    return [found for found in map(todo, paths) if not isinstance(found, str)]
 
 
 def tool(*args, lines):
+    if not lines: return []
     return subprocess.run(["cargo", "run", "-q", "--release", "--example", "teach", "--", *args], cwd=os.path.dirname(here),
                           input="\n".join(lines) + "\n", capture_output=True, text=True, check=True).stdout.splitlines()
 
@@ -85,6 +89,9 @@ def trainable(path):
 
 def main():
     if len(sys.argv) != 4: sys.exit(__doc__)
+    global np, onnx, onnx2torch, torch, helper, numpy_helper       # here, so that `companion check` can count lines without PyTorch
+    import numpy as np, onnx, onnx2torch, torch
+    from onnx import helper, numpy_helper
     folder, base, out = sys.argv[1:]
     rng = random.Random(1)
     both = todos(folder)

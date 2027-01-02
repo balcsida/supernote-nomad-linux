@@ -30,10 +30,10 @@ The planner keeps the pen strokes of every to-do that is written by hand, and th
 you typed or put right is what the reader should have read. `tools/teach.py` learns from those pairs on your own
 computer; nothing is sent anywhere.
 
-1. Copy the folder `planner/todos` from the tablet's state folder (`/cache/mainline/settings` in the image) to the PC.
-2. `uv run nomad/recognise/tools/teach.py todos nomad/recognise/model out` (Python with PyTorch; several minutes on a
-   laptop's processor, no graphics card needed).
-3. If it says the reader got better: `sh dev/to-tablet.sh out /var/lib/nomad/recognise`.
+`companion/companion.py` ([its commands](../../companion/README.md)) does the steps over the USB cable: `fetch todos`
+copies the planner's to-dos to the computer, `check todos` says how many can be learnt from, `teach todos out` runs
+`tools/teach.py` (Python with PyTorch; several minutes on a laptop's processor, no graphics card needed), and
+`put out` copies the new model to the tablet, if there is one.
 
 It takes only to-dos of one line of writing, keeps every fifth back, and writes a model only if the reader reads the
 lines kept back better with it. It wants 40 lines at the least; plan for 150 and more, with the accented letters you use.
