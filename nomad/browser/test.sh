@@ -26,7 +26,7 @@ echo 'pref("remote.prefs.recommended", false);' > $E/browser/defaults/preference
 # The tablet's folders, and a stand-in for the screen driver's program.
 mkdir -p /cache/settings /cache/files /android /root/.config/gtk-3.0 /run/user/0 && chmod 700 /run/user/0
 echo secret > /cache/settings/secret; printf '[Settings]\ngtk-theme-name=HighContrast\ngtk-enable-animations=0\n' > /root/.config/gtk-3.0/settings.ini
-printf '#!/bin/sh\necho once >> /tmp/refreshed\n' > /usr/bin/ebc-refresh; chmod 755 /usr/bin/ebc-refresh
+printf '#!/bin/sh\necho once >> /tmp/refreshed; exit 1\n' > /usr/bin/ebc-refresh; chmod 755 /usr/bin/ebc-refresh
 printf 'xwayland disable\noutput * bg #ffffff solid_color\noutput HEADLESS-1 mode 1404x1872\ndefault_border none\nexec foot --app-id home sleep 600\n' > /tmp/sway.conf
 export XDG_RUNTIME_DIR=/run/user/0 WLR_BACKENDS=headless WLR_LIBINPUT_NO_DEVICES=1 WLR_RENDERER=pixman NOMAD_STATE=/cache/settings NOMAD_FILES=/cache/files
 sway -c /tmp/sway.conf > /tmp/sway.log 2>&1 &
