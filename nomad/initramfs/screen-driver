@@ -11,6 +11,9 @@ case "$T" in [1-9]|[1-4][0-9]) ;; *) T=25 ;; esac
 pkill strip-swipe; pkill rnote; pkill sway; sleep 2
 rmmod ebc_rs 2>/dev/null || rmmod rockchip_ebc 2>/dev/null
 if [ $new = ebc_rs ]; then modprobe ebc_rs temperature=$T; else modprobe rockchip_ebc temp_override=$T; fi || exit 1
+# The C driver needs the CPU at full speed all the time, ours asks for it while it draws (see init).
+G=/sys/devices/system/cpu/cpufreq/policy0/scaling_governor
+[ -e $G ] && if [ $new = ebc_rs ]; then echo schedutil > $G; else echo performance > $G; fi
 sleep 4   # the driver first takes the panel to white
 echo 0 > /sys/class/graphics/fbcon/cursor_blink   # a blinking cursor would refresh the panel forever
 exec desktop
