@@ -33,7 +33,7 @@ pub struct Pad {
     /// The tip is down on the sheet.
     pub down: bool,
     /// The sheet is a day: a line for every hour, which is so high. Ruled paper if not.
-    pub hours: Option<i32>,
+    pub hours: Option<(i32, i32)>,
 }
 
 impl Pad {
@@ -158,15 +158,16 @@ impl Pad {
 
 /// Whether a dot of a line is here on a sheet that is so wide: of ruled paper, or of a day
 /// whose `hours` are so high.
-fn ruled(x: i32, y: i32, wide: i32, hours: Option<i32>) -> bool {
-    x % 12 < RULE && match hours {
-        Some(hour) => y % hour < RULE,
-        None => y >= LINE && y % LINE < RULE && (MARGIN..wide - MARGIN).contains(&x),
+fn ruled(x: i32, y: i32, wide: i32, hours: Option<(i32, i32)>) -> bool {
+    match hours {
+        // Between the days there is a line down the paper.
+        Some((hour, days)) => x % 12 < RULE && y % hour < RULE || x >= wide / days && x % (wide / days) < RULE && y % 12 < RULE,
+        None => x % 12 < RULE && y >= LINE && y % LINE < RULE && (MARGIN..wide - MARGIN).contains(&x),
     }
 }
 
 /// The lines of `sheet` in the `part` of the screen where nothing is written yet.
-pub fn rules(canvas: &mut Canvas, sheet: Rect, part: Rect, hours: Option<i32>) {
+pub fn rules(canvas: &mut Canvas, sheet: Rect, part: Rect, hours: Option<(i32, i32)>) {
     for y in part.y..part.y + part.h {
         for x in (0..sheet.w).filter(|&x| ruled(x, y - sheet.y, sheet.w, hours)) {
             canvas.dot(sheet.x + x, y, BLACK);

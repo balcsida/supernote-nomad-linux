@@ -62,6 +62,9 @@ impl Folder {
         fs::create_dir_all(folder.join("state")).unwrap();
         fs::create_dir_all(folder.join("files/Note")).unwrap();
         fs::write(folder.join("state/settings.txt"), "timezone=Europe/Budapest\n").unwrap();
+        // The calendar by the month, as most of the tests look at it.
+        fs::create_dir_all(folder.join("state/planner")).unwrap();
+        fs::write(folder.join("state/planner/view.txt"), "0").unwrap();
         Self(folder)
     }
 
@@ -947,6 +950,35 @@ fn an_hour_is_booked_by_drawing_a_box_and_writing_in_it() {
     }
 }
 
+/// The calendar a day, three days, a week or a month at a time, as the person last chose.
+#[test]
+fn the_calendar_is_looked_at_as_it_was_chosen() {
+    let folder = Folder::new();
+    fs::remove_file(folder.0.join("state/planner/view.txt")).unwrap();
+    let mut tablet = Tablet::of(folder, UPRIGHT, Page::Calendar);
+    let today = tablet.app.store.now().date();
+    // A day where nothing was chosen; the month is under it.
+    assert_eq!(tablet.app.page(), &Page::Day(today));
+    tablet.app.draw(&mut tablet.screen.canvas());
+    tablet.press("Span(7)");
+    let monday = today - TimeDelta::days(today.weekday().num_days_from_monday() as i64);
+    assert_eq!(tablet.app.page(), &Page::Day(monday));
+    // A box in the third day's column is an event of that day.
+    let (grid, _) = tablet.app.ink().unwrap();
+    let (left, top) = (grid.x + grid.w * 2 / 7 + 20, grid.y + 30);
+    tablet.pen(&[(left, top), (left + 140, top), (left + 140, top + 200), (left, top + 200), (left, top + 3)], false);
+    tablet.app.pause = Duration::ZERO;
+    tablet.app.tick(&mut tablet.screen.canvas());
+    let wednesday = monday + TimeDelta::days(2);
+    assert_eq!(tablet.app.store.events(monday, monday + TimeDelta::days(7)).iter().map(|event| event.shown.start.date()).collect::<Vec<_>>(), [wednesday]);
+    // The next page is the next week, and the choice is kept.
+    tablet.app.strip(&mut tablet.screen.canvas(), ui::strips::Does::Next);
+    assert_eq!(tablet.app.page(), &Page::Day(monday + TimeDelta::days(7)));
+    assert_eq!(tablet.app.store.span(), 7);
+    tablet.press("Span(0)");
+    assert_eq!((tablet.app.page(), tablet.app.store.span()), (&Page::Calendar, 0));
+}
+
 #[test]
 fn a_box_is_told_from_writing() {
     let way = |points: &[(i32, i32)]| points.iter().map(|&(x, y)| (x as f32, y as f32)).collect::<Vec<_>>();
@@ -1295,6 +1327,10 @@ fn screens() {
         look(Act::Open(Page::Ink(Text::Todo(1))), "ink");
         look(Act::Open(Page::Write(Text::Address)), "address");
         look(Act::Tab(Page::Calendar), "month");
+        look(Act::Span(3), "three-days");
+        look(Act::Span(7), "week");
+        look(Act::Span(1), "day-view");
+        look(Act::Span(0), "month-view");
         look(Act::Month(first + Months::new(1)), "month-next");
         look(Act::Tab(Page::Day(today)), "day");
         look(Act::Tab(Page::Day(first + TimeDelta::days(11))), "day-other");

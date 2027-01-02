@@ -88,6 +88,10 @@ pub enum Text {
 }
 
 const DUES: [&str; 4] = ["No date", "Today", "Tomorrow", "Other day"];
+/// How the calendar can be looked at, and how many days beside each other that is: 0 is a month.
+const VIEWS: [(&str, i64); 4] = [("Day", 1), ("3 days", 3), ("Week", 7), ("Month", 0)];
+/// How high that choice is, with the room over it.
+const VIEW: i32 = 20 + 110;
 
 /// Which day is chosen.
 #[derive(Clone, Debug, PartialEq)]
@@ -119,6 +123,8 @@ pub enum Act {
     Sheet(usize),
     Month(NaiveDate),
     Tick(PathBuf, bool),
+    /// Looks at the calendar so many days at a time from now on (`VIEWS`).
+    Span(i64),
     View(Option<String>),
     Put(PathBuf, String),
     Due(usize),
@@ -205,6 +211,8 @@ pub struct Planner {
     view: Option<String>,
     /// The first day of the month that is shown.
     month: NaiveDate,
+    /// How many days the calendar shows beside each other; 0 is a month (`VIEWS`).
+    pub span: i64,
     field: Field,
     keyboard: Keyboard,
     pad: Pad,
@@ -297,6 +305,7 @@ impl Planner {
             pages: vec![(first, 0)],
             view: None,
             month: today.with_day(1).unwrap_or(today),
+            span: 1,
             field: Field::new(),
             keyboard: Keyboard::new(),
             pad: Pad::new(1, Rect::new(0, 0, 1, 1), None, None),
@@ -325,6 +334,10 @@ impl Planner {
             start: Box::new(crate::start),
             running: true,
         };
+        planner.span = planner.store.span();
+        if planner.page() == &Page::Calendar {
+            planner.pages = planner.calendar(today);
+        }
         planner.look();
         planner
     }
@@ -417,6 +430,31 @@ impl Planner {
         !read.is_empty()
     }
 
+    /// The days that stand beside each other on the page of a day.
+    fn days(&self) -> i64 {
+        self.span.max(1)
+    }
+
+    /// The first of the days that are shown with this one: a week begins where weeks do.
+    fn first(&self, day: NaiveDate) -> NaiveDate {
+        if self.span == 7 { day - Days::new(day.weekday().days_since(self.store.week) as u64) } else { day }
+    }
+
+    /// The days are the calendar itself, as the person chose to look at it, and not a day that
+    /// was opened from the month.
+    fn rooted(&self) -> bool {
+        self.span > 0 && matches!(&self.pages[..], [(Page::Calendar, _), (Page::Day(_), _)] | [(Page::Calendar, _), (Page::Day(_), _), (Page::Ink(Text::Slot(_)), _)])
+    }
+
+    /// The calendar as the person looks at it, around this day: the month, and its days over it.
+    fn calendar(&self, day: NaiveDate) -> Vec<(Page, usize)> {
+        let mut pages = vec![(Page::Calendar, 0)];
+        if self.span > 0 {
+            pages.push((Page::Day(self.first(day)), 0));
+        }
+        pages
+    }
+
     /// What a change of a file gave; if it could not be made, that is said.
     fn kept<T>(&mut self, went: io::Result<T>) -> Option<T> {
         self.store.forget();
@@ -495,7 +533,7 @@ impl Planner {
             }
             if let (Text::Slot(_), Some((grid, hour, _))) = (what, self.grid) {
                 self.pad = Pad::new(size.0.max(size.1), grid, None, None);
-                self.pad.hours = Some(hour);
+                self.pad.hours = Some((hour, self.days() as i32));
             }
         }
         // The hours of a day stay the same ones under the pen.
@@ -506,6 +544,7 @@ impl Planner {
     fn back(&mut self) {
         match self.pages.len() {
             1 => self.running = false,
+            2 if self.rooted() => self.running = false,
             _ => drop(self.pages.pop()),
         }
     }
@@ -599,6 +638,10 @@ impl Planner {
             Text::Slot(day) => {
                 let (Some(ways), Some((_, hour, first))) = (self.pad.ways(), self.grid) else { return };
                 let Some((start, end, title)) = slot(&ways, hour, first) else { return };
+                // The day is the one whose column the first stroke is in.
+                let (left, right) = ways[0].iter().fold((f32::MAX, f32::MIN), |(left, right), point| (left.min(point.0), right.max(point.0)));
+                let wide = self.grid.map_or(1, |(grid, ..)| grid.w) as f32 / self.days() as f32;
+                let day = day + TimeDelta::days((((left + right) / 2.0 / wide) as i64).clamp(0, self.days() - 1));
                 let at = |minutes: i64| day.and_time(NaiveTime::MIN) + TimeDelta::minutes(minutes);
                 let went = self.store.add_event(&Form { title: String::new(), place: String::new(), day: false, start: at(start), end: at(end), repeat: Repeat::Never, until: None, count: None });
                 // What was written in it becomes its title in a moment (`heard`).
@@ -649,6 +692,7 @@ impl Planner {
         }
         match act {
             Act::Back => self.back(),
+            Act::Tab(Page::Calendar) => self.pages = self.calendar(self.today),
             Act::Tab(page) => self.pages = vec![(page, 0)],
             Act::Open(page) => self.open(page),
             Act::Event(file, nth) => {
@@ -661,6 +705,19 @@ impl Planner {
                 Page::Day(day) => *day = to,
                 _ => self.month = to.with_day(1).unwrap_or(to),
             },
+            Act::Span(span) => {
+                // Around the day that is looked at, or today if that is among them.
+                let day = match self.page() {
+                    Page::Day(day) if !(*day..*day + TimeDelta::days(self.days())).contains(&self.today) => *day,
+                    Page::Calendar if !(self.month..self.month + Months::new(1)).contains(&self.today) => self.month,
+                    _ => self.today,
+                };
+                self.span = span;
+                let went = self.store.keep_span(span);
+                self.kept(went);
+                self.month = day.with_day(1).unwrap_or(day);
+                self.pages = self.calendar(day);
+            }
             Act::Tick(file, done) => {
                 let went = self.store.todo_done(&file, done);
                 self.kept(went);
@@ -1064,6 +1121,7 @@ impl Planner {
             Page::List(id) => ("List", if id == GENERAL { vec![] } else { vec![("trash", Act::Ask(Ask::List(id.clone())))] }),
             Page::Todo(file) => ("To-do", vec![("trash", Act::Ask(Ask::Todo(file.clone())))]),
             Page::Put(_) => ("List", vec![]),
+            Page::Day(day) if self.rooted() => ("Planner", vec![("list-bullets", Act::Open(Page::Calendars)), ("plus", write(Text::Event(if (*day..*day + TimeDelta::days(self.days())).contains(&self.today) { self.today } else { *day })))]),
             Page::Day(day) => ("Calendar", vec![("plus", write(Text::Event(*day)))]),
             Page::Event(_) => ("Event", vec![]),
             Page::Form(file) => ("Event", vec![("trash", Act::Ask(Ask::Event(file.clone(), self.nth)))]),
@@ -1128,10 +1186,20 @@ impl Planner {
         self.hits.push((places.left, Act::Back));
         self.hits.extend(places.right.into_iter().zip(right).map(|(place, (_, act))| (place, act)));
         let mut top = BAR;
-        if let Some(tab) = [Page::Todos, Page::Calendar, Page::Digests].iter().position(|page| page == self.page()) {
+        if let Some(tab) = [Page::Todos, Page::Calendar, Page::Digests].iter().position(|page| page == self.page()).or(self.rooted().then_some(1)) {
             let boxes = kit::choice(c, Rect::new(MARGIN, BAR + 28, w - 2 * MARGIN, 118), &["To-dos", "Calendar", "Digests"], tab, BODY);
             self.hits.extend(boxes.into_iter().zip([Page::Todos, Page::Calendar, Page::Digests]).map(|(place, page)| (place, Act::Tab(page))));
             top += 28 + 118;
+        }
+        if matches!(self.page(), Page::Calendar | Page::Day(_) | Page::Ink(Text::Slot(_))) {
+            let chosen = VIEWS.iter().position(|(_, span)| *span == if self.page() == &Page::Calendar { 0 } else { self.days() }).unwrap_or(0);
+            let boxes = kit::choice(c, Rect::new(MARGIN, top + 20, w - 2 * MARGIN, VIEW - 20), &VIEWS.map(|(name, _)| name), chosen, SMALL);
+            self.hits.extend(boxes.into_iter().zip(VIEWS).map(|(place, (_, span))| (place, Act::Span(span))));
+            top += VIEW;
+        }
+        // While the pen writes in a day, only the bar answers.
+        if let Page::Ink(Text::Slot(_)) = self.page() {
+            self.hits.truncate(1 + self.bar().1.len());
         }
         match self.page().clone() {
             Page::Calendar => self.paint_month(c, top + 14),
@@ -1224,19 +1292,52 @@ impl Planner {
     fn paint_day(&mut self, c: &mut Canvas, top: i32, day: NaiveDate) {
         let (w, h) = (c.width(), c.height());
         let (wide, inked, kept) = (w - 2 * MARGIN, matches!(self.page(), Page::Ink(_)), self.hits.len());
-        let mut y = self.stepper(c, top, &long(day, self.today), day - Days::new(1), day + Days::new(1), (day != self.today).then_some(self.today));
-        let (morning, page) = (day.and_time(NaiveTime::MIN), Page::Day(day));
-        let pages = std::mem::replace(&mut self.pages, vec![(page, 0)]);
-        let rows = self.parts(wide).unwrap_or_default();
-        self.pages = pages;
-        // The hours keep room for two of them, whatever else the day has.
-        for part in &rows {
-            let high = part.height(wide);
-            if y + high > h - FOOT - 2 * HOUR - 24 {
-                break;
+        let days = self.days();
+        let last = day + TimeDelta::days(days - 1);
+        let title = match days {
+            1 => long(day, self.today),
+            _ if day.month() == last.month() => format!("{} - {}", day.day(), last.format("%-d %B %Y")),
+            _ => format!("{} - {}", day.format("%-d %b"), last.format("%-d %b %Y")),
+        };
+        let here = (day..=last).contains(&self.today);
+        let mut y = self.stepper(c, top, &title, day - TimeDelta::days(days), day + TimeDelta::days(days), (!here).then_some(self.first(self.today)));
+        let side = (w - GUTTER - MARGIN) / days as i32;
+        let column = |n: i64| GUTTER + n as i32 * side;
+        let events = self.store.events(day, last + Days::new(1));
+        if days == 1 {
+            let pages = std::mem::replace(&mut self.pages, vec![(Page::Day(day), 0)]);
+            let rows = self.parts(wide).unwrap_or_default();
+            self.pages = pages;
+            // The hours keep room for two of them, whatever else the day has.
+            for part in &rows {
+                let high = part.height(wide);
+                if y + high > h - FOOT - 2 * HOUR - 24 {
+                    break;
+                }
+                self.paint_part(c, part, Rect::new(0, y, w, high));
+                y += high;
             }
-            self.paint_part(c, part, Rect::new(0, y, w, high));
-            y += high;
+        } else {
+            // Over each day its name, and what it has with no hour: the first, and how many more.
+            let line = SMALL.line();
+            for n in 0..days {
+                let of = day + TimeDelta::days(n);
+                let name = Rect::new(column(n) + 4, y, side - 8, 52);
+                if of == self.today {
+                    c.round(name, 10, BLACK);
+                }
+                c.label(name, &of.format(if side < 300 { "%a %-d" } else { "%A %-d" }).to_string(), SMALL, if of == self.today { WHITE } else { BLACK }, Align::Centre);
+                let whole: Vec<&Event> = events.iter().filter(|event| event.shown.day && event.shown.on(of)).collect();
+                if let Some(event) = whole.first() {
+                    let more = if whole.len() > 1 { format!(" +{}", whole.len() - 1) } else { String::new() };
+                    let mut text = titled(&event.shown.title);
+                    // Cut at the edge, without dots: there is room for a few letters only.
+                    while SMALL.width(&text) + SMALL.width(&more) > side - 16 && text.pop().is_some() {}
+                    c.text(&format!("{}{more}", text.trim_end()), column(n) + 8, y + 58, SMALL, BLACK);
+                    self.hits.push((Rect::new(column(n), y + 52, side, line), opens(event)));
+                }
+            }
+            y += 52 + line;
         }
         y += 24;
         let room = h - FOOT - y;
@@ -1246,44 +1347,54 @@ impl Planner {
         let turned = self.pages.last().map_or(0, |(_, sheet)| *sheet);
         let sheet = turned.wrapping_add(8 / per as usize).min(sheets - 1);
         let first = sheet as i32 * per;
-        let grid = Rect::new(GUTTER, y, w - GUTTER - MARGIN, hour * per);
+        let grid = Rect::new(GUTTER, y, side * days as i32, hour * per);
         if inked {
             self.pad.show(c, grid, Rect::new(0, 0, grid.w, grid.h));
         } else {
-            pad::rules(c, grid, grid, Some(hour));
+            pad::rules(c, grid, grid, Some((hour, days as i32)));
         }
         for n in 0..per {
             c.text(&format!("{:02}:00", first + n), MARGIN, grid.y + n * hour + 12, SMALL, BLACK);
         }
-        // Events at the same time stand beside each other.
-        let mut events: Vec<(i64, i64, Event)> = self.store.events(day, day + Days::new(1)).into_iter().filter(|event| event.shown.on(day) && !event.shown.day).filter_map(|event| {
-            let (from, to) = ((event.shown.start - morning).num_minutes().max(0), (event.shown.end - morning).num_minutes().min(24 * 60));
-            (from < 24 * 60 && to - from < 24 * 60).then(|| (from, to.max(from + 30), event))
-        }).collect();
-        events.sort_by_key(|(from, ..)| *from);
-        let mut columns: Vec<i64> = Vec::new();
-        let placed: Vec<usize> = events.iter().map(|(from, to, _)| {
-            let column = columns.iter().position(|end| end <= from).unwrap_or(columns.len());
-            columns.resize(columns.len().max(column + 1), 0);
-            columns[column] = *to;
-            column
-        }).collect();
         let down = |minutes: i64| (grid.y + ((minutes - first as i64 * 60) * hour as i64 / 60) as i32).clamp(grid.y, grid.y + grid.h);
-        for ((from, to, event), column) in events.iter().zip(placed) {
-            let side = grid.w / columns.len() as i32;
-            let place = Rect::new(grid.x + column as i32 * side, down(*from), side - 8, down(*to) - down(*from));
-            if place.h < 8 {
-                continue;
+        for n in 0..days {
+            let of = day + TimeDelta::days(n);
+            let morning = of.and_time(NaiveTime::MIN);
+            // Events at the same time stand beside each other.
+            let mut events: Vec<(i64, i64, &Event)> = events.iter().filter(|event| event.shown.on(of) && !event.shown.day).filter_map(|event| {
+                let (from, to) = ((event.shown.start - morning).num_minutes().max(0), (event.shown.end - morning).num_minutes().min(24 * 60));
+                (from < 24 * 60 && to - from < 24 * 60).then(|| (from, to.max(from + 30), event))
+            }).collect();
+            events.sort_by_key(|(from, ..)| *from);
+            let mut columns: Vec<i64> = Vec::new();
+            let placed: Vec<usize> = events.iter().map(|(from, to, _)| {
+                let column = columns.iter().position(|end| end <= from).unwrap_or(columns.len());
+                columns.resize(columns.len().max(column + 1), 0);
+                columns[column] = *to;
+                column
+            }).collect();
+            for ((from, to, event), beside) in events.iter().zip(placed) {
+                let part = side / columns.len() as i32;
+                let place = Rect::new(column(n) + beside as i32 * part + if days > 1 { 4 } else { 0 }, down(*from), part - 8, down(*to) - down(*from));
+                if place.h < 8 {
+                    continue;
+                }
+                c.fill(place, WHITE);
+                c.frame(place, 3, BLACK);
+                let kind = if place.h >= 2 * BODY.cap() + 20 && days == 1 { BODY } else { SMALL };
+                let edge = if days > 1 { 8 } else { 16 };
+                if place.h >= kind.cap() + 12 {
+                    let mut text = titled(&event.shown.title);
+                    if days == 1 {
+                        text = kind.fit(&text, place.w - 2 * edge);
+                    }
+                    while kind.width(&text) > place.w - 2 * edge && text.pop().is_some() {}
+                    c.text(text.trim_end(), place.x + edge, place.y + ((place.h - kind.cap()) / 2).min(20), kind, BLACK);
+                }
+                // A short one is still large enough for a finger.
+                let more = (110 - place.h).max(0) / 2;
+                self.hits.push((Rect::new(place.x, place.y - more, place.w, place.h + 2 * more), opens(event)));
             }
-            c.fill(place, WHITE);
-            c.frame(place, 3, BLACK);
-            let kind = if place.h >= 2 * BODY.cap() + 20 { BODY } else { SMALL };
-            if place.h >= kind.cap() + 12 {
-                c.text(&kind.fit(&titled(&event.shown.title), place.w - 32), place.x + 16, place.y + ((place.h - kind.cap()) / 2).min(20), kind, BLACK);
-            }
-            // A short one is still large enough for a finger.
-            let more = (110 - place.h).max(0) / 2;
-            self.hits.push((Rect::new(place.x, place.y - more, place.w, place.h + 2 * more), opens(event)));
         }
         if sheets > 1 {
             let (back, on) = kit::pager(c, Rect::new(MARGIN, h - FOOT, wide, FOOT), sheet + 1, sheets);
@@ -1429,7 +1540,7 @@ impl Planner {
                 let at = if room > 0 { (cell.x + 10, y + 4) } else { (cell.x + cell.w - 12 - SMALL.width(&more), cell.y + 18) };
                 c.text(&more, at.0, at.1, SMALL, BLACK);
             }
-            self.hits.push((cell, Act::Open(Page::Day(day))));
+            self.hits.push((cell, Act::Open(Page::Day(self.first(day)))));
         }
     }
 
@@ -1548,7 +1659,7 @@ impl Planner {
             Page::Calendar => self.act(Act::Month(months(self.month, days))),
             Page::Date(_, month) => self.act(Act::Month(months(month.with_day(1).unwrap_or(month), days))),
             // The hours of the day stay the ones that are shown.
-            Page::Day(day) => self.act(Act::Month(day + TimeDelta::days(days as i64))),
+            Page::Day(day) => self.act(Act::Month(day + TimeDelta::days(days as i64 * self.days()))),
             _ => self.act(Act::Sheet(if on { (sheet + 1).min(self.sheets - 1) } else { sheet.saturating_sub(1) })),
         }
     }

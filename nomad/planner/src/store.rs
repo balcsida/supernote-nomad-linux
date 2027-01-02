@@ -249,6 +249,17 @@ impl Store {
         store
     }
 
+    /// How many days the calendar shows beside each other, as the person last chose: 0 is a
+    /// month, and a day where nothing was chosen.
+    pub fn span(&self) -> i64 {
+        fs::read_to_string(self.root.join("view.txt")).ok().and_then(|kept| kept.trim().parse().ok()).filter(|span| [0, 1, 3, 7].contains(span)).unwrap_or(1)
+    }
+
+    pub fn keep_span(&self, span: i64) -> io::Result<()> {
+        fs::create_dir_all(&self.root)?;
+        fs::write(self.root.join("view.txt"), span.to_string())
+    }
+
     /// Reads what Settings keeps: `timezone=NAME`, and `week_start=monday|sunday|saturday`.
     // shortcut: Settings has no row for the week's first day yet; Monday until there is one.
     pub fn settings(&mut self) {
