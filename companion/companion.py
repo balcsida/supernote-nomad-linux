@@ -19,7 +19,7 @@ import argparse, base64, collections, functools, hashlib, http.server, io, os, r
 here = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(here, "..", "nomad", "recognise", "tools"))
 TODOS = "/cache/mainline/settings/planner/todos"     # the planner's, in the image
-READER = "/cache/mainline/recognise"                 # the reader's model, in the image
+READER = "/var/lib/nomad/recognise"                 # the reader's model, on the data partition
 TRIAL = "/tmp/companion/model"                       # gone at the tablet's next start
 FILES = ("model.onnx", "letters.txt", "words.tsv")
 
